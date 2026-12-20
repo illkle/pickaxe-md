@@ -13,7 +13,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | --- | --- | --- | --- |
 | 1 | [Bold and italic][syntax] | ✅ Done | Both asterisk and underscore forms, including nested emphasis. |
 | 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. |
-| 1 | [Headings][syntax] | ✅ Done | Render six ATX levels and hide optional closing hashes. Retain typography when markers appear. |
+| 1 | [Headings][syntax] | ✅ Done | Apply H1–H6 sizing from the first `#`. Keep empty markers visible and hide opening and closing hashes on inactive headings with text. |
 | 1 | [Escaped punctuation][syntax] | ✅ Done | Hide the escape backslash in preview and show it when the cursor touches the escape. |
 | 1 | [Strikethrough][syntax] | ✅ Done | Render text between paired `~~` markers with a line through it. |
 | 1 | [Horizontal rules][syntax] | ✅ Done | Replace parsed thematic breaks with dividers. List markers and Setext underlines stay distinct. |
@@ -25,7 +25,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 2 | [Task list checkboxes][syntax] | ✅ Done | Toggle one Unicode status character. Space is unchecked. Non-space symbols are checked. Only `x` and `X` cross out the label. Undo restores the original marker. |
 | 2 | [Highlights][syntax] | ✅ Done | Render `==text==` with a default color or a red, orange, yellow, green, blue, or purple circle prefix. |
 | 2 | [Inline and block comments][syntax] | ✅ Done | Keep `%%` comments visible and editable across blank lines. Render nested Markdown within the dimmed comment and keep the delimiters visible. |
-| 2 | [Blockquotes][syntax] | ✅ Done | Keep quote bars aligned across wrapped text, nesting, and continuation lines. Reveal quote markers on the active line. |
+| 2 | [Blockquotes][syntax] | ✅ Done | Keep quote bars aligned across wrapped text, nesting, and continuation lines. Retain the bars when revealing markers on the active line. |
 | 2 | [Tags][tags] | ✅ Done | Recognize Unicode and nested tags, exclude numeric-only tags, and pass Ctrl/Cmd-clicks to the host. |
 | 2 | [External links][syntax] | ✅ Done | Style labels, bare URLs, and email addresses. Reveal destinations for editing and delegate Ctrl/Cmd-clicks to the host. |
 | 2 | [Automatic pairing][settings] | ✅ Done | Pair brackets, quotes, and Markdown delimiters when typing or wrapping a selection. |

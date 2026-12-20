@@ -125,7 +125,23 @@ test("read-only reconfiguration disables task editing", t => {
   assert.equal(view.state.doc.toString(), doc)
 })
 
-test("unclosed syntax, empty headings, indented and fenced code stay literal", t => {
+test("empty ATX headings keep visible markers across cursor moves and mode changes", t => {
+  const markers = Array.from({ length: 6 }, (_, i) => "#".repeat(i + 1) + (i % 2 ? " " : ""))
+  const doc = [...markers, "#######", "#tag", "\\#", "", "    #", "~~~", "#", "~~~"].join("\n")
+  const view = editor(t, doc, { features: [headings] })
+  for (const anchor of [0, doc.length]) {
+    view.dispatch({ selection: { anchor } })
+    const titles = [...view.contentDOM.querySelectorAll(".cm-lp-heading")]
+    assert.deepEqual(titles.map(el => el.textContent), markers)
+    assert.ok(titles.every((el, i) => el.classList.contains("cm-lp-h" + (i + 1))))
+    assert.deepEqual(lines(view), doc.split("\n"))
+  }
+  view.dispatch({ effects: setPreviewMode.of("source") })
+  assert.equal(view.contentDOM.querySelector(".cm-lp-heading"), null)
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("unclosed syntax, indented and fenced code stay literal", t => {
   const doc = "\n    # **code**\n\n~~~md\n# **code**\n- [x] task\n~~~\n#\n**unfinished"
   const view = editor(t, doc)
   assert.deepEqual(lines(view), doc.split("\n"))
@@ -246,6 +262,14 @@ test("nested quotes, lazy continuation and dividers stay distinct from lists and
   assert.deepEqual([...quotes].map(q => q.textContent), ["text", "inner", "continued"])
   assert.deepEqual([...quotes].map(q => q.style.getPropertyValue("--cm-lp-inset")), ["0.875em", "1.75em", "1.75em"])
   assert.ok([...view.contentDOM.querySelectorAll(".cm-lp-quote")].some(n => n.textContent.includes("continued")))
+  view.dispatch({ selection: { anchor: doc.indexOf("inner") } })
+  const active = view.contentDOM.querySelector(".cm-lp-quote-row.cm-lp-quote-editing")
+  assert.equal(active.textContent, "> > inner")
+  assert.equal(active.querySelectorAll(".cm-lp-mark").length, 2)
+  assert.equal(active.style.getPropertyValue("--cm-lp-inset"), "1.75em")
+  view.dispatch({ selection: { anchor: doc.indexOf("continued") } })
+  assert.equal(view.contentDOM.querySelector(".cm-lp-quote-editing"), null)
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-quote-row").length, 3)
   view.dispatch({ selection: { anchor: doc.indexOf("---") } })
   assert.equal(view.contentDOM.querySelectorAll(".cm-lp-rule").length, 1)
   assert.equal(view.state.sliceDoc(), doc)

@@ -29,9 +29,13 @@ export const headings: PreviewFeature = {
     const text = state.doc.sliceString(opening.to, end)
     const from = opening.to + text.length - text.trimStart().length
     const to = opening.to + text.trimEnd().length
-    if (from >= to) return
-
     const title = Decoration.mark({ class: `cm-lp-heading cm-lp-h${match[1]}` })
+    // An empty heading has no other visible content when the cursor leaves.
+    if (from >= to) {
+      ranges.push(title.range(ref.from, ref.to), Decoration.mark({ class: "cm-lp-mark" }).range(ref.from, ref.to))
+      return
+    }
+
     const marker = active ? Decoration.mark({ class: "cm-lp-mark" }) : hidden
     ranges.push(marker.range(ref.from, from), title.range(active ? ref.from : from, active ? ref.to : to))
     if (closing) ranges.push(marker.range(to, ref.to))

@@ -80,8 +80,71 @@ test("Chrome editing interactions", async t => {
   await key.press("ControlOrMeta+b")
   await key.type(" normal")
   assert.equal(await read(), "**bold** normal")
-  await mount("one\ntwo")
   const rows = page.locator(".cm-line")
+  // Based on manual checks in Obsidian 1.15.1. Positions are offsets in the original Markdown.
+  const step = async (press, doc, head, visible, level = 0) => {
+    await key.press(press)
+    const actual = await page.evaluate(() => ({
+      doc: view.state.sliceDoc(),
+      head: view.state.selection.main.head,
+      visible: [...view.contentDOM.querySelectorAll(".cm-line")].map(el => el.textContent).join("\n"),
+    }))
+    assert.deepEqual(actual, { doc, head, visible }, press)
+    assert.equal(await page.locator(".cm-lp-heading").count(), level ? 1 : 0, press)
+    if (level) assert.equal(await page.locator(".cm-lp-h" + level).count(), 1, press)
+  }
+  await t.test("heading typography and cursor positions after each keystroke", async () => {
+    await mount()
+    const height = async () => (await rows.first().boundingBox()).height
+    const normal = await height()
+    await step("#", "#", 1, "#", 1)
+    const h1 = await height()
+    assert.ok(h1 > normal)
+    await step("Space", "# ", 2, "# ", 1)
+    assert.equal(await height(), h1)
+    await step("a", "# a", 3, "# a", 1)
+    assert.equal(await height(), h1)
+    await step("Backspace", "# ", 2, "# ", 1)
+    await step("Backspace", "#", 1, "#", 1)
+    assert.equal(await height(), h1)
+    await step("#", "##", 2, "##", 2)
+    const h2 = await height()
+    assert.ok(h2 < h1 && h2 > normal)
+    await step("Space", "## ", 3, "## ", 2)
+    await step("Enter", "## \n", 4, "## \n", 2)
+    await step("ArrowLeft", "## \n", 3, "## \n", 2)
+    await step("a", "## a\n", 4, "## a\n", 2)
+    await step("ArrowRight", "## a\n", 5, "a\n", 2)
+    assert.equal(await height(), h2)
+    await step("ArrowLeft", "## a\n", 4, "## a\n", 2)
+    await mount()
+    await step("#", "#", 1, "#", 1)
+    await step("a", "#a", 2, "#a", 0)
+    assert.equal(await page.locator(".cm-lp-tag").textContent(), "#a")
+    assert.equal(await height(), normal)
+    await step("Backspace", "#", 1, "#", 1)
+    await step("Backspace", "", 0, "", 0)
+    await mount("\n# Heading")
+    const doc = "\n# Heading"
+    await step("ArrowDown", doc, 3, doc, 1)
+    await step("ArrowLeft", doc, 2, doc, 1)
+    await step("ArrowLeft", doc, 1, doc, 1)
+    await step("ArrowLeft", doc, 0, "\nHeading", 1)
+    await step("ArrowRight", doc, 1, doc, 1)
+  })
+  await t.test("moving one character at a time through inline formatting", async () => {
+    const doc = " **bold** and *italic*"
+    await mount(doc)
+    for (const direction of [1, -1]) {
+      for (let i = 1; i <= 10; i++) {
+        const head = direction === 1 ? i : 10 - i
+        const revealed = head >= 1 && head <= 9
+        await step(direction === 1 ? "ArrowRight" : "ArrowLeft", doc, head,
+          revealed ? " **bold** and italic" : " bold and italic")
+      }
+    }
+  })
+  await mount("one\ntwo")
   await rows.nth(1).click({ modifiers: ["Alt"], position: { x: 8, y: 6 } })
   assert.equal(await cursors(), 2)
   await key.type("Z")

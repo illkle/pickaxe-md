@@ -32,9 +32,8 @@ export const blocks: PreviewFeature = {
       display: "inline-block", width: "100%", borderTop: "2px solid var(--cm-lp-border, #8885)", verticalAlign: "middle",
     },
     ".cm-lp-quote": { color: "var(--cm-lp-quote-color, inherit)" },
-    ".cm-line.cm-lp-quote-row": {
-      position: "relative", paddingInlineStart: "calc(6px + var(--cm-lp-inset))",
-    },
+    ".cm-line.cm-lp-quote-row": { position: "relative" },
+    ".cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInlineStart: "calc(6px + var(--cm-lp-inset))" },
     ".cm-lp-quote-row::after": {
       content: '""', position: "absolute", insetBlock: "0", insetInlineStart: "6px",
       width: "var(--cm-lp-inset)", pointerEvents: "none",
@@ -45,7 +44,7 @@ export const blocks: PreviewFeature = {
     ".cm-lp-comment": { opacity: "0.6" },
   }),
   // A logical line can wrap or continue a quote without another explicit marker.
-  decorateLine(line, tree, ranges) {
+  decorateLine(line, tree, ranges, active) {
     let depth = 0
     for (let n: SyntaxNode | null = tree.resolveInner(line.to, -1); n; n = n.parent) {
       if (n.name === "Blockquote") depth++
@@ -53,7 +52,8 @@ export const blocks: PreviewFeature = {
     }
     if (depth && line.length) {
       ranges.push(Decoration.line({ attributes: {
-        class: "cm-lp-quote-row", style: `--cm-lp-inset:${depth * 0.875}em`,
+        class: active && /^\s*>/.test(line.text) ? "cm-lp-quote-row cm-lp-quote-editing" : "cm-lp-quote-row",
+        style: `--cm-lp-inset:${depth * 0.875}em`,
       } }).range(line.from))
     }
   },
@@ -65,7 +65,10 @@ export const blocks: PreviewFeature = {
       ranges.push(quote.range(from, to))
     } else if (name === "QuoteMark" || name === "HorizontalRule") {
       const line = state.doc.lineAt(from)
-      if (state.selection.ranges.some(r => r.from <= line.to && r.to >= line.from)) return
+      if (state.selection.ranges.some(r => r.from <= line.to && r.to >= line.from)) {
+        if (name === "QuoteMark") ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(from, to))
+        return
+      }
       if (name === "HorizontalRule") {
         ranges.push(divider.range(from, to))
         return

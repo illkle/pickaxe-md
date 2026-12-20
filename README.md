@@ -4,6 +4,10 @@ A Markdown editor toolkit for CodeMirror 6. Our goal is feature and interaction 
 
 The `core()` preset includes inline formatting, headings, lists, tasks, blockquotes, dividers, comments, tags, and external links. Move a cursor into a formatted span to edit its markers while adjacent spans stay formatted. Source shows the whole document as written. See the [parity table](https://github.com/illkle/pickaxe-md/blob/main/ROADMAP.md) for current limits and missing features.
 
+## Try the editor
+
+Run `npm ci` and `npm run demo` in the checkout, then open [the local demo](http://127.0.0.1:5303/). Set `PORT` to change the loopback port. The demo loads the same sample note as the browser tests. Edits stay in the current browser’s local storage. Switch between Live Preview and Source to compare the rendered note with its Markdown.
+
 ## Install from a local archive
 
 In the library checkout, use Node.js 26 and npm to build and test the package.
@@ -112,7 +116,7 @@ export const extensions = [
 ]
 ```
 
-To add your own rule, implement `PreviewFeature` from `pickaxe-md`. Its `decorate(node, state, ranges)` method can append inline CodeMirror decorations to `ranges`. The engine visits visible syntax nodes. Rules skip active lines by default. Set `reveal: "span"` to skip only selected spans or `reveal: "never"` to manage disclosure inside the rule. The optional `decorateLine(line, tree, ranges)` hook receives each visible line outside the current selections. Avoid retaining the Lezer cursor, adding block widgets, or replacing text across line breaks.
+To add your own rule, implement `PreviewFeature` from `pickaxe-md`. Its `decorate(node, state, ranges)` method can append inline CodeMirror decorations to `ranges`. The engine visits visible syntax nodes. Rules skip active lines by default. Set `reveal: "span"` to skip only selected spans or `reveal: "never"` to manage disclosure inside the rule. The optional `decorateLine(line, tree, ranges, active)` hook receives visible lines outside the current selections. With `reveal: "never"`, it also receives selected lines with `active` set to `true`. Avoid retaining the Lezer cursor, adding block widgets, or replacing text across line breaks.
 
 The styled preset uses system fonts and CSS `light-dark()`. Override `--cm-lp-accent`, `--cm-lp-interactive`, `--cm-lp-muted`, `--cm-lp-border`, and `--cm-lp-selection` on the editor to customize the palette. Style individual elements with `.cm-lp-heading`, `.cm-lp-h1` through `.cm-lp-h6`, `.cm-lp-strong`, `.cm-lp-em`, `.cm-lp-code`, `.cm-lp-bullet`, `.cm-lp-number`, `.cm-lp-task`, `.cm-lp-strike`, `.cm-lp-highlight`, `.cm-lp-quote`, `.cm-lp-rule`, `.cm-lp-comment`, `.cm-lp-tag`, and `.cm-lp-link`.
 

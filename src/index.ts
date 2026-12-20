@@ -9,8 +9,8 @@ export type PreviewMode = "live" | "source"
 export interface PreviewFeature {
   readonly theme?: Extension
   readonly reveal?: "line" | "span" | "never"
-  /** Called once per visible line outside all active selections. */
-  decorateLine?(line: Line, tree: Tree, ranges: Range<Decoration>[]): void
+  /** Active lines are included only when the feature manages its own reveal. */
+  decorateLine?(line: Line, tree: Tree, ranges: Range<Decoration>[], active: boolean): void
   decorate(node: SyntaxNodeRef, state: EditorState, ranges: Range<Decoration>[]): void
 }
 
@@ -47,8 +47,10 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
       const end = state.doc.lineAt(to).number
       for (let i = Math.max(previousLine + 1, state.doc.lineAt(from).number); i <= end; i++) {
         const line = state.doc.line(i)
-        if (active.some(range => range.from <= line.to && range.to >= line.from)) continue
-        for (const feature of lineFeatures) feature.decorateLine?.(line, tree, ranges)
+        const selected = active.some(range => range.from <= line.to && range.to >= line.from)
+        for (const feature of lineFeatures) {
+          if (!selected || feature.reveal === "never") feature.decorateLine?.(line, tree, ranges, selected)
+        }
       }
       previousLine = end
     }
