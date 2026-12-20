@@ -13,6 +13,7 @@ import { inlineImage, type InlineImage } from "./inline-editor.js"
 import { cellTheme } from "./table-cell.js"
 
 export type { TableCommand, TableContext, TableMenuItem, TableOptions } from "./table-menu.js"
+export type { TextMenuTarget as TableMenuTarget } from "./menu-target.js"
 export type { TableAction, TableSelection } from "./table-model.js"
 
 class Grid extends WidgetType {

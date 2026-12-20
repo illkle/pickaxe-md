@@ -28,9 +28,10 @@ export function formatMenu(item: Item): MenuItem {
   ] }
 }
 
-export function textMenu(item: Item, paragraph?: MenuItem[], insert?: MenuItem[]): MenuItem[] {
+export function textMenu(item: Item, paragraph?: MenuItem[], insert?: MenuItem[], selected = ""): MenuItem[] {
+  const disabled = selected.trim().includes("\n")
   return [
-    item("link"), item("externalLink"), formatMenu(item),
+    { ...item("link"), disabled }, { ...item("externalLink"), disabled }, formatMenu(item),
     { id: "paragraph", label: "Paragraph", disabled: !paragraph, children: paragraph },
     { id: "insert", label: "Insert", disabled: !insert, children: insert },
     item("cut", true), item("copy"), item("paste"), item("pastePlain"), item("selectAll"),

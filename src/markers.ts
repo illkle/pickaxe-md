@@ -8,6 +8,11 @@ import { literalRanges, previewSelection } from "./index.js"
 // renderer disappears and ordinary screen coordinates are available.
 export const renderedLine = Facet.define<(state: EditorState, line: Line) => boolean>()
 
+// Context menus use the same host policy as a link click. Returning a
+// callback indicates the target is actionable without opening anything.
+export const linkOpeners = Facet.define<(view: EditorView, kind: "internal" | "external", value: string) =>
+  ((event: MouseEvent) => void) | undefined>()
+
 // A single enclosing span is the unit of disclosure. Adjacent spans still
 // have independent markers, including when there are several carets.
 const span = /^(StrongEmphasis|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenBoth|OpenHighlight|OpenStrike|Link|InlineNote)$/

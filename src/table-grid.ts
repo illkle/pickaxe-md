@@ -4,7 +4,8 @@ import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineImage } from "./inline-editor.js"
 import { activateLink } from "./markers.js"
 import { isFormat } from "./format.js"
-import { caretAt, cellFormatter, paint, place, renderedOffset, startEditing, type Placement } from "./table-cell.js"
+import { caretAt, cellFormatter, cellTarget, paint, place, renderedOffset, startEditing, type Placement } from "./table-cell.js"
+import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
 import { labels, showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
@@ -189,7 +190,7 @@ export class TableGrid {
   }
 
   private action(command: TableCommand, pos: Cell, selection?: TableSelection, text?: SelectionRange | null) {
-    if (!this.live()) return
+    if (!this.live() || isTargetCommand(command)) return
     if (command === "source") return this.reveal(this.from, this.to)
     if (text && this.textAction(command, pos, text)) return
     if (isFormat(command)) return this.transform(selection ?? bounds(pos), cellFormatter(command), !!selection)
@@ -378,21 +379,29 @@ export class TableGrid {
     const area = this.area?.bounds
     const editor = !area && same(this.editing?.pos, pos) ? this.editing?.editor : null
     const onPadding = !!editor && !keyboard && !editor.contentDOM.contains(event.target as Node)
+    const offset = editor && !onPadding ? keyboard ? editor.state.selection.main.head : editor.posAtCoords(event) : null
+    const value = editor?.state.doc.toString() ?? cellText(this.text(pos))
+    const target = editor && offset != null ? textTarget(editor.state, offset) :
+      !editor && !keyboard && !area ? cellTarget(this.view, this.cell(pos), event, value) : null
     if (editor && !keyboard && !onPadding && editor.state.selection.main.empty) {
       // A context click can target a word. An existing text selection
       // remains intact even when the pointer is over a different word.
-      const offset = editor.posAtCoords(event)
-      if (offset) editor.dispatch({ selection: { anchor: offset } })
+      if (offset != null) editor.dispatch({ selection: { anchor: offset } })
     }
     const textSelection = editor?.state.selection.main ?? null
     const context: TableContext = {
       kind: area ? "selection" : editor ? "text" : "cell", textSelection,
-      trigger: keyboard ? "keyboard" : "pointer", onPadding,
-      cellText: editor?.state.doc.toString() ?? cellText(this.text(pos)), alignment: this.model.getAlignment(pos.col),
+      trigger: keyboard ? "keyboard" : "pointer", onPadding, target,
+      cellText: value, alignment: this.model.getAlignment(pos.col),
       view: this.view, cell: this.cell(pos), row: pos.row, column: pos.col, rowCount: this.model.rows.length,
       columnCount: this.model.width, text: this.text(pos), selection: area ? { ...area } : null,
       run: command => {
-        if (before === this.view.state.doc && this.live()) this.action(command, pos, area, textSelection)
+        if (before !== this.view.state.doc || !this.live()) return
+        if (!isTargetCommand(command)) return this.action(command, pos, area, textSelection)
+        if (!target) return
+        if (command === "openLink" || command === "copyUrl") return void runTarget(this.view, command, target, event)
+        this.enter(pos, target.from)
+        runTarget(this.editing!.editor, command, target, event)
       },
       updateCells: transform => {
         if (before !== this.view.state.doc || !this.live()) return

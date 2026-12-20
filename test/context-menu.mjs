@@ -11,6 +11,7 @@ test("Document context menu in Chrome", async t => {
       import { core, setPreviewMode } from "pickaxe-md/core"
       import { createTables, insertTable } from "pickaxe-md/tables"
       import { footnotes, insertFootnote } from "pickaxe-md/footnotes"
+      import { internalLinks } from "pickaxe-md/internal"
       import { callouts, insertCallout } from "pickaxe-md/callouts"
       import { editorMenu, runEditorCommand } from "pickaxe-md/context-menu"
       import { undo } from "@codemirror/commands"
@@ -30,7 +31,8 @@ test("Document context menu in Chrome", async t => {
         } : {}
         const tables = createTables({contextMenu:kind!=="native"})
         window.view = new EditorView({ parent: document.body, doc,
-          extensions:[core({features:[tables,footnotes]}),callouts,
+          extensions:[core({features:[tables,footnotes, internalLinks({open:ref=>events.push(ref.path)})],
+            onOpenLink:url=>events.push(url)}),callouts,
             editorMenu({...options, insert:kind==="bare"?undefined:insert}),EditorState.readOnly.of(kind==="locked")] })
         view.focus()
       }
@@ -60,6 +62,63 @@ test("Document context menu in Chrome", async t => {
     const { left, top, bottom } = await page.evaluate(at => view.coordsAtPos(at), at)
     await page.mouse.click(left + 1, (top + bottom) / 2, { button: "right" })
   }
+
+  await t.test("right-click link and tag commands select their editable text in both modes", async () => {
+    const samples = [
+      ['[Example](https://site.test/a "Title")', "Example", 'https://site.test/a "Title"', "https://site.test/a"],
+      ["[[Note#Heading|Display]]", "Display", "Note#Heading|Display", "Note"],
+      ["[Alias](A%20note.md)", "Alias", "A%20note.md", "A note.md"],
+      ["<https://example.com>", "example", "https://example.com", "https://example.com"],
+      ["#cats/black", "cats", "cats/black"],
+    ]
+    for (const [source, label, selection, destination] of samples) for (const raw of [false, true]) {
+      const doc = "x\n\n" + source + " end"
+      const index = doc.indexOf(label) + 2
+      await mount(doc)
+      if (raw) await page.evaluate(() => source())
+      await right(index)
+      assert.equal(await item("format").count(), 0)
+      if (destination) {
+        await item("openLink").click()
+        assert.deepEqual(await page.evaluate(() => events), [destination])
+        await right(index)
+      }
+      await item(destination ? "editLink" : "editTag").click()
+      const from = doc.indexOf(selection)
+      assert.deepEqual(await read(), [doc,[from, from + selection.length]])
+    }
+  })
+
+  await t.test("copy a resolved URL, skip multiline link insertion and delete an unshared footnote in one step", async () => {
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard",
+      {configurable:true, value:{writeText:async text => window.copied=text}}))
+    try {
+      const doc = "x\n\n[one][id]\n\n[id]: https://example.net"
+      await mount(doc)
+      await right(5)
+      await item("copyUrl").click()
+      assert.equal(await page.evaluate(() => copied), "https://example.net/")
+      assert.equal((await read())[0], doc)
+      await select([0,8])
+      await right(0)
+      assert.equal(await item("link").isDisabled(), true)
+      assert.equal(await item("externalLink").isDisabled(), true)
+      await key.press("Escape")
+    } finally { await page.evaluate(() => delete navigator.clipboard) }
+    const note = "Intro[^a].\n\n[^a]: Keep **formatting**\n    continuation\n\n{{unknown}}"
+    await mount(note)
+    await select([7])
+    await key.press("Shift+F10")
+    await item("deleteFootnote").click()
+    assert.equal((await read())[0], "Intro.\n\n\n{{unknown}}")
+    await run("undo")
+    assert.equal((await read())[0], note)
+    await mount(note.replace("Intro", "Intro[^a]"))
+    await select([7])
+    await key.press("Shift+F10")
+    assert.equal(await item("deleteFootnote").count(), 0)
+    await key.press("Escape")
+  })
 
   await t.test("a callout context click changes the outer type without losing metadata, content or selection", async () => {
     const doc = "x\n\n> [!info|a b]+ Title\n> Body\n> > [!tip]- Nested\n> > inner\n\ny"

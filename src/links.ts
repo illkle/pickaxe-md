@@ -1,33 +1,14 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import { owner, parentEditor } from "./inline-editor.js"
+import { owner } from "./inline-editor.js"
 import { syntaxTree } from "@codemirror/language"
-import type { EditorState } from "@codemirror/state"
-import type { SyntaxNode, Tree } from "@lezer/common"
+import { reference } from "./link-reference.js"
+import type { SyntaxNode } from "@lezer/common"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
-import { conceal, externalDestination as destination, linkGestures, linkText, revealLink, touchesInline } from "./markers.js"
+import { conceal, externalDestination as destination, linkGestures, linkOpeners, linkText, revealLink, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
   onOpenLink?: (url: string, view: EditorView, event: MouseEvent) => void
   onTagClick?: (tag: string, view: EditorView, event: MouseEvent) => void
-}
-
-const definitions = new WeakMap<Tree, Map<string, string>>()
-function reference(state: EditorState, label: string) {
-  state = state.facet(parentEditor)[0]?.state ?? state
-  const tree = syntaxTree(state)
-  let values = definitions.get(tree)
-  if (!values) {
-    const found = new Map<string, string>()
-    tree.iterate({ enter(node) {
-      if (node.name !== "LinkReference") return
-      const key = node.node.getChild("LinkLabel"), url = node.node.getChild("URL")
-      if (!key || !url || url.from <= key.to) return
-      const id = state.doc.sliceString(key.from + 1, key.to - 1).trim().toLowerCase()
-      if (!found.has(id)) found.set(id, state.doc.sliceString(url.from, url.to))
-    } })
-    definitions.set(tree, values = found)
-  }
-  return values.get(label.trim().toLowerCase())
 }
 
 // A widget after the destination gives the last character of the
@@ -50,6 +31,8 @@ export function links(options: LinkOptions = {}): PreviewFeature {
   return {
     reveal: "never",
     theme: [linkText,
+      options.onOpenLink ? linkOpeners.of((view, kind, value) =>
+        kind === "external" ? event => options.onOpenLink!(value, owner(view), event) : undefined) : [],
       EditorView.baseTheme({
         ".cm-line.cm-lp-link-definition": { fontSize: ".875em" },
         ".cm-lp-link-id": { fontSize: ".8em", color: "var(--cm-lp-muted,#888)" },

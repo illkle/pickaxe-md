@@ -9,6 +9,10 @@ const box = "M2 2H14V14H2Z "
 const heading = "M2 3V13 M9 3V13 M2 8H9 "
 const paths: Record<string, string> = {
   edit: "M3 10L11 2L14 5L6 13L2 14Z M9 4L12 7",
+  editLink: "M5 2H11 M8 2V14 M5 14H11 M4 8H2V4H4 M12 4H14V8H12",
+  editTag: "M6 2L4 14 M12 2L10 14 M2 6H14 M2 10H14",
+  openLink: "M8 1.5A6.5 6.5 0 1 1 7.99 1.5 M2 8H14 M8 1.5Q3 8 8 14.5Q13 8 8 1.5",
+  copyUrl: copy, deleteFootnote: trash,
   calloutType: "M2 3H14V11H7L3 14V11H2Z M5 7H11 M8 5V9",
   other: "M3 8H3.5 M7.75 8H8.25 M12.5 8H13", none: "M3 3L13 13 M13 3L3 13",
   heading1: heading + "M12 9L14 8V14", heading2: heading + "M11 9Q14 7 14 10L11 14H15",

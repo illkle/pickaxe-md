@@ -6,7 +6,7 @@ import type { SyntaxNode } from "@lezer/common"
 import { inlineKeys, owner } from "./inline-editor.js"
 import { previewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
-import { conceal, linkGestures, linkText, referenceType, revealLink, touchesInline } from "./markers.js"
+import { conceal, linkGestures, linkOpeners, linkText, referenceType, revealLink, touchesInline } from "./markers.js"
 
 export interface Reference {
   path: string
@@ -130,6 +130,18 @@ function destination(node: SyntaxNode, state: EditorState) {
 }
 
 export function internalLinks(options: InternalOptions = {}): CoreFeature {
+  function opener(view: EditorView, target: string) {
+    const link = parseReference(target)
+    if (link.path && !options.open) return
+    return (event: MouseEvent) => {
+      const parent = owner(view)
+      const pos = !link.path ? findReference(parent.state, link) : undefined
+      if (pos != null) {
+        parent.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
+        if (parent !== view) parent.focus()
+      } else options.open?.(link, parent, event)
+    }
+  }
   const source = options.suggest && completion(options.suggest, options.format)
   return {
     inline: true,
@@ -186,6 +198,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
           return true
         },
       }),
+      linkOpeners.of((view, kind, value) => kind === "internal" ? opener(view, value) : undefined),
       linkGestures((view, event, force) => {
         const element = (event.target as Element).closest<HTMLElement>("[data-lp-target]")
         if (!force && (!element || element.hasAttribute("data-lp-editing"))) return
@@ -198,17 +211,8 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
             if (target) break
           }
         }
-        if (!target) return
-        const link = parseReference(target)
-        if (link.path && !options.open) return
-        return { activate() {
-          const parent = owner(view)
-          const pos = !link.path ? findReference(parent.state, link) : undefined
-          if (pos != null) {
-            parent.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
-            if (parent !== view) parent.focus()
-          } else options.open?.(link, parent, event)
-        } }
+        const open = target && opener(view, target)
+        if (open) return { activate: () => open(event) }
       }),
       source ? [
         inlineKeys.of((view, key) => /^(?:Tab|Enter|ArrowUp|ArrowDown|Escape)$/.test(key) && !!selectedCompletion(view.state)),

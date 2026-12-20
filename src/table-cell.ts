@@ -11,6 +11,7 @@ import { externalDestination } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
 import { highlightColor } from "./colors.js"
 import { stripFormatting, surround, type FormatCommand } from "./format.js"
+import { nodeTarget } from "./menu-target.js"
 
 const inlineParser = parser.configure([coreSyntax, {
   defineNodes: ["CellLink"],
@@ -43,6 +44,25 @@ export function cellFormatter(command: FormatCommand) {
 // Offsets in the editable cell, before the parser's two-character prefix.
 const offsets = new WeakMap<Node, number>()
 const imageEnds = new WeakMap<Node, { from: number, to: number }>()
+
+// Inspect the displayed inline span without mounting a cell editor. The
+// saved text offsets already include Markdown delimiters and decoded breaks.
+export function cellTarget(view: EditorView, cell: HTMLElement, event: MouseEvent, value: string) {
+  const label = (event.target as Element).closest("u,[data-lp-tag]")
+  if (!label || !cell.contains(label)) return null
+  const offset = renderedOffset(cell, event.clientX, event.clientY) ?? (label.firstChild && offsets.get(label.firstChild))
+  if (offset == null) return null
+  const text = "x " + value, tree = inlineParser.parse(text)
+  const read = (a: number, b: number) => text.slice(a,b)
+  for (const side of [-1, 1] as const) {
+    for (let node: SyntaxNode | null = tree.resolve(offset + 2, side); node; node = node.parent) {
+      const target = nodeTarget(view.state, node, read, 2)
+      if (target) return target
+    }
+  }
+  return null
+}
+
 export function renderedOffset(cell: HTMLElement, x: number, y: number) {
   const rect = cell.getBoundingClientRect()
   if (y < rect.top || y >= rect.bottom) return

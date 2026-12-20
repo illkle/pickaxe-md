@@ -36,7 +36,9 @@ test("Table interactions in Chrome", async t => {
           },
         } : {}
         window.view = new EditorView({ parent: document.body, doc,
-          extensions: [core({appearance:"dark", features:[createTables(options),internalLinks()]}), richPaste(),
+          extensions: [core({appearance:"dark", features:[createTables(options),
+            internalLinks(kind === "links" ? {open:ref=>events.push(ref.path)} : {})],
+            onOpenLink:kind === "links" ? url=>events.push(url) : undefined}), richPaste(),
             EditorState.readOnly.of(kind === "readOnly"), kind === "filtered" ? EditorState.changeFilter.of(tr => !tr.newDoc.toString().includes("!")) : []] })
         view.focus()
       }
@@ -101,6 +103,51 @@ test("Table interactions in Chrome", async t => {
     await page.mouse.move(...await point(to), { steps: 8 })
     await page.mouse.up()
   }
+
+  await t.test("rendered links and active links or tags keep their table actions", async () => {
+    const samples = [
+      ["[[Note\\|Label]]", ".cm-lp-internal", "Note", [2,12]],
+      ["[Site](https://site.test/a)", ".cm-lp-link", "https://site.test/a", [7,26]],
+      ["label #tag/sub", ".cm-lp-tag", null, [7,14]],
+    ]
+    for (const [value, selector, target, offsets] of samples) {
+      const doc = "x\n\n| A | B |\n|---|---|\n| first | " + value + " |\n\ny"
+      await mount("links", doc)
+      const node = cell(1,1)
+      await node.locator(selector).click(right)
+      assert.equal(await action("row").count(), 1)
+      assert.equal(await action("editLink").count(), 0)
+      assert.equal(await action("copyUrl").count(), Number(value.startsWith("[Site")))
+      if (target) {
+        await action("openLink").click()
+        assert.deepEqual(await page.evaluate(() => events), [target])
+      } else await press("Escape")
+      assert.equal(await current(), null)
+      await cell(1,0).click()
+      await press("Tab ArrowRight")
+      await node.locator(selector).first().click(right)
+      assert.equal(await action("column").count(), 1)
+      assert.equal(await action("format").count(), 0)
+      await action(target ? "editLink" : "editTag").click()
+      assert.deepEqual(await current(), [1,1,value.replace("\\|","|"), ...offsets,true])
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a host menu receives link offsets in decoded cell text and can edit the destination later", async () => {
+    const doc = original.replace("[[Compare\\|Link]]", "first<br>[[Compare\\|Link]]")
+    await mount("render", doc)
+    await cell(1,2).locator(".cm-lp-internal").click(right)
+    assert.deepEqual(await page.evaluate(() => context.target), {kind:"internal",value:"Compare",from:8,to:20})
+    await page.evaluate(() => invoke("editLink"))
+    assert.deepEqual(await current(), [1,2,"first\n[[Compare|Link]]",8,20,true])
+    await page.keyboard.type("Other")
+    assert.equal(await read(), doc.replace("Compare\\|Link", "Other"))
+    await page.evaluate(() => invoke("editLink"))
+    assert.deepEqual((await current()).slice(3,5), [13,13])
+    assert.equal(await page.evaluate(() => undo()), true)
+    assert.equal(await read(), doc)
+  })
 
   await t.test("row, column and sort menus target the clicked cell and share one history", async () => {
     for (const [group, id, row, col, check] of [

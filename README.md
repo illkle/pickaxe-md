@@ -196,6 +196,8 @@ export const addTable = (view: import("@codemirror/view").EditorView) =>
 
 Omit an entry in `insert` to omit that action and its feature import. Code blocks and horizontal rules are always available. To render a custom menu, supply `onContextMenu(event, context, items)`. The callback receives the result of `menuItems`. The context exposes `trigger`, `view`, the full `selection`, and the selected Markdown in `text`. Calling `context.run(command)` restores that selection and ignores the command if the document has changed. Clipboard commands depend on browser permissions.
 
+When the pointer or keyboard caret is over a link, tag, footnote or rendered callout, `context.target` describes it. It has `kind`, `value`, and the UTF-16 offsets `from` and `to` in the document. Ordinary text has no target. Link destinations and tag names can be selected with `editLink` and `editTag`. External destinations have a `url` for `copyUrl`. The `openLink` action delegates to the same host callback as a click. The menu offers `deleteFootnote` when a reference has its own unshared definition in the parsed document.
+
 Paragraph actions apply to the lines touched by the current selections. They preserve the selection direction. Inserting a callout selects its type, inserting a table puts the caret in the first header, and inserting a footnote leaves the caret after the reference. Wrapping text in a code block preserves its contents verbatim, including leading numbers.
 
 ### Table selection and context menus
@@ -241,6 +243,8 @@ export const extensions = core({ features: [grid] })
 ```
 
 For a host-rendered menu, supply `onContextMenu(event, context, items)`. The callback receives the final items after `menuItems` runs. Render `children` recursively and call the chosen item's `run?.()`. You can also call `context.run("duplicateRow")` directly. Built-in commands ignore stale requests after the document changes or the grid unmounts. Set `contextMenu: false` to leave the browser menu untouched.
+
+For links or tags, inspect `context.target` in the menu hook. Its offsets address `context.cellText`, after decoding escaped pipes and line breaks. On a rendered link, the open and copy actions can run without entering the cell. Inside the cell editor, `editLink` selects the destination, including a wiki alias, and `editTag` selects the name without the hash. The target is `null` on padding, plain text or a rectangle. Exported types include `TableContext`, `TableMenuTarget`, `TableMenuItem` and `TableCommand`.
 
 A host action can call `context.updateCells((text, row, column) => ...)` to transform the clicked cell or the selected rectangle in one undo step. Input and output use the cell editor's Markdown with literal pipes and newlines. The library handles table escaping. Return `undefined` or the original text to skip a cell. Opening the host's UI can move focus. The captured area is still the target until the source changes or the grid is removed.
 

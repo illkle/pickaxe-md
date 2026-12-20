@@ -2,15 +2,18 @@ import type { SelectionRange } from "@codemirror/state"
 import { formatMenu, textLabels, textMenu, withIcons, type TextCommand } from "./text-menu.js"
 import type { EditorView } from "@codemirror/view"
 import { closePopup, popup, type MenuItem } from "./menu.js"
+import { targetLabels, targetMenu, type TargetCommand, type TextMenuTarget } from "./menu-target.js"
 import type { TableAction, TableSelection } from "./table-model.js"
 
-export type TableCommand = TableAction | TextCommand | "source" | "clear" | "delete"
+export type TableCommand = TableAction | TextCommand | Exclude<TargetCommand, "deleteFootnote"> | "source" | "clear" | "delete"
 
 export interface TableContext {
   readonly view: EditorView
   readonly cell: HTMLTableCellElement
   readonly kind: "cell" | "text" | "selection"
   readonly trigger: "keyboard" | "pointer"
+  /** Position within cellText. Null on a rectangle, padding or plain text. */
+  readonly target: TextMenuTarget | null
   /** True when a pointer targeted the padding around the active editor. */
   readonly onPadding: boolean
   /** UTF-16 offsets in the unescaped cell editor. Null outside text editing. */
@@ -46,7 +49,7 @@ export interface TableOptions {
 }
 
 export const labels: Record<TableCommand, string> = {
-  ...textLabels,
+  ...textLabels, ...targetLabels,
   addRowAbove: "Add row above", addRow: "Add row below", duplicateRow: "Duplicate row",
   removeRow: "Delete row", up: "Move row up", down: "Move row down",
   addColumnBefore: "Add column to the left", addColumn: "Add column to the right", duplicateColumn: "Duplicate column",
@@ -72,7 +75,9 @@ function defaults(ctx: TableContext): TableMenuItem[] {
   if (ctx.column > 0) column.push(item("left", true))
   if (ctx.column + 1 < ctx.columnCount) column.push(item("right", !ctx.column))
   column.push(...align, item("duplicateColumn", true), item("removeColumn"))
-  const text = ctx.textSelection ? textMenu(item) : []
+  const range = ctx.textSelection
+  const text = targetMenu(range ? textMenu(item, undefined, undefined, ctx.cellText.slice(range.from, range.to)) : [],
+    ctx.view, ctx.target, command => { if (command !== "deleteFootnote") ctx.run(command) }, !!range, true)
   if (ctx.onPadding) return text
   return [
     ...text, { id: "row", label: "Row", children: row, separatorBefore: !!text.length },
