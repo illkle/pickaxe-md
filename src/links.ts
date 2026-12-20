@@ -11,11 +11,11 @@ const hidden = Decoration.replace({})
 /** The host decides whether to navigate or search. No URL is loaded by the extension. */
 export function links(options: LinkOptions = {}): PreviewFeature {
   return {
-    reveal: "span",
+    reveal: "never",
     theme: [
       EditorView.baseTheme({
         ".cm-lp-link": { color: "var(--cm-lp-accent, #7d68d6)", textDecoration: "underline" },
-        ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "#8472cc20", borderRadius: "4px" },
+        ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "#8472cc22", borderRadius: "1em", padding: ".18em .6em", fontSize: ".9em" },
       }),
       EditorView.domEventHandlers({
         mousedown(event, view) {
@@ -38,18 +38,41 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         }).range(ref.from, ref.to))
         return
       }
+      if (ref.name === "URL") {
+        const parent = ref.node.parent?.name
+        if (parent && ["Link", "Image", "Autolink", "LinkReference"].includes(parent)) return
+        const url = destination(state.doc.sliceString(ref.from, ref.to), true)
+        if (url) ranges.push(linkMark(url, false).range(ref.from, ref.to))
+        return
+      }
       if (ref.name !== "Link" && ref.name !== "Autolink") return
       const node = ref.node
       const url = node.getChild("URL")
       const [left, right] = node.getChildren("LinkMark")
       if (!url || !left || !right || left.to >= right.from) return
-      const value = state.doc.sliceString(url.from, url.to).replace(/^<(.+)>$/, "$1")
-      if (!/^(?:https?:\/\/|mailto:)\S+$/i.test(value)) return
-      // Replacements produced by view plugins must stay on a single line.
-      if (state.doc.lineAt(right.from).to < ref.to) return
-      const mark = Decoration.mark({ class: "cm-lp-link", attributes: { "data-lp-url": value, title: value } })
-      ranges.push(hidden.range(left.from, left.to), mark.range(left.to, right.from),
-                  hidden.range(right.from, ref.to))
+      const value = destination(state.doc.sliceString(url.from, url.to), ref.name === "Autolink")
+      if (!value) return
+      const active = state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)
+      const marker = active || state.doc.lineAt(right.from).to < ref.to
+        ? Decoration.mark({ class: "cm-lp-mark" }) : hidden
+      const mark = linkMark(value, !active && ref.name === "Link")
+      ranges.push(marker.range(left.from, left.to), mark.range(left.to, right.from),
+                  marker.range(right.from, ref.to))
     },
   }
+}
+
+function linkMark(value: string, icon: boolean) {
+  return Decoration.mark({
+    class: icon ? "cm-lp-link cm-lp-link-icon" : "cm-lp-link",
+    attributes: { "data-lp-url": value, title: value },
+  })
+}
+
+function destination(text: string, auto: boolean) {
+  const value = text.replace(/^<(.+)>$/, (_, url: string) => url.replace(/ /g, "%20")).replace(/\\([()])/g, "$1")
+  if (/^(?:https?:\/\/|mailto:)\S+$/i.test(value)) return value
+  if (auto && /^www\./i.test(value)) return "https://" + value
+  if (auto && /^[^\s:@]+@[^\s:@]+$/.test(value)) return "mailto:" + value
+  return null
 }

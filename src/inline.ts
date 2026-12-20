@@ -2,6 +2,7 @@ import { Decoration, EditorView } from "@codemirror/view"
 import type { PreviewFeature } from "./index.js"
 
 const hidden = Decoration.replace({})
+const shown = Decoration.mark({ class: "cm-lp-mark" })
 const styles = new Map([
   ["StrongEmphasis", "strong"], ["Emphasis", "em"], ["InlineCode", "code"],
   ["Strikethrough", "strike"], ["Highlight", "highlight"],
@@ -19,16 +20,15 @@ export const inline: PreviewFeature = {
     ".cm-lp-strike": { textDecoration: "line-through" },
     ".cm-lp-highlight": { backgroundColor: "var(--cm-lp-color, #ffdb0066)" },
     ".cm-lp-code": {
-      fontFamily: "monospace",
+      fontFamily: "ui-monospace, monospace", fontSize: "0.875em", padding: "0.12em 0.25em",
       backgroundColor: "rgba(128, 128, 128, .15)",
       borderRadius: "3px",
     },
   }),
   decorate(ref, state, ranges) {
     if (ref.name === "Escape") {
-      if (!state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)) {
-        ranges.push(hidden.range(ref.from, ref.from + 1))
-      }
+      const active = state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)
+      ranges.push((active ? shown : hidden).range(ref.from, ref.from + 1))
       return
     }
     const style = styles.get(ref.name)
@@ -44,8 +44,8 @@ export const inline: PreviewFeature = {
       attributes: color ? { style: "--cm-lp-color:" + color } : undefined,
     })
     ranges.push(mark.range(start, close.from))
-    if (!state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)) {
-      ranges.push(hidden.range(open.from, start), hidden.range(close.from, close.to))
-    }
+    const active = state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)
+    const marker = active ? shown : hidden
+    ranges.push(marker.range(open.from, start), marker.range(close.from, close.to))
   },
 }

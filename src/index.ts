@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language"
-import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state"
+import { StateEffect, StateField, type EditorState, type Extension, type Line, type Range } from "@codemirror/state"
 import { Decoration, ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view"
-import type { SyntaxNodeRef } from "@lezer/common"
+import type { SyntaxNodeRef, Tree } from "@lezer/common"
 
 export type PreviewMode = "live" | "source"
 
@@ -9,6 +9,8 @@ export type PreviewMode = "live" | "source"
 export interface PreviewFeature {
   readonly theme?: Extension
   readonly reveal?: "line" | "span" | "never"
+  /** Called once per visible line outside all active selections. */
+  decorateLine?(line: Line, tree: Tree, ranges: Range<Decoration>[]): void
   decorate(node: SyntaxNodeRef, state: EditorState, ranges: Range<Decoration>[]): void
 }
 
@@ -38,8 +40,18 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
   }))
   const ranges: Range<Decoration>[] = []
   const tree = syntaxTree(state)
-  let previousEnd = -1
+  const lineFeatures = features.filter(f => f.decorateLine)
+  let previousLine = 0, previousEnd = -1
   for (const { from, to } of view.visibleRanges) {
+    if (lineFeatures.length) {
+      const end = state.doc.lineAt(to).number
+      for (let i = Math.max(previousLine + 1, state.doc.lineAt(from).number); i <= end; i++) {
+        const line = state.doc.line(i)
+        if (active.some(range => range.from <= line.to && range.to >= line.from)) continue
+        for (const feature of lineFeatures) feature.decorateLine?.(line, tree, ranges)
+      }
+      previousLine = end
+    }
     tree.iterate({
       from, to,
       enter(node) {

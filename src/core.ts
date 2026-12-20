@@ -1,5 +1,6 @@
 import { markdown } from "@codemirror/lang-markdown"
 import type { Extension } from "@codemirror/state"
+import { appearance, type Appearance } from "./appearance.js"
 import { blocks } from "./blocks.js"
 import { editorOptions, type EditorOptions } from "./editor.js"
 import { headings } from "./headings.js"
@@ -18,6 +19,7 @@ export const coreFeatures = [...formatting, links()] as const
 
 export interface CoreOptions extends EditorOptions, LinkOptions {
   mode?: PreviewMode
+  appearance?: Appearance | false
 }
 
 /** A ready-to-use Markdown language and preview for everyday editing. */
@@ -25,6 +27,7 @@ export function core(options: CoreOptions = {}): Extension {
   return [
     markdown({ extensions: coreSyntax, addKeymap: options.shortcuts !== false }),
     livePreview({ features: [...formatting, links(options)], mode: options.mode }),
-    editorOptions(options),
+    options.appearance === false ? [] : appearance(options.appearance ?? "auto"),
+    editorOptions({ readableLineLength: options.appearance === false ? undefined : 80, ...options }),
   ]
 }

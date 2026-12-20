@@ -13,7 +13,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | --- | --- | --- | --- |
 | 1 | [Bold and italic][syntax] | ✅ Done | Both asterisk and underscore forms, including nested emphasis. |
 | 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. |
-| 1 | [Headings][syntax] | ✅ Done | Render six ATX levels and hide optional closing hashes. |
+| 1 | [Headings][syntax] | ✅ Done | Render six ATX levels and hide optional closing hashes. Retain typography when markers appear. |
 | 1 | [Escaped punctuation][syntax] | ✅ Done | Hide the escape backslash in preview and show it when the cursor touches the escape. |
 | 1 | [Strikethrough][syntax] | ✅ Done | Render text between paired `~~` markers with a line through it. |
 | 1 | [Horizontal rules][syntax] | ✅ Done | Replace parsed thematic breaks with dividers. List markers and Setext underlines stay distinct. |
@@ -22,15 +22,15 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 2 | [Live Preview reveal][modes] | ✅ Done | Reveal markers for the selected inline spans while keeping adjacent formatting and task labels in preview. |
 | 2 | [Multiple cursors][cursors] | ✅ Done | Alt/Option-click to add cursors, Shift-Alt-drag for a rectangle, and Escape to simplify the selection. |
 | 2 | [Bulleted, numbered, and nested lists][syntax] | ✅ Done | Preview bullets and explicit numbers, keeping the original nesting. Editing commands are tracked separately. |
-| 2 | [Task list checkboxes][syntax] | ✅ Done | Toggle one Unicode status character. Space is unchecked. Other characters, including `?` and `-`, are checked. Undo restores the original marker. |
+| 2 | [Task list checkboxes][syntax] | ✅ Done | Toggle one Unicode status character. Space is unchecked. Non-space symbols are checked. Only `x` and `X` cross out the label. Undo restores the original marker. |
 | 2 | [Highlights][syntax] | ✅ Done | Render `==text==` with a default color or a red, orange, yellow, green, blue, or purple circle prefix. |
-| 2 | [Inline and block comments][syntax] | ✅ Done | Keep `%%` comments visible and editable across blank lines. Their contents are styled as literal text. |
-| 2 | [Blockquotes][syntax] | ✅ Done | Style quoted text, nesting, and continuation lines. Reveal quote markers on the active line. |
+| 2 | [Inline and block comments][syntax] | ✅ Done | Keep `%%` comments visible and editable across blank lines. Render nested Markdown within the dimmed comment and keep the delimiters visible. |
+| 2 | [Blockquotes][syntax] | ✅ Done | Keep quote bars aligned across wrapped text, nesting, and continuation lines. Reveal quote markers on the active line. |
 | 2 | [Tags][tags] | ✅ Done | Recognize Unicode and nested tags, exclude numeric-only tags, and pass Ctrl/Cmd-clicks to the host. |
-| 2 | [External links][syntax] | ✅ Done | Show link labels, reveal destinations for editing, and delegate Ctrl/Cmd-clicks on HTTP(S) and mailto links to the host. |
+| 2 | [External links][syntax] | ✅ Done | Style labels, bare URLs, and email addresses. Reveal destinations for editing and delegate Ctrl/Cmd-clicks to the host. |
 | 2 | [Automatic pairing][settings] | ✅ Done | Pair brackets, quotes, and Markdown delimiters when typing or wrapping a selection. |
 | 2 | [Indentation guides][settings] | ✅ Done | Draw a vertical guide for each parent list level across wrapped lines. |
-| 2 | [Basic editing shortcuts][shortcuts] | ✅ Done | Use CodeMirror history, navigation and editing keymaps with native clipboard handling. Hosts can opt out. |
+| 2 | [Basic editing shortcuts][shortcuts] | ✅ Done | Use CodeMirror history, navigation and editing keymaps, bold and italic toggles, and native clipboard handling. Hosts can opt out. |
 | 3 | [Smart lists][settings] | 🟡 Partial | The preset includes CodeMirror’s Markdown keymap. Check continuation, indentation, exiting lists, and numbering against Obsidian. |
 | 3 | [Heading and list folding][folding] | 🔵 Planned | Toggle individual sections and fold or unfold all sections. |
 | 3 | [Code blocks][syntax] | 🟡 Partial | Preview skips code contents. Add block styling and language-aware highlighting with optional language support. |
@@ -65,7 +65,15 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 
 Run `npm test` for document preservation, parser integration, selection reveal, task edits, and module isolation. Run `npm run test:browser` with Google Chrome installed for typing, multiple cursors, link activation, undo, and mode switching.
 
-Spot checks in Obsidian 1.15.1 on macOS covered adjacent formatting, color highlights, nested quotes, comments, and task states. The table tracks the specific behavior in each row. Visual details and some interactions can still differ. For example, pickaxe-md treats Markdown inside block comments as literal text, while Obsidian can style a heading inside a dimmed comment.
+The comparison uses [the same Markdown note](test/fixtures/Compare.md) in both editors. Open the file in Live Preview with the default Obsidian theme, a 16 px text size, and enough width to avoid wrapping. Compare relative to the first line of content so that the host title and toolbars do not affect the measurement.
+
+| Evidence | Scope |
+| --- | --- |
+| Obsidian 1.15.1 on macOS, dark theme | Reference screenshots show inline reveal, custom task states, list indentation, nested quotes, a colored highlight, a tag, a link, a heading inside a block comment, and a divider. |
+| Chrome layout regression | Eight vertical positions relative to the first line must stay within 5 CSS pixels of the reference. The test also checks heading height on reveal, task visibility during label edits, theme switching, and exact Source text. |
+| Chrome interaction tests | Keyboard pairing and deletion, bold and italic shortcuts, wrapped text, rectangular selections, undo, and callbacks. These checks verify pickaxe-md behavior independently of Obsidian. |
+
+Exact font rendering varies across platforms. The light palette, keyboard edge cases, and wrapped layouts still need direct comparison with Obsidian. The host chooses how to handle links and tags. The interactive highlight color picker remains under Effort 3.
 
 For new features, test incomplete input, keyboard access, IME composition, large documents, and behavior when an optional provider is unavailable. Check the packed ESM files and type declarations in a clean consumer.
 

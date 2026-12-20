@@ -19,7 +19,7 @@ for (const feature of [null, ...modules, "core"]) {
       format: "esm", bundle: true, write: false, metafile: true, external,
     })
     const expected = ["dist/index.js", "<stdin>"]
-    if (feature === "core") expected.push(...modules.map(m => `dist/${m}.js`))
+    if (feature === "core") expected.push("dist/appearance.js", ...modules.map(m => `dist/${m}.js`))
     if (feature) expected.push(`dist/${feature}.js`)
     assert.deepEqual(Object.keys(result.metafile.inputs).sort(), expected.sort())
   })

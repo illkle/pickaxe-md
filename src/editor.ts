@@ -1,3 +1,4 @@
+import type { SyntaxNode } from "@lezer/common"
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap, simplifySelection } from "@codemirror/commands"
 import { syntaxTree } from "@codemirror/language"
@@ -16,7 +17,62 @@ export interface EditorOptions {
   shortcuts?: boolean
 }
 
-const pendingBullet = new WeakSet<EditorState>()
+// Only remove closers inserted by the immediately preceding input. An identical
+// run of characters in an existing document is ordinary editable Markdown.
+const freshPair = new WeakMap<EditorState, string>()
+
+function deleteFreshPair(view: EditorView) {
+  const { state } = view
+  const pair = freshPair.get(state)
+  if (!pair || state.readOnly || view.composing) return false
+  const { head } = state.selection.main
+  if (state.doc.sliceString(head - pair.length, head + pair.length) !== pair + pair) return false
+  view.dispatch({
+    changes: { from: head - pair.length, to: head + pair.length },
+    selection: { anchor: head - pair.length },
+    userEvent: "delete.backward",
+  })
+  return true
+}
+
+function toggleEmphasis(delimiter: "*" | "**") {
+  return (view: EditorView) => {
+    const { state } = view
+    if (state.readOnly) return false
+    const size = delimiter.length
+    if (freshPair.get(state) === delimiter) return deleteFreshPair(view)
+    const type = size === 1 ? "Emphasis" : "StrongEmphasis"
+    const changes = state.changeByRange(range => {
+      const { from, to } = range
+      // Only remove delimiters belonging to the same parsed span. This also
+      // handles underscore markup and avoids turning **bold** into *bold* on Mod-i.
+      for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(from, 1); n; n = n.parent) {
+        if (n.name !== type) continue
+        if (range.empty && from === n.to - size) return { range: EditorSelection.cursor(n.to) }
+        const all = from === n.from && to === n.to
+        const inside = !range.empty && from >= n.from + size && to <= n.to - size &&
+          from - n.from <= 3 && n.to - to <= 3 &&
+          /^[*_]+$/.test(state.doc.sliceString(n.from, from)) &&
+          /^[*_]+$/.test(state.doc.sliceString(to, n.to))
+        if (!all && !inside) continue
+        const left = all ? from : from - size
+        const end = all ? to - 2 * size : to - size
+        return {
+          changes: [{ from: n.from, to: n.from + size }, { from: n.to - size, to: n.to }],
+          range: range.head < range.anchor ? EditorSelection.range(end, left) : EditorSelection.range(left, end),
+        }
+      }
+      return {
+        changes: [{ from, insert: delimiter }, { from: to, insert: delimiter }],
+        range: EditorSelection.range(range.anchor + size, range.head + size),
+      }
+    })
+    view.dispatch(changes, { userEvent: "input.format", scrollIntoView: true })
+    if (state.selection.ranges.length === 1 && state.selection.main.empty &&
+        view.state.doc.length === state.doc.length + size * 2) freshPair.set(view.state, delimiter)
+    return true
+  }
+}
 
 // Extend CodeMirror's quote and bracket handling for doubled Markdown delimiters.
 const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
@@ -24,6 +80,13 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
   const main = state.selection.main
   if (state.readOnly || view.compositionStarted || from !== main.from || to !== main.to ||
       !/^[*_~=%`]$/.test(char)) return false
+  // Turning two auto-paired marks into a fence should leave exactly three.
+  if ((char === "`" || char === "~") && freshPair.has(state) &&
+      state.doc.lineAt(from).text.trim() === char.repeat(4)) {
+    view.dispatch({ changes: { from, to: from + 2, insert: char },
+      selection: { anchor: from + 1 }, userEvent: "input.type" })
+    return true
+  }
   const doubled = "~=%".includes(char)
   const { doc } = state
   const changes = state.changeByRange(range => {
@@ -40,7 +103,11 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
       }
     }
     const literal = () => ({ changes: { from, insert: char }, range: EditorSelection.cursor(from + 1) })
-    if (before.endsWith("\\")) return literal()
+    if (before.endsWith("\\")) {
+      let start = from - 1
+      while (start > 0 && doc.sliceString(start - 1, start) === "\\") start--
+      if ((from - start) % 2) return literal()
+    }
     const second = before.endsWith(char) && !before.endsWith(char + char)
     if (after.startsWith(char)) {
       // Only step over delimiters that close an existing Markdown span.
@@ -59,9 +126,11 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
     return { changes: { from, insert: char + pair }, range: EditorSelection.cursor(from + 1) }
   })
   view.dispatch(changes, { userEvent: "input.type", scrollIntoView: true })
-  if (char === "*" && main.empty && state.selection.ranges.length === 1 &&
-      view.state.doc.length === doc.length + 2 && /^\s*\*\*$/.test(view.state.doc.lineAt(from).text)) {
-    pendingBullet.add(view.state)
+  const pair = doubled ? char + char : char
+  if (main.empty && state.selection.ranges.length === 1 &&
+      view.state.doc.length === doc.length + 1 + pair.length &&
+      view.state.doc.sliceString(from + 1 - pair.length, from + 1 + pair.length) === pair + pair) {
+    freshPair.set(view.state, pair)
   }
   return true
 })
@@ -69,9 +138,9 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
 // Do not leave an extra asterisk when the user starts a bulleted list.
 const startBullet = EditorView.inputHandler.of((view, from, to, text) => {
   const { state } = view
-  if (text !== " " || !pendingBullet.has(state) || from !== to ||
-      state.readOnly || view.compositionStarted || from !== state.doc.lineAt(from).to - 1) return false
-  pendingBullet.delete(state)
+  if (text !== " " || freshPair.get(state) !== "*" || from !== to ||
+      state.readOnly || view.compositionStarted || from !== state.doc.lineAt(from).to - 1 ||
+      !/^\s*\*\*$/.test(state.doc.lineAt(from).text)) return false
   view.dispatch({ changes: { from, to: from + 1, insert: " " }, selection: { anchor: from + 1 }, userEvent: "input.type" })
   return true
 })
@@ -93,7 +162,7 @@ function guides(view: EditorView) {
         if (n.name !== "ListItem" || n.from >= line.from) continue
         const parent = state.doc.lineAt(n.from)
         const column = countColumn(parent.text.slice(0, n.from - parent.from), state.tabSize)
-        backgrounds.push(`linear-gradient(#8885,#8885) ${edge} ${column + 0.5}ch top / 1px 100% no-repeat`)
+        backgrounds.push(`linear-gradient(#8884,#8884) ${edge} calc(${column}ch + var(--cm-lp-guide-offset, .5ch)) top / 1px 100% no-repeat`)
       }
       if (backgrounds.length) {
         ranges.push(Decoration.line({ attributes: {
@@ -110,7 +179,7 @@ const indentationGuides = [
   EditorView.baseTheme({
     ".cm-line.cm-lp-guides": { position: "relative" },
     ".cm-lp-guides::before": {
-      content: '""', position: "absolute", inset: "0 2px", pointerEvents: "none",
+      content: '""', position: "absolute", inset: "0 6px", pointerEvents: "none",
       background: "var(--cm-lp-guides)",
     },
   }),
@@ -141,7 +210,11 @@ export function editorOptions(options: EditorOptions = {}): Extension {
     rectangularSelection({ eventFilter: e => e.button === 1 || e.altKey && e.shiftKey }),
     keymap.of([{ key: "Escape", run: simplifySelection }]),
   )
-  if (options.autoPair !== false) extensions.push(startBullet, markdownPairs, closeBrackets(), keymap.of(closeBracketsKeymap))
-  if (options.shortcuts !== false) extensions.push(history(), keymap.of([...historyKeymap, ...defaultKeymap]))
+  if (options.autoPair !== false) extensions.push(startBullet, markdownPairs, closeBrackets(), keymap.of([{ key: "Backspace", run: deleteFreshPair }, ...closeBracketsKeymap]))
+  if (options.shortcuts !== false) extensions.push(history(), keymap.of([
+    { key: "Mod-b", run: toggleEmphasis("**") },
+    { key: "Mod-i", run: toggleEmphasis("*") },
+    ...historyKeymap, ...defaultKeymap,
+  ]))
   return extensions
 }

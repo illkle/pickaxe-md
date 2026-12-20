@@ -1,7 +1,7 @@
-import { Strikethrough, TaskList, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { Autolink, Strikethrough, TaskList, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 
 const highlight = { resolve: "Highlight", mark: "HighlightMark" }
-const tag = /#[\p{L}\p{M}\p{N}\p{So}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\u200d_-]+)*/uy
+const tag = /#[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+)*/uy
 
 const syntax: MarkdownConfig = {
   defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment",
@@ -19,7 +19,8 @@ const syntax: MarkdownConfig = {
       if (ch !== 37 || cx.char(pos + 1) !== 37) return -1
       const end = cx.text.indexOf("%%", pos + 2 - cx.offset)
       if (end < 0 || cx.slice(pos, end + cx.offset).includes("\n")) return -1
-      return cx.addElement(cx.elt("InlineComment", pos, end + cx.offset + 2))
+      const content = cx.parser.parseInline(cx.slice(pos + 2, end + cx.offset), pos + 2)
+      return cx.addElement(cx.elt("InlineComment", pos, end + cx.offset + 2, content))
     },
   }, {
     name: "Hashtag",
@@ -40,11 +41,19 @@ const syntax: MarkdownConfig = {
     parse(cx, line) {
       if (!line.text.startsWith("%%", line.pos) || line.text.indexOf("%%", line.pos + 2) >= 0) return false
       const from = cx.lineStart + line.pos
+      // Feed only the body back into Lezer, with offsets relative to the original
+      // document. Keeping the two boundary markers outside prevents recursion.
+      const body = [line.text.slice(line.pos + 2)]
+      function finish(to: number) {
+        const content = cx.elt(cx.parser.parse(body.join("\n")), from + 2)
+        cx.addElement(cx.elt("BlockComment", from, to, [content]))
+      }
       while (cx.nextLine()) {
         const close = line.text.indexOf("%%")
+        body.push(close < 0 ? line.text : line.text.slice(0, close))
         if (close < 0) continue
         const end = cx.lineStart + close + 2
-        cx.addElement(cx.elt("BlockComment", from, end))
+        finish(end)
         const tail = line.text.slice(close + 2)
         if (tail.trim()) {
           cx.addElement(cx.elt("Paragraph", end, end + tail.length, cx.parser.parseInline(tail, end)))
@@ -52,7 +61,7 @@ const syntax: MarkdownConfig = {
         cx.nextLine()
         return true
       }
-      cx.addElement(cx.elt("BlockComment", from, cx.prevLineEnd()))
+      finish(cx.prevLineEnd())
       return true
     },
   }, {
@@ -79,4 +88,4 @@ const syntax: MarkdownConfig = {
   }],
 }
 
-export const coreSyntax: MarkdownExtension = [TaskList, Strikethrough, syntax]
+export const coreSyntax: MarkdownExtension = [TaskList, Strikethrough, Autolink, syntax]

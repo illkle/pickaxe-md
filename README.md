@@ -57,22 +57,24 @@ export function dispose() {
 }
 ```
 
-Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves the selection and adds no undo step. The preset includes history and key bindings.
+Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves the selection and adds no undo step. The preset includes history and key bindings. Ctrl/Cmd+B and Ctrl/Cmd+I toggle bold and italic. Pressing Backspace immediately after inserting an empty Markdown pair removes the generated pair. The same keystroke inside an existing note keeps normal deletion behavior.
 
 ## Configure editing
 
-Pass these options directly to `core()`. The display and input settings also work with the standalone `editorOptions()` extension.
+Pass these options directly to `core()`. Except for `appearance`, the display and input settings also work with the standalone `editorOptions()` extension.
 
 | Option | Default | Behavior |
 | --- | --- | --- |
-| `lineNumbers`, `readableLineLength` | Off | Show the gutter and optionally limit the content width in `ch`, for example `72`. |
+| `appearance` (preset only) | `"auto"` | Follow the system color scheme or select `"light"` or `"dark"`. Pass `false` to keep host typography, palette, and default width. |
+| `readableLineLength` | `80` in the styled preset | Limit the writing area in `ch`. Use `0` for full width. The standalone editor helpers leave the width unchanged by default. |
+| `lineNumbers` | Off | Show the line number gutter. |
 | `direction`, `spellcheck`, `tabSize` | CodeMirror defaults | Set `"ltr"` or `"rtl"`, browser spellcheck, and tab width in columns. |
 | `indentationGuides` | On | Draw vertical guides at parent list markers, including wrapped lines. |
 | `multipleCursors` | On | Alt/Option-click to add a cursor, Shift-Alt-drag for a rectangle, Escape to simplify the selection. |
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
 | `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. CodeMirror handles clipboard events. |
 
-Use `core({ onOpenLink, onTagClick })` for host actions. Ctrl/Cmd-click a previewed HTTP(S) or mailto link to call `onOpenLink(url, view)`. The same gesture on a tag calls `onTagClick(tag, view)` with the original spelling, excluding the hash. Ordinary clicks edit the source. The host validates destinations and decides whether to open or search. The library never initiates a request.
+Use `core({ onOpenLink, onTagClick })` for host actions. Ctrl/Cmd-click a previewed HTTP(S) or mailto link, bare web address, or email address to call `onOpenLink(url, view)`. The same gesture on a tag calls `onTagClick(tag, view)` with the original spelling, excluding the hash. Ordinary clicks edit the source. The host validates destinations and decides whether to open or search. The library never initiates a request.
 
 ## Choose individual features
 
@@ -91,8 +93,8 @@ export const extensions = [markdown(), livePreview({ features: [headings] })]
 | `pickaxe-md/headings` | `headings` | Styles ATX headings H1–H6 and hides opening and optional closing hashes. |
 | `pickaxe-md/inline` | `inline` | Renders emphasis, inline code, strikethrough, escaped punctuation, and highlights such as `==🔵blue==`. |
 | `pickaxe-md/lists` | `lists` | Shows bullets, keeps explicit numbering and indentation, and removes redundant bullets before task markers. |
-| `pickaxe-md/tasks` | `tasks` | Toggles a single status character. Space is unchecked. Other symbols, including `?` and `-`, are checked. Read-only editors disable toggling. |
-| `pickaxe-md/blocks` | `blocks` | Styles nested quotes, horizontal rules, and editable inline and block comments. |
+| `pickaxe-md/tasks` | `tasks` | Toggles a single status character. Space is unchecked. Other symbols, including `?` and `-`, are checked. Only `x` and `X` strike through the label. Read-only editors disable toggling. |
+| `pickaxe-md/blocks` | `blocks` | Styles nested quotes, horizontal rules, and editable comments. Markdown inside `%%` stays formatted and dimmed. |
 | `pickaxe-md/links` | `links(options)` | Styles external links and tags and accepts the same callbacks as the preset. |
 | `pickaxe-md/syntax` | `coreSyntax` | Supplies Markdown parser extensions independently of the editor. |
 | `pickaxe-md/editor` | `editorOptions(options)` | Adds display settings, guides, input behavior, and shortcuts independently of preview. |
@@ -110,9 +112,9 @@ export const extensions = [
 ]
 ```
 
-To add your own rule, implement `PreviewFeature` from `pickaxe-md`. Its `decorate(node, state, ranges)` method can append inline CodeMirror decorations to `ranges`. The engine visits visible syntax nodes. Rules skip active lines by default. Set `reveal: "span"` to skip only selected spans or `reveal: "never"` to manage disclosure inside the rule. Avoid retaining the Lezer cursor, adding block widgets, or replacing text across line breaks.
+To add your own rule, implement `PreviewFeature` from `pickaxe-md`. Its `decorate(node, state, ranges)` method can append inline CodeMirror decorations to `ranges`. The engine visits visible syntax nodes. Rules skip active lines by default. Set `reveal: "span"` to skip only selected spans or `reveal: "never"` to manage disclosure inside the rule. The optional `decorateLine(line, tree, ranges)` hook receives each visible line outside the current selections. Avoid retaining the Lezer cursor, adding block widgets, or replacing text across line breaks.
 
-Override the default theme with `.cm-lp-heading`, `.cm-lp-h1` through `.cm-lp-h6`, `.cm-lp-strong`, `.cm-lp-em`, `.cm-lp-code`, `.cm-lp-bullet`, `.cm-lp-number`, `.cm-lp-task`, `.cm-lp-strike`, `.cm-lp-highlight`, `.cm-lp-quote`, `.cm-lp-rule`, `.cm-lp-comment`, `.cm-lp-tag`, and `.cm-lp-link`.
+The styled preset uses system fonts and CSS `light-dark()`. Override `--cm-lp-accent`, `--cm-lp-interactive`, `--cm-lp-muted`, `--cm-lp-border`, and `--cm-lp-selection` on the editor to customize the palette. Style individual elements with `.cm-lp-heading`, `.cm-lp-h1` through `.cm-lp-h6`, `.cm-lp-strong`, `.cm-lp-em`, `.cm-lp-code`, `.cm-lp-bullet`, `.cm-lp-number`, `.cm-lp-task`, `.cm-lp-strike`, `.cm-lp-highlight`, `.cm-lp-quote`, `.cm-lp-rule`, `.cm-lp-comment`, `.cm-lp-tag`, and `.cm-lp-link`.
 
 ## Save the original Markdown
 

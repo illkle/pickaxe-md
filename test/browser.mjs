@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { build } from "esbuild"
@@ -37,6 +38,31 @@ test("Chrome editing interactions", async t => {
     await key.type(typed)
     assert.equal(await read(), expected, typed)
   }
+  for (const delimiter of ["*", "==", "~~", "`"]) {
+    await mount()
+    await key.type(delimiter)
+    await key.press("Backspace")
+    assert.equal(await read(), "", delimiter)
+  }
+  for (const fence of ["```", "~~~"]) {
+    await mount()
+    await key.type(fence)
+    assert.equal(await read(), fence)
+  }
+  await mount("bold")
+  await key.press("ControlOrMeta+a")
+  await key.press("ControlOrMeta+b")
+  assert.equal(await read(), "**bold**")
+  await key.press("ControlOrMeta+i")
+  assert.equal(await read(), "***bold***")
+  await key.press("ControlOrMeta+i")
+  assert.equal(await read(), "**bold**")
+  await key.press("ControlOrMeta+b")
+  assert.equal(await read(), "bold")
+  await key.press("ControlOrMeta+i")
+  assert.equal(await read(), "*bold*")
+  await key.press("ControlOrMeta+i")
+  assert.equal(await read(), "bold")
   await mount("**")
   await key.press("ArrowRight")
   await key.type(" ")
@@ -48,6 +74,12 @@ test("Chrome editing interactions", async t => {
   await mount()
   await key.type("**bold** and *italic*")
   assert.equal(await read(), "**bold** and *italic*")
+  await mount()
+  await key.press("ControlOrMeta+b")
+  await key.type("bold")
+  await key.press("ControlOrMeta+b")
+  await key.type(" normal")
+  assert.equal(await read(), "**bold** normal")
   await mount("one\ntwo")
   const rows = page.locator(".cm-line")
   await rows.nth(1).click({ modifiers: ["Alt"], position: { x: 8, y: 6 } })
@@ -78,6 +110,19 @@ test("Chrome editing interactions", async t => {
   ])
   assert.ok(heights[0] > heights[2] * 2)
   assert.ok(Math.abs(heights[0] - heights[1]) < 1)
+  const starts = await rows.last().evaluate(line => {
+    const text = line.lastChild
+    const range = document.createRange()
+    range.setStart(text, text.textContent.indexOf("wrapped"))
+    range.setEnd(text, text.length)
+    return Array.from(range.getClientRects(), rect => rect.left)
+  })
+  assert.ok(starts.length > 1)
+  assert.ok(Math.abs(starts[0] - starts[1]) < 3, JSON.stringify(starts))
+  await mount("\n> > " + "wrapped text ".repeat(10), { readableLineLength: 25 })
+  const quote = page.locator(".cm-lp-quote-row")
+  const [height, bar] = await quote.evaluate(line => [line.offsetHeight, parseFloat(getComputedStyle(line, "::after").height)])
+  assert.ok(height > 48 && Math.abs(height - bar) < 1)
   await mount("\n- [?] title\n  - item\n\n**bold** and _em_ [site](https://example.org)")
   await page.locator(".cm-lp-task").click()
   assert.match(await read(), /- \[ \] title/)
@@ -90,5 +135,50 @@ test("Chrome editing interactions", async t => {
   await mount("", { autoPair: false })
   await key.type("[")
   assert.equal(await read(), "[")
+  await t.test("reference note layout and marker reveal", async () => {
+    const doc = await readFile(new URL("./fixtures/Compare.md", import.meta.url), "utf8")
+    await page.setViewportSize({ width: 700, height: 800 })
+    await page.emulateMedia({ colorScheme: "dark" })
+    await mount(doc)
+    await page.evaluate(() => document.fonts.ready)
+    const scroller = page.locator(".cm-scroller")
+    const style = (locator, prop) => locator.evaluate((el, prop) => getComputedStyle(el)[prop], prop)
+    const background = () => style(page.locator(".cm-editor"), "backgroundColor")
+    assert.equal(await background(), "rgb(30, 30, 30)")
+    assert.equal(await style(scroller, "lineHeight"), "24px")
+    // Centers relative to the first line of the same note in Obsidian 1.15.1 on macOS.
+    const center = async locator => {
+      const box = await locator.boundingBox()
+      return box.y + box.height / 2
+    }
+    const start = await center(rows.first())
+    for (const [locator, offset] of [
+      [page.locator(".cm-lp-h1").first(), 68], [rows.nth(4), 119],
+      [page.locator(".cm-lp-task").first(), 169], [rows.nth(10), 274],
+      [rows.nth(12), 323], [rows.nth(15), 395],
+      [page.locator(".cm-lp-comment .cm-lp-h1"), 487], [page.locator(".cm-lp-rule"), 562],
+    ]) {
+      const actual = await center(locator) - start
+      assert.ok(Math.abs(actual - offset) <= 5, locator + " offset " + actual)
+    }
+    const heading = rows.nth(2)
+    const before = await heading.boundingBox()
+    await heading.locator(".cm-lp-heading").click()
+    assert.ok((await heading.textContent()).startsWith("# Heading"))
+    assert.equal((await heading.boundingBox()).height, before.height)
+    await rows.nth(4).locator(".cm-lp-strong").click()
+    assert.equal(await rows.nth(4).textContent(), "Normal **bold** and italic then strike and color.")
+    await rows.nth(7).click()
+    assert.equal(await page.locator(".cm-lp-task:checked").count(), 2)
+    await page.emulateMedia({ colorScheme: "light" })
+    assert.equal(await background(), "rgb(255, 255, 255)")
+    assert.equal(await read(), doc)
+    await page.evaluate(() => window.source())
+    assert.deepEqual(await rows.allTextContents(), doc.split("\n"))
+    await mount(doc, { appearance: "dark" })
+    assert.equal(await background(), "rgb(30, 30, 30)")
+    await mount(doc, { appearance: false })
+    assert.equal(await background(), "rgba(0, 0, 0, 0)")
+  })
   assert.deepEqual(errors, [])
 })
