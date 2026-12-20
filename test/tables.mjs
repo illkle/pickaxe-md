@@ -13,6 +13,7 @@ test("Table interactions in Chrome", async t => {
       import { core, setPreviewMode } from "pickaxe-md/core"
       import { createTables } from "pickaxe-md/tables"
       import { internalLinks } from "pickaxe-md/internal"
+      import { richPaste } from "pickaxe-md/html"
       import { undo, redo } from "@codemirror/commands"
       window.mount = (doc, kind) => {
         window.view?.destroy()
@@ -20,7 +21,8 @@ test("Table interactions in Chrome", async t => {
         const options = kind === "native" ? {contextMenu:false} : kind === "custom" ? {
           menuItems(items, ctx) {
             return [
-              {id:"host", label:"<img> " + ctx.text, run: () => events.push([ctx.row,ctx.column,ctx.text])},
+              {id:"host", label:"<img> " + ctx.text, icon: doc => doc.createElement("i"),
+                run: () => events.push([ctx.row,ctx.column,ctx.text])},
               {id:"other", label:"Unavailable", disabled:true},
               {...items[0],label:"Change row",children:items[0].children.filter(item => item.id === "addRowAbove")},
             ]
@@ -34,7 +36,7 @@ test("Table interactions in Chrome", async t => {
           },
         } : {}
         window.view = new EditorView({ parent: document.body, doc,
-          extensions: [core({appearance:"dark", features:[createTables(options),internalLinks()]}),
+          extensions: [core({appearance:"dark", features:[createTables(options),internalLinks()]}), richPaste(),
             EditorState.readOnly.of(kind === "readOnly"), kind === "filtered" ? EditorState.changeFilter.of(tr => !tr.newDoc.toString().includes("!")) : []] })
         view.focus()
       }
@@ -120,6 +122,86 @@ test("Table interactions in Chrome", async t => {
     }
   })
 
+  await t.test("table menu commands set the caret without selecting the destination value", async () => {
+    for (const [group, id, expected] of [
+      ["row", "duplicateRow", [2,0,"**B**"]],
+      ["row", "down", [2,0,"**B**"]],
+      ["column", "duplicateColumn", [1,1,"**B**"]],
+      ["column", "right", [1,1,"**B**"]],
+      [null, "ascending", [1,0,"A"]],
+    ]) {
+      await mount()
+      await cell(1,0).click(right)
+      if (group) await action(group).hover()
+      await action(id).click()
+      assert.deepEqual(await current(), [...expected,0,0,true], id)
+      await checkUndo()
+    }
+    await mount()
+    await select(2)
+    await cell(1,1).click(right)
+    await action("column").hover()
+    await action("alignLeft").click()
+    assert.equal(await current(), null)
+    assert.equal(await page.evaluate(() => parentSelection().head), 2)
+    await checkUndo()
+  })
+
+  await t.test("dragging visible Markdown and transforming a rectangle retain text endpoints", async () => {
+    await mount()
+    const a = await cell(1,0).boundingBox(), b = await cell(1,1).boundingBox()
+    await page.mouse.move(a.x+10, a.y+10)
+    await page.mouse.down()
+    await page.mouse.move(b.x+10, b.y+10, {steps: 10})
+    await page.mouse.up()
+    assert.equal(await count(), 2)
+    assert.deepEqual(await current(), [1,0,"**B**",2,3,true])
+    await cell(1,1).click(right)
+    await action("format").hover()
+    await action("clearFormatting").click()
+    assert.equal(await count(), 2)
+    assert.equal(await read(), original.replace("**B**", "B"))
+    await checkUndo()
+    await mount()
+    await drag(cell(1,1), cell(2,2))
+    await cell(2,1).click(right)
+    await action("alignCenter").click()
+    assert.equal(await count(), 4)
+    assert.equal(await current(), null)
+    await cell(2,2).click(right)
+    await action("clear").click()
+    assert.equal(await count(), 4)
+    assert.deepEqual(await current(), [1,1,"",0,0,true])
+    assert.equal(await get("tr").count(), 3)
+    assert.ok((await read()).includes("**B**"))
+  })
+
+  await t.test("cut and delete place the caret beside removed rows and columns", async () => {
+    for (const [i,j,k,l,key,expected] of [
+      [1,0,1,2,"Backspace",[0,2,"Ref"]],
+      [1,0,1,2,"Delete",[1,2,""]],
+      [0,1,2,1,"Backspace",[2,0,"A"]],
+      [0,1,2,1,"Delete",[2,1,""]],
+    ]) {
+      await mount()
+      await drag(cell(i,j),cell(k,l))
+      await press(key)
+      assert.deepEqual(await current(), [...expected,0,0,true])
+      await checkUndo()
+    }
+    for (const row of [0,2]) {
+      await mount()
+      await drag(cell(row,0),cell(row,2))
+      await page.evaluate(() => clip("cut"))
+      assert.equal(await current(), null)
+      const doc = await read()
+      const empty = row === 0 ? doc.indexOf("|") - 1 : doc.lastIndexOf("|") + 2
+      assert.equal(await page.evaluate(() => parentSelection().head), empty)
+      assert.equal(doc.slice(empty - 1, empty + 1), "\n\n")
+      await checkUndo()
+    }
+  })
+
   await t.test("keyboard submenus, Escape restores the cell editor, outside press and teardown", async () => {
     await mount()
     await cell(1,1).click()
@@ -147,6 +229,8 @@ test("Table interactions in Chrome", async t => {
     await cell(1,2).click(right)
     assert.equal(await action("host").innerText(), "<img> [[Compare\\|Link]]")
     assert.equal(await get(".cm-lp-table-menu img").count(), 0)
+    assert.equal(await action("host").locator("i").getAttribute("aria-hidden"), "true")
+    assert.equal(await action("row").locator("svg").count(), 1)
     assert.equal(await action("other").isDisabled(), true)
     assert.equal(await action("row").innerText(), "Change row")
     await action("row").hover()
@@ -176,6 +260,30 @@ test("Table interactions in Chrome", async t => {
     }
   })
 
+  await t.test("a host menu can transform selected cells atomically after moving focus", async () => {
+    await mount("render")
+    await drag(cell(1,1),cell(2,2))
+    await cell(1,1).click(right)
+    const result = await page.evaluate(() => {
+      const button = document.body.appendChild(document.createElement("button"))
+      button.focus()
+      return new Promise(resolve => queueMicrotask(() => {
+        const input = []
+        context.updateCells((text, row, column) => {
+          input.push([row,column,text])
+          if (column === 1) return text + " | " + row + "\nunits"
+        })
+        context.updateCells(() => "stale")
+        button.remove()
+        resolve([context.trigger, input])
+      }))
+    })
+    assert.deepEqual(result, ["pointer", [[1,1,"2"],[1,2,"[[Compare|Link]]"],[2,1,"10"],[2,2,""]]])
+    assert.equal(await read(), original.replace(" 2 ", " 2 \\| 1<br>units ").replace(" 10 ", " 10 \\| 2<br>units "))
+    assert.equal(await count(), 4)
+    await checkUndo()
+  })
+
   await t.test("format a rectangle, choose a color and clear formatting without changing targets", async () => {
     await mount()
     await drag(cell(1,0), cell(2,2))
@@ -203,6 +311,55 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), original.replace("**B**", "B"))
     await page.evaluate(() => undo())
     assert.equal((await read()).match(/\*\*/g).length, 10)
+  })
+
+  await t.test("right-click picks a text offset but preserves an existing selection and distinguishes padding", async () => {
+    await mount("render")
+    const field = cell(0,0)
+    await field.click()
+    await press("Home")
+    const box = await field.boundingBox()
+    await page.mouse.click(box.x + 26, box.y + 10, right)
+    assert.deepEqual(await page.evaluate(() => [context.trigger, context.onPadding, context.textSelection.head]),
+      ["pointer",false,2])
+    await press("Home Shift+ArrowRight Shift+ArrowRight")
+    await page.mouse.click(box.x + 48, box.y + 10, right)
+    assert.deepEqual(await page.evaluate(() => [context.textSelection.anchor,context.textSelection.head]), [0,2])
+    await page.mouse.click(box.x + 3, box.y + 10, right)
+    assert.deepEqual(await page.evaluate(() => [context.onPadding,events.at(-1).at(-1).includes("row")]), [true,false])
+    await press("Shift+F10")
+    assert.deepEqual(await page.evaluate(() => [context.trigger,events.at(-1).at(-1).includes("row")]), ["keyboard",true])
+    assert.equal(await read(), original)
+  })
+
+  await t.test("menu paste uses the same HTML, URL, plain text and table policies as keyboard paste", async () => {
+    async function paste(data, command = "paste") {
+      await mount("render")
+      await cell(1,1).click()
+      await press("ControlOrMeta+a Shift+F10")
+      await page.evaluate(([data,command]) => {
+        Object.defineProperty(navigator, "clipboard", {configurable:true, value:{
+          read: async () => [{ types:Object.keys(data), getType:async type => new Blob([data[type]]) }],
+          readText: async () => data["text/plain"],
+        }})
+        try { invoke(command) } finally { delete navigator.clipboard }
+      }, [data,command])
+      await page.waitForFunction(() => read() !== window.original)
+    }
+    await page.evaluate(doc => { window.original = doc }, original)
+    const both = {"text/plain":"Hello", "text/html":"<strong>Hello</strong>"}
+    await paste(both)
+    assert.equal(await read(), original.replace(" 2 ", " **Hello** "))
+    await checkUndo()
+    await paste(both, "pastePlain")
+    assert.equal(await read(), original.replace(" 2 ", " Hello "))
+    await paste({"text/plain":"https://example.org"})
+    assert.equal(await read(), original.replace(" 2 ", " [2](https://example.org) "))
+    await paste({"text/plain":"a\tb"})
+    assert.equal(await read(), original.replace(" 2 ", " a\tb "))
+    await paste({"text/tab-separated-values":"red\tblue"})
+    assert.match(await read(), /B\*\* \| red \| blue \|/)
+    await checkUndo()
   })
 
   await t.test("editing menus target unescaped cell text and restore focus for a host command", async () => {

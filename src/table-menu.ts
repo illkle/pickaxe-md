@@ -1,5 +1,6 @@
 import type { SelectionRange } from "@codemirror/state"
 import { formatLabels, type FormatCommand } from "./format.js"
+import { tableIcon } from "./table-icons.js"
 import { palette } from "./colors.js"
 import type { EditorView } from "@codemirror/view"
 import { closePopup, popup, type MenuItem } from "./menu.js"
@@ -11,6 +12,9 @@ export interface TableContext {
   readonly view: EditorView
   readonly cell: HTMLTableCellElement
   readonly kind: "cell" | "text" | "selection"
+  readonly trigger: "keyboard" | "pointer"
+  /** True when a pointer targeted the padding around the active editor. */
+  readonly onPadding: boolean
   /** UTF-16 offsets in the unescaped cell editor. Null outside text editing. */
   readonly textSelection: SelectionRange | null
   readonly cellText: string
@@ -26,6 +30,10 @@ export interface TableContext {
   readonly text: string
   /** Ignores stale invocations after a document change or widget removal. */
   run(command: TableCommand): void
+  /** Transform the clicked cell or the selected rectangle in one undo step.
+   * Values use editor text (unescaped pipes and newlines). Returning undefined
+   * leaves the original source for that cell alone. */
+  updateCells(transform: (text: string, row: number, column: number) => string | undefined): void
 }
 
 export type TableMenuItem = MenuItem
@@ -81,6 +89,7 @@ function defaults(ctx: TableContext): TableMenuItem[] {
     { id: "insert", label: "Insert", disabled: true },
     item("cut", true), item("copy"), item("paste"), item("pastePlain"), item("selectAll"),
   ] : []
+  if (ctx.onPadding) return text
   return [
     ...text, { id: "row", label: "Row", children: row, separatorBefore: !!text.length },
     { id: "column", label: "Column", children: column },
@@ -91,7 +100,10 @@ function defaults(ctx: TableContext): TableMenuItem[] {
 export function showMenu(event: MouseEvent, ctx: TableContext, options: TableOptions, keyboard = false) {
   const { view, cell } = ctx
   if (event.defaultPrevented || options.contextMenu === false) return
-  const base = defaults(ctx)
+  const decorate = (item: TableMenuItem): TableMenuItem => ({
+    ...item, icon: tableIcon(item.id), children: item.children?.map(decorate),
+  })
+  const base = defaults(ctx).map(decorate)
   const items = options.menuItems?.(base, ctx) ?? base
   closePopup(view)
   event.preventDefault()

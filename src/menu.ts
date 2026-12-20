@@ -3,6 +3,8 @@ import { EditorView } from "@codemirror/view"
 export interface MenuItem {
   readonly id: string
   readonly label: string
+  /** Build a fresh decorative element in the editor's document. */
+  readonly icon?: (doc: Document) => Element
   readonly disabled?: boolean
   readonly separatorBefore?: boolean
   readonly checked?: boolean
@@ -64,7 +66,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       if (!button.disabled && item.children?.length) {
         button.setAttribute("aria-expanded", "true")
         const rect = button.getBoundingClientRect()
-        const child = panel(item.children, rect.right, rect.top - 5, button)
+        const child = panel(item.children, rect.right + 3, rect.top + 1, button)
         if (enter) child.focus(0)
       }
     }
@@ -84,7 +86,13 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
         button.style.setProperty("--cm-lp-swatch", item.swatch)
       }
       button.dataset.action = item.id
-      button.textContent = item.label
+      if (item.icon) {
+        const icon = item.icon(doc)
+        icon.classList.add("cm-lp-menu-icon")
+        icon.setAttribute("aria-hidden", "true")
+        button.append(icon)
+      }
+      button.append(item.label)
       button.disabled = !!item.disabled || (!item.run && !item.children?.length)
       if (item.children?.length) {
         button.setAttribute("aria-haspopup", "menu")
@@ -97,8 +105,8 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
         if (!button.disabled) button.focus({ preventScroll: true })
         submenu(button, item, false)
       }
-      button.onclick = () => {
-        if (item.children?.length) submenu(button, item, true)
+      button.onclick = event => {
+        if (item.children?.length) submenu(button, item, !event.detail)
         else { close(true); item.run?.() }
       }
       buttons.push(button)
@@ -127,7 +135,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     view.dom.append(menu)
     menu.showPopover?.()
     const { width, height } = menu.getBoundingClientRect()
-    if (parent && x + width > win.innerWidth) x = parent.getBoundingClientRect().left - width
+    if (parent && x + width > win.innerWidth) x = parent.getBoundingClientRect().left - width - 3
     menu.style.left = Math.max(4, Math.min(x, win.innerWidth - width - 4)) + "px"
     menu.style.top = Math.max(4, Math.min(y, win.innerHeight - height - 4)) + "px"
     return { focus }
@@ -151,8 +159,17 @@ export const menuTheme = EditorView.baseTheme({
     width: "100%", border: "none", background: "transparent", color: "inherit", borderRadius: "5px",
     padding: "6px 9px", textAlign: "start", font: "inherit", cursor: "pointer", overflowWrap: "anywhere",
   },
+  ".cm-lp-table-menu": {
+    width: "max-content", minWidth: "0", padding: "6px", borderRadius: "8px",
+    backgroundColor: "light-dark(#fff,#282828)", borderColor: "light-dark(#ddd,#3f3f3f)",
+    font: "13px/1.3 system-ui,sans-serif",
+  },
+  ".cm-lp-menu.cm-lp-table-menu button": { padding: "4px 8px", gap: "8px", borderRadius: "4px", justifyContent: "flex-start" },
+  ".cm-lp-menu-icon": { width: "16px", height: "16px", flex: "none", color: "var(--cm-lp-muted,#888)", pointerEvents: "none" },
+  ".cm-lp-menu.cm-lp-table-menu [role=separator]": { margin: "6px -6px" },
   ".cm-lp-menu button:focus, .cm-lp-table-menu button[aria-expanded=true]": { background: "#8883", outline: "none" },
-  ".cm-lp-menu button[aria-haspopup]::after": { content: "'›'", opacity: ".7", fontSize: "16px", lineHeight: "1" },
+  ".cm-lp-menu button[aria-haspopup]::after": { content: "''", marginInlineStart: "auto", marginInlineEnd: "5px", opacity: ".7", width: "5px",
+    height: "5px", border: "solid currentColor", borderWidth: "0 1.5px 1.5px 0", transform: "rotate(-45deg)" },
   ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)": { justifyContent: "flex-start", gap: "10px" },
   ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)::before": { content: "''", width: "12px", height: "12px", borderRadius: "50%",
     backgroundColor: "var(--cm-lp-swatch,transparent)", boxShadow: "inset 0 0 0 1px #8883" },

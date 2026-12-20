@@ -46,14 +46,20 @@ export const pasteSupport = Prec.highest(EditorView.domEventHandlers({
   blur(_event, view) { plain.delete(view) },
   paste(event, view) {
     const data = event.clipboardData
-    if (plain.delete(view) || !data || data.files.length || view.composing || view.state.readOnly) return false
-    const text = data.getData("text/plain")
-    const list = view.state.facet(listPaste).at(0)
-    const markdown = data.getData("text/markdown") || view.state.facet(htmlPaste).at(0)?.(view, data)
-    if (!markdown && linkSelection(view, text)) return true
-    if (list?.(view, markdown || text)) return true
-    if (!markdown) return false
-    view.dispatch(view.state.replaceSelection(markdown), { userEvent: "input.paste", scrollIntoView: true })
-    return true
+    return !plain.delete(view) && !!data && pasteData(view, data)
   },
 }))
+
+// Use the same conversion and URL rules for explicit menu actions and
+// native paste events. The caller handles the browser's plain text fallback.
+export function pasteData(view: EditorView, data: DataTransfer) {
+  if (data.files.length || view.composing || view.state.readOnly) return false
+  const text = data.getData("text/plain")
+  const list = view.state.facet(listPaste).at(0)
+  const markdown = data.getData("text/markdown") || view.state.facet(htmlPaste).at(0)?.(view, data)
+  if (!markdown && linkSelection(view, text)) return true
+  if (list?.(view, markdown || text)) return true
+  if (!markdown) return false
+  view.dispatch(view.state.replaceSelection(markdown), { userEvent: "input.paste", scrollIntoView: true })
+  return true
+}

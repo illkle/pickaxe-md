@@ -40,10 +40,17 @@ export function cellFormatter(command: FormatCommand) {
 
 // Offsets in the editable cell, before the parser's two-character prefix.
 const offsets = new WeakMap<Node, number>()
-export function caretAt(cell: HTMLElement, event: MouseEvent) {
-  const pos = cell.ownerDocument.caretPositionFromPoint?.(event.clientX, event.clientY)
+export function renderedOffset(cell: HTMLElement, x: number, y: number) {
+  const rect = cell.getBoundingClientRect()
+  if (y < rect.top || y >= rect.bottom) return
+  const pos = cell.ownerDocument.caretPositionFromPoint?.(Math.max(rect.left + 2, Math.min(rect.right - 2, x)), y)
   const offset = pos && offsets.get(pos.offsetNode)
   if (pos && offset != null && cell.contains(pos.offsetNode)) return offset + pos.offset
+}
+
+export function caretAt(cell: HTMLElement, event: MouseEvent) {
+  const at = renderedOffset(cell, event.clientX, event.clientY)
+  if (at != null) return at
   const rect = cell.getBoundingClientRect()
   return event.clientX < rect.left + rect.width / 2 ? 0 : Infinity
 }
