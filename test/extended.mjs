@@ -8,7 +8,7 @@ test("Extended Live Preview in Chrome", async t => {
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), contents: `
       import { EditorView } from "@codemirror/view"
-      import { EditorState } from "@codemirror/state"
+      import { EditorSelection, EditorState } from "@codemirror/state"
       import { extensions } from "./demo/extensions.js"
       import { setPreviewMode } from "pickaxe-md/core"
       import { foldAll, toggleFold, unfoldAll } from "pickaxe-md/folding"
@@ -16,6 +16,9 @@ test("Extended Live Preview in Chrome", async t => {
       import { insertTable } from "pickaxe-md/tables"
       import { undo, redo } from "@codemirror/commands"
       window.mode = value => view.dispatch({effects:setPreviewMode.of(value)})
+      window.selectRanges = (...ranges) => view.dispatch({
+        selection: EditorSelection.create(ranges.map(([a, b]) => EditorSelection.range(a, b)))
+      })
       window.commands = { foldAll, toggleFold, unfoldAll, insertCallout, insertTable, undo, redo }
       window.mount = (doc, opts) => {
         window.view?.destroy()
@@ -62,6 +65,41 @@ test("Extended Live Preview in Chrome", async t => {
   const get = selector => page.locator(selector)
   const example = await readFile(new URL("./fixtures/Extended.md", import.meta.url), "utf8")
   const modifier = { modifiers: ["ControlOrMeta"] }
+
+  await t.test("native primary selection crosses blank lines, a callout, a fence and a live table", async () => {
+    await mount(example)
+    const from = example.indexOf("\n\n> [!info]"), table = example.indexOf("| Name")
+    const to = example.indexOf("\n\n<div>")
+    const grid = get(".cm-lp-table")
+    for (const [a, b] of [[from, to], [to, from], [table, to], [0, example.length]]) {
+      await page.evaluate(([a, b]) => selectRanges([a, b]), [a, b])
+      assert.equal(await selected(), example.slice(Math.min(a,b), Math.max(a,b)))
+      assert.equal(await grid.locator("table").count(), 1)
+      assert.ok(await grid.evaluate(el => el.classList.contains("cm-lp-table-selected") &&
+        getComputedStyle(el.querySelector("table"), "::after").backgroundColor !== "rgba(0, 0, 0, 0)"))
+      assert.equal(await get(".cm-selectionBackground").count(), 0)
+      if (Math.min(a, b) < table) {
+        assert.match(await page.evaluate(() => getSelection().toString()), /> \[!info\]\n\n`{3}js\nconst answer = 42\n`{3}/)
+        assert.notEqual(await get(".cm-lp-code-start").evaluate(el => getComputedStyle(el, "::selection").backgroundColor), "rgba(0, 0, 0, 0)")
+      }
+    }
+    await page.evaluate(([a,b]) => selectRanges([a,b]), [from, table + 3])
+    assert.equal(await grid.count(), 1)
+    assert.equal(await get(".cm-lp-table-selected").count(), 0)
+    await page.evaluate(() => selectRanges([0,5], [12,16], [25,25]))
+    await get(".cm-lp-extra-ranges .cm-selectionBackground").waitFor()
+    assert.equal(await get(".cm-cursor-secondary").count(), 2)
+    await key.press("Escape")
+    await cursor(0)
+    await key.press("ControlOrMeta+a")
+    assert.equal(await selected(), example)
+    assert.equal(await get(".cm-lp-table-selected").count(), 1)
+    await mode("source")
+    assert.equal(await grid.count(), 0)
+    await mode("live")
+    assert.equal(await get(".cm-lp-table-selected").count(), 1)
+    assert.equal(await read(), example)
+  })
 
   await t.test("Enter, Tab, Shift-Tab, exit and task continuation", async () => {
     await mount("1. First\n2. Second")

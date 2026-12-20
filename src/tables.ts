@@ -1,10 +1,11 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
-import { Prec, Text } from "@codemirror/state"
+import { Prec, StateEffect, StateField, Text } from "@codemirror/state"
 import { Table, parser, Strikethrough } from "@lezer/markdown"
 import { redo, undo } from "@codemirror/commands"
 import type { SyntaxNode } from "@lezer/common"
 import type { CoreFeature } from "./core.js"
-import { previewBlocks, reveal } from "./preview-blocks.js"
+import { previewBlocks } from "./preview-blocks.js"
+import { setPreviewMode } from "./index.js"
 import { tableModel, type TableAction } from "./table-model.js"
 
 const actions: Record<TableAction, string> = {
@@ -93,16 +94,19 @@ function paint(cell: HTMLElement, raw: string) {
 }
 
 class Grid extends WidgetType {
-  constructor(readonly raw: string, readonly readOnly: boolean) { super() }
-  eq(other: Grid) { return this.raw === other.raw && this.readOnly === other.readOnly }
+  constructor(readonly raw: string, readonly readOnly: boolean, readonly selected: boolean) { super() }
+  eq(other: Grid) { return this.raw === other.raw && this.readOnly === other.readOnly && this.selected === other.selected }
   updateDOM(dom: HTMLElement) {
     // An edit from this very input should never replace it or break composition.
-    return values.get(dom) === this.raw && dom.dataset.readonly === String(this.readOnly)
+    if (values.get(dom) !== this.raw || dom.dataset.readonly !== String(this.readOnly)) return false
+    dom.classList.toggle("cm-lp-table-selected", this.selected)
+    return true
   }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument
     const box = doc.createElement("div")
     box.className = "cm-lp-table"
+    box.classList.toggle("cm-lp-table-selected", this.selected)
     box.dataset.readonly = String(this.readOnly)
     const table = doc.createElement("table")
     table.setAttribute("aria-label", "Markdown table")
@@ -150,7 +154,12 @@ class Grid extends WidgetType {
     }
     function act(action: string) {
       select.value = ""
-      if (action === "source") return reveal(view, box)
+      if (action === "source") {
+        const from = view.posAtDOM(box)
+        view.dispatch({ effects: editSource.of({ from, to: from + raw.length }),
+          selection: { anchor: from + 1 }, scrollIntoView: true })
+        return view.focus()
+      }
       if (!action || view.state.readOnly) return
       const next = model.edit(action as TableAction, row, col)
       focus(commit(false), next.row, next.col)
@@ -281,12 +290,29 @@ class Grid extends WidgetType {
 }
 const values = new WeakMap<HTMLElement, string>()
 
+// A document selection may pass through any part of the table. Only an
+// explicit request to edit Markdown should replace the grid with source.
+const editSource = StateEffect.define<{ from: number, to: number }>()
+const sourceTable = StateField.define<{ from: number, to: number } | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(editSource)) return effect.value
+      if (effect.is(setPreviewMode)) return null
+    }
+    if (!value) return null
+    const from = tr.changes.mapPos(value.from, -1), to = tr.changes.mapPos(value.to, 1)
+    return tr.newSelection.ranges.some(r => r.head >= from && r.head <= to) ? { from, to } : null
+  },
+})
+
 const display = previewBlocks("Table", (node, state, ranges) => {
-  if (node.parent?.name !== "Document" || state.selection.ranges.some(r => r.from < node.to && r.to > node.from)) return
+  if (node.parent?.name !== "Document" || state.field(sourceTable)?.from === node.from) return
   const raw = state.doc.sliceString(node.from, node.to)
   const model = tableModel(raw)
   if (!model.width || model.rows.some(row => row.values.length > model.width)) return
-  ranges.push(Decoration.replace({ widget: new Grid(raw, state.readOnly), block: true }).range(node.from, node.to))
+  const selected = state.selection.ranges.some(r => r.from <= node.from && r.to >= node.to)
+  ranges.push(Decoration.replace({ widget: new Grid(raw, state.readOnly, selected), block: true }).range(node.from, node.to))
 })
 
 const navigation = Prec.high(EditorView.domEventHandlers({
@@ -312,10 +338,13 @@ const navigation = Prec.high(EditorView.domEventHandlers({
 
 export const tables: CoreFeature = {
   syntax: Table,
-  theme: [display, navigation, EditorView.baseTheme({
+  theme: [sourceTable, display, navigation, EditorView.baseTheme({
     ".cm-lp-table": { overflowX: "auto", paddingBlock: "1em 2em", marginInline: "6px 2px", marginBlockEnd: "-1em", position: "relative", whiteSpace: "normal" },
-    ".cm-lp-table table": { borderCollapse: "collapse", color: "inherit", font: "inherit" },
-    ".cm-lp-table td, .cm-lp-table th": { minWidth: "4em", padding: ".15em .5em",
+    ".cm-lp-table table": { borderCollapse: "collapse", color: "inherit", font: "inherit", lineHeight: "1.3", position: "relative", userSelect: "none" },
+    ".cm-lp-table-selected table::after": { content: '""', position: "absolute", inset: "-1px",
+      pointerEvents: "none", background: "color-mix(in srgb, var(--cm-lp-interactive,#8b5cf6) 10%, transparent)" },
+    ".cm-lp-table th": { fontWeight: "600" },
+    ".cm-lp-table td, .cm-lp-table th": { minWidth: "4em", padding: "4px 8px",
       border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "anywhere", boxSizing: "border-box" },
     ".cm-lp-table :is(td,th):empty::before": { content: "'\u00a0'" },
     ".cm-lp-table u": { color: "var(--cm-lp-accent,#9870ea)" },

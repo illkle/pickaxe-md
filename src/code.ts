@@ -39,7 +39,7 @@ export const codeBlocks: PreviewFeature = {
   theme: EditorView.baseTheme({
     ".cm-line.cm-lp-code-line": {
       fontFamily: "ui-monospace, monospace", fontSize: ".875em",
-      background: "light-dark(#f5f5f5,#242424)", paddingInline: "1.14em", marginInline: "6px 2px",
+      background: "light-dark(#f5f5f5,#232323)", paddingInline: "1.143em", marginInline: "6px 2px",
     },
     ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
     ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },
@@ -48,7 +48,7 @@ export const codeBlocks: PreviewFeature = {
       position: "absolute", insetInlineEnd: "8px", top: "9px", zIndex: "1", border: 0, background: "none", cursor: "pointer" },
     ".cm-lp-language button:hover::after, .cm-lp-language button:focus-visible::after": { content: "' ⧉'" },
     ".cm-lp-language button:hover": { textDecoration: "underline" },
-    ".cm-lp-fence": { color: "light-dark(#666,#bcbcbc)" },
+    ".cm-lp-fence": { color: "inherit" },
     ".cm-lp-code-line .tok-keyword": { color: "light-dark(#a32368,#f8a5d0)" },
     ".cm-lp-code-line .tok-number, .cm-lp-code-line .tok-bool": { color: "var(--cm-lp-accent,#986cde)" },
     ".cm-lp-code-line .tok-string": { color: "light-dark(#318741,#98ce82)" },

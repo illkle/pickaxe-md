@@ -37,8 +37,3 @@ export function previewBlocks(type: string, render: (node: SyntaxNode, state: Ed
     ],
   })
 }
-
-export function reveal(view: EditorView, dom: HTMLElement) {
-  view.dispatch({ selection: { anchor: view.posAtDOM(dom) + 1 }, scrollIntoView: true })
-  view.focus()
-}

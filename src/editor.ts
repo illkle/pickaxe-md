@@ -3,7 +3,7 @@ import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap, simplifySelection } from "@codemirror/commands"
 import { syntaxTree } from "@codemirror/language"
 import { countColumn, EditorSelection, EditorState, type Extension, type Range } from "@codemirror/state"
-import { Decoration, Direction, drawSelection, EditorView, keymap, lineNumbers, rectangularSelection, ViewPlugin } from "@codemirror/view"
+import { Decoration, Direction, EditorView, keymap, layer, lineNumbers, RectangleMarker, rectangularSelection, ViewPlugin, type ViewUpdate } from "@codemirror/view"
 
 export interface EditorOptions {
   lineNumbers?: boolean
@@ -194,8 +194,49 @@ const indentationGuides = [
   }), { decorations: value => value.decorations }),
 ]
 
+// Leave the primary selection to the browser. Its native highlight follows
+// text runs, empty lines and block padding, even across a wrapped line.
+function selectionChanged(update: ViewUpdate) {
+  return update.selectionSet || update.docChanged || update.viewportChanged || update.focusChanged
+}
+
+const selectionLayers = [
+  layer({
+    above: false,
+    class: "cm-lp-extra-ranges",
+    update: selectionChanged,
+    markers(view) {
+      const { main, ranges } = view.state.selection
+      return ranges.flatMap(range => range === main || range.empty ? [] :
+        RectangleMarker.forRange(view, "cm-selectionBackground", range))
+    },
+  }),
+  layer({
+    above: true,
+    class: "cm-lp-cursors",
+    mount(dom) { dom.classList.add("cm-cursorLayer") },
+    update(update, dom) {
+      if (update.selectionSet) dom.style.animationName = dom.style.animationName === "cm-blink" ? "cm-blink2" : "cm-blink"
+      return selectionChanged(update)
+    },
+    markers(view) {
+      const { main, ranges } = view.state.selection
+      return ranges.flatMap(range => {
+        if (range === main && range.empty) return []
+        const caret = range.empty ? range : EditorSelection.cursor(range.head, range.head === range.to ? -1 : 1)
+        const name = range === main ? "cm-cursor-primary" : "cm-cursor-secondary"
+        return RectangleMarker.forRange(view, "cm-cursor " + name, caret)
+      })
+    },
+  }),
+  // A host may install its own drawSelection() via basicSetup.
+  EditorView.baseTheme({
+    ".cm-scroller:has(> .cm-selectionLayer) > :is(.cm-lp-cursors,.cm-lp-extra-ranges)": { display: "none" },
+  }),
+]
+
 export function editorOptions(options: EditorOptions = {}): Extension {
-  const extensions: Extension[] = []
+  const extensions: Extension[] = [selectionLayers]
   if (options.lineNumbers) extensions.push(lineNumbers())
   if (options.tabSize) extensions.push(EditorState.tabSize.of(options.tabSize))
   if (options.direction) extensions.push(EditorView.contentAttributes.of({ dir: options.direction }))
@@ -205,8 +246,8 @@ export function editorOptions(options: EditorOptions = {}): Extension {
   }))
   if (options.indentationGuides !== false) extensions.push(indentationGuides)
   if (options.multipleCursors !== false) extensions.push(
-    EditorState.allowMultipleSelections.of(true), drawSelection(),
-    EditorView.clickAddsSelectionRange.of(event => event.altKey),
+    EditorState.allowMultipleSelections.of(true),
+    EditorView.clickAddsSelectionRange.of(event => event.altKey && !event.ctrlKey && !event.metaKey),
     rectangularSelection({ eventFilter: e => e.button === 1 || e.altKey && e.shiftKey }),
     keymap.of([{ key: "Escape", run: simplifySelection }]),
   )

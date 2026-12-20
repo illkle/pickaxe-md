@@ -15,19 +15,20 @@ export function appearance(mode: Appearance) {
         "--cm-lp-border": "light-dark(#dedede, #363636)",
         "--cm-lp-accent": "light-dark(#7852ee, #a88bfa)",
         "--cm-lp-interactive": "light-dark(#7852ee, #8b5cf6)",
-        "--cm-lp-selection": "light-dark(#8a5cf533, #8a5cf54d)",
+        "--cm-lp-selection": "light-dark(color-mix(in srgb, var(--cm-lp-interactive) 20%, transparent), color-mix(in srgb, var(--cm-lp-interactive) 33%, transparent))",
       },
       ".cm-scroller": {
         fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
-        fontSize: "16px", lineHeight: "1.5", letterSpacing: "0.005em",
+        fontSize: "16px", lineHeight: "1.5", letterSpacing: "normal",
       },
       ".cm-content": {
         caretColor: "currentColor",
       },
       ".cm-cursor, .cm-dropCursor": { borderLeftColor: "currentColor" },
-      ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
+      ".cm-content::selection, .cm-content ::selection, .cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
         backgroundColor: "var(--cm-lp-selection)",
       },
+      ".cm-content .cm-lp-bullet::selection": { backgroundColor: "transparent" },
       ".cm-lp-mark": { color: "var(--cm-lp-muted)" },
       ".cm-lp-comment": { color: "var(--cm-lp-muted)", opacity: "1" },
       ".cm-lp-indent, .cm-lp-guides::before": { fontFamily: "ui-monospace, monospace", fontSize: "0.94em", lineHeight: "1" },
