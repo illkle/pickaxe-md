@@ -167,62 +167,77 @@ export const listKeys: readonly KeyBinding[] = [
   { key: "Tab", run: indent(false), shift: indent(true) },
 ]
 
-// Recompute only the affected run of siblings. Don't normalize a file on
-// load, during IME composition, or when a host dispatches a document change.
+// An unindented paragraph can continue a list. A heading, a fence, a
+// thematic break or a blank separating that paragraph ends the run.
+const blockStart = /^\s*(?:#{1,6}\s|[`~]{3}|([*_-])(?:\s*\1){2,}\s*$)/
+
+type Prefix = ReturnType<typeof linePrefix>
+function* siblings(doc: Text, index: number, item: Prefix, step: 1 | -1, origin = false) {
+  let gap = false
+  let paragraph = false
+  for (let i = index; i > 0 && i <= doc.lines; i += step) {
+    const row = doc.line(i)
+    const prefix = linePrefix(row.text)
+    if (!row.length || row.length === prefix.lead.length) {
+      if (step < 0 && (paragraph || item.quotes > prefix.quotes)) break
+      gap = true
+    } else if (!prefix.marker) {
+      if (blockStart.test(row.text) || !prefix.lead && (step < 0 ? item.quotes : gap)) break
+      paragraph = true
+    } else {
+      if (prefix.depth < item.depth || step < 0 && prefix.quotes < item.quotes) break
+      if (prefix.depth !== item.depth || prefix.quotes !== item.quotes) continue
+      if (prefix.number) yield { row, prefix, value: Number(prefix.number) }
+      else if (!origin) break
+    }
+  }
+}
+
+// When a block splits a list, both parts inherit the original start.
+// A marker typed explicitly at the beginning of a new run wins.
+function originalStart(doc: Text, row: Line, item: Prefix) {
+  let first = 1
+  const original = linePrefix(row.text)
+  if (original.depth === item.depth) {
+    for (const { value } of siblings(doc, row.number, original, -1, true)) first = value
+  }
+  return first
+}
+
 export const orderedLists = EditorState.transactionFilter.of(tr => {
   if (!tr.docChanged || tr.isUserEvent("input.type.compose") ||
-      !(tr.isUserEvent("input.type") || tr.isUserEvent("input.indent") || tr.isUserEvent("input.paste") ||
-        tr.isUserEvent("delete"))) return tr
+      !["input.type", "input.paragraph", "input.indent", "input.paste", "input.rule", "input.callout",
+        "input.footnote", "input.link", "input.insertTable", "input.code", "delete"].some(event => tr.isUserEvent(event))) return tr
   const doc = tr.newDoc, before = tr.startState.doc
-  const changed = new Set<number>()
+  const changed = new Map<number, boolean>()
   tr.changes.iterChangedRanges((_, __, from, to) => {
-    const end = Math.min(doc.lines, doc.lineAt(to).number + 1)
-    for (let i = doc.lineAt(from).number; i <= end; i++) changed.add(i)
+    const end = doc.lineAt(to).number
+    for (let i = doc.lineAt(from).number; i <= end; i++) changed.set(i, true)
+    if (end < doc.lines) changed.set(end + 1, false)
   })
   const updates: ChangeSpec[] = []
   const numbers = new Map<number, number>()
   const old = tr.changes.invertedDesc
-  for (const index of changed) {
+  const wrapping = tr.isUserEvent("input.code") ? tr.startState.selection.main : null
+  for (const [index, edited] of changed) {
     if (numbers.has(index)) continue
     const line = doc.line(index)
     const item = linePrefix(line.text)
     if (!item.number) continue
     const prior = before.lineAt(old.mapPos(line.to))
-    if (inside(tr.startState, prior, false)) continue
-    const original = linePrefix(prior.text)
-    let expected = original.depth === item.depth ? Number(item.number) : 1
-    for (let i = index - 1; i > 0; i--) {
-      const row = doc.line(i)
-      if (!row.text.trim()) continue
-      const previous = linePrefix(row.text)
-      if (previous.quotes !== item.quotes || previous.depth < item.depth) break
-      if (previous.depth > item.depth) continue
-      if (previous.number) expected = (numbers.get(i) ?? Number(previous.number)) + 1
-      else if (previous.marker && !tr.isUserEvent("input.paste")) expected = 1
-      else {
-        // Deleting just the first digit or delimiter leaves the rest of the
-        // first line intact. The next sibling inherits the old start number.
-        const oldRow = before.lineAt(old.mapPos(row.from))
-        const removed = linePrefix(oldRow.text)
-        if (removed.number && removed.depth === item.depth && removed.quotes === item.quotes) {
-          expected = Number(removed.number)
-        }
-      }
-      break
-    }
-    if (index === 1 && prior.number > 1 && original.number) expected = Number(linePrefix(before.line(1).text).number ?? expected)
-    for (let i = index; i <= doc.lines; i++) {
-      const row = doc.line(i)
-      if (!row.text.trim()) continue
-      const next = linePrefix(row.text)
-      if (next.quotes !== item.quotes || next.depth < item.depth) break
-      if (next.depth > item.depth) continue
-      if (!next.number || numbers.has(i)) break
-      numbers.set(i, expected)
-      if (String(expected) !== next.number) {
-        const pos = row.from + next.lead.length
-        updates.push({ from: pos, to: pos + next.number.length, insert: String(expected) })
-      } else if (i > index) break
+    // Preserve numeric literals, including when wrapping a selection in a fence.
+    if (inside(tr.startState, prior, false) || wrapping && prior.from <= wrapping.to && prior.to >= wrapping.from) continue
+    const previous = siblings(doc, index - 1, item, -1).next().value
+    let expected = previous ? (numbers.get(previous.row.number) ?? previous.value) + 1
+      : edited && linePrefix(prior.text).marker.split("[")[0] !== item.marker.split("[")[0]
+        ? Number(item.number) : originalStart(before, prior, item)
+    for (const { row, prefix } of siblings(doc, index, item, 1)) {
+      if (numbers.has(row.number)) break
+      numbers.set(row.number, expected)
+      if (String(expected) !== prefix.number) {
+        const pos = row.from + prefix.lead.length
+        updates.push({ from: pos, to: pos + prefix.number!.length, insert: String(expected) })
+      } else if (row.number !== index) break
       expected++
     }
   }

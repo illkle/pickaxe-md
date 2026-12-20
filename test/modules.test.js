@@ -31,7 +31,7 @@ for (const feature of [null, ...modules, "core"]) {
   })
 }
 
-for (const name of ["folding", "code", "picker", "internal", "callouts", "footnotes", "images", "html", "tables"]) {
+for (const name of ["folding", "code", "picker", "internal", "callouts", "footnotes", "images", "html", "tables", "context-menu"]) {
   test("optional import isolation for " + name, async () => {
     const result = await build({
       stdin: { contents: "export * from 'pickaxe-md/" + name + "'", resolveDir: process.cwd() },
@@ -42,12 +42,19 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["html","callouts","tables","images"].includes(name)) allowed.add("dist/preview-blocks.js")
     if (["footnotes","internal","picker","callouts","html","tables","images"].includes(name)) allowed.add("dist/markers.js")
     if (["picker","tables"].includes(name)) allowed.add("dist/menu.js")
-    if (["images", "internal"].includes(name)) allowed.add("dist/inline-editor.js")
+    if (["images", "internal", "footnotes"].includes(name)) allowed.add("dist/inline-editor.js")
     if (name === "picker") allowed.add("dist/colors.js")
     if (name === "folding") allowed.add("dist/indent.js")
     if (name === "html") allowed.add("dist/paste.js")
+    if (name === "context-menu" || name === "tables") {
+      for (const helper of ["paste", "format", "colors", "menu", "menu-icons", "text-menu"])
+        allowed.add("dist/" + helper + ".js")
+    }
+    if (name === "context-menu") {
+      for (const helper of ["paragraph", "list-editing"]) allowed.add("dist/" + helper + ".js")
+    }
     if (name === "tables") {
-      for (const helper of ["inline-editor", "paste", "syntax", "format", "colors", "table-model", "table-icons", "table-menu", "table-clipboard", "table-cell", "table-grid"])
+      for (const helper of ["inline-editor", "syntax", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])
         allowed.add("dist/" + helper + ".js")
     }
     const modules = Object.keys(result.metafile.inputs)

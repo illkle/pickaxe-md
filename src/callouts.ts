@@ -1,5 +1,5 @@
 import { previewSelection } from "./index.js"
-import { Text, StateEffect, StateField, type EditorState } from "@codemirror/state"
+import { Text, StateEffect, StateField, type ChangeSpec, type EditorState } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewBlocks } from "./preview-blocks.js"
@@ -186,10 +186,23 @@ export const insertCallout: Command = view => {
   const { state } = view
   if (state.readOnly || view.composing) return false
   const { from, to } = state.selection.main
-  const start = state.doc.lineAt(from).from
-  const text = state.doc.sliceString(start, state.doc.lineAt(to).to)
-  const insert = "> [!note]\n" + text.split("\n").map(line => "> " + line).join("\n")
-  view.dispatch({ changes: { from: start, to: start + text.length, insert: Text.of(insert.split("\n")) },
-    selection: { anchor: start + insert.length }, userEvent: "input.callout", scrollIntoView: true })
+  const first = state.doc.lineAt(from), last = state.doc.lineAt(to)
+  const changes: ChangeSpec[] = []
+  let typeAt: number
+  if (from === to && !state.doc.sliceString(first.from, from).trim()) {
+    changes.push({ from, insert: Text.of(["", "> [!NOTE] Title", "> Contents", ""]) })
+    typeAt = from + 5
+  } else {
+    const separate = first.number > 1 && state.doc.line(first.number - 1).length > 0
+    const header = Text.of([...(separate ? [""] : []), "> [!NOTE]", "> "])
+    changes.push({ from: first.from, insert: header })
+    for (let i = first.number + 1; i <= last.number; i++)
+      changes.push({ from: state.doc.line(i).from, insert: "> " })
+    if (last.number < state.doc.lines && state.doc.line(last.number + 1).length)
+      changes.push({ from: last.to, insert: Text.of(["", ""]) })
+    typeAt = first.from + (separate ? 5 : 4)
+  }
+  view.dispatch({ changes, selection: { anchor: typeAt, head: typeAt + 4 },
+    userEvent: "input.callout", scrollIntoView: true })
   return true
 }

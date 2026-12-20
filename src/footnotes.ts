@@ -1,7 +1,9 @@
 import { previewMode, previewSelection } from "./index.js"
 import { syntaxTree } from "@codemirror/language"
-import { Decoration, EditorView } from "@codemirror/view"
+import { Text } from "@codemirror/state"
+import { Decoration, EditorView, type Command } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
+import { owner } from "./inline-editor.js"
 import { conceal } from "./markers.js"
 
 const definition = /^\[\^([^\]\s]+)\]:[ \t]*/
@@ -56,15 +58,19 @@ export const footnotes: CoreFeature = {
     EditorView.domEventHandlers({
       mousedown(event, view) {
         const target = (event.target as Element).closest<HTMLElement>("[data-lp-note]")
-        if (!target || !(event.metaKey || event.ctrlKey)) return false
+        if (!target || event.shiftKey || event.altKey || event.button > 1) return false
+        const modified = event.metaKey || event.ctrlKey || event.button === 1
+        if (!modified && (!target.dataset.definition || target.hasAttribute("data-lp-editing"))) return false
+        const parent = owner(view)
         const type = target.dataset.definition ? "NoteRef" : "NoteLabel"
         let anchor: number | undefined
-        syntaxTree(view.state).iterate({ enter(n) {
+        syntaxTree(parent.state).iterate({ enter(n) {
           if (n.name === type && anchor == null &&
-            view.state.sliceDoc(n.from, n.to).split("]")[0].slice(2) === target.dataset.lpNote) anchor = n.from
+            parent.state.sliceDoc(n.from, n.to).split("]")[0].slice(2).toLowerCase() === target.dataset.lpNote!.toLowerCase()) anchor = n.from
         } })
         if (anchor == null) return false
-        view.dispatch({ selection: { anchor }, scrollIntoView: true })
+        parent.dispatch({ selection: { anchor }, scrollIntoView: true })
+        if (parent !== view) parent.focus()
         return true
       },
     }),
@@ -91,6 +97,7 @@ export const footnotes: CoreFeature = {
     if (n.name !== "InlineNote") {
       attributes["data-lp-note"] = state.sliceDoc(n.from, n.to).split("]")[0].slice(2)
       if (label) attributes["data-definition"] = "true"
+      if (active) attributes["data-lp-editing"] = ""
     }
     ranges.push(Decoration.mark({ class: "cm-lp-note", attributes }).range(n.from, end))
     if (label && !active) {
@@ -99,4 +106,33 @@ export const footnotes: CoreFeature = {
       ranges.push(Decoration.replace({ previewPrefix: true }).range(close, end))
     }
   },
+}
+
+/** Insert a reference at the start of the selection. Number definitions
+ * in this note, leaving existing references and the selected text intact. */
+export const insertFootnote: Command = view => {
+  const { state } = view
+  if (state.readOnly || view.composing) return false
+  let highest = 0
+  syntaxTree(state).iterate({ enter(node) {
+    if (node.name !== "NoteLabel") return
+    const id = /^\[\^(\d{1,15})\]/.exec(state.doc.sliceString(node.from, node.to))
+    if (id) highest = Math.max(highest, Number(id[1]))
+  } })
+  // The parser may not have reached the last definitions in a large note.
+  const parsed = syntaxTree(state).length
+  if (parsed < state.doc.length) {
+    for (const text of state.doc.iterLines(state.doc.lineAt(parsed).number)) {
+      const match = /^\s*\[\^(\d{1,15})\]:/.exec(text)
+      if (match) highest = Math.max(highest, Number(match[1]))
+    }
+  }
+  const ref = "[^" + (highest + 1) + "]"
+  const { from, to } = state.selection.main
+  const length = state.doc.length
+  const end = state.doc.sliceString(Math.max(to, length - 2))
+  const blank = end.endsWith("\n\n") ? [] : end.endsWith("\n") ? [""] : ["", ""]
+  view.dispatch({ changes: [{ from, insert: ref }, { from: length, insert: Text.of([...blank, ref + ": ", ""]) }],
+    selection: { anchor: from + ref.length }, userEvent: "input.footnote", scrollIntoView: true })
+  return true
 }

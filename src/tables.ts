@@ -179,9 +179,14 @@ export function createTables(options: TableOptions = {}): CoreFeature {
 export const tables = createTables()
 export const insertTable: Command = view => {
   if (view.state.readOnly || view.composing) return false
-  const line = view.state.doc.lineAt(view.state.selection.main.head)
-  const insert = Text.of([...(line.length ? ["", ""] : []), "|  |  |", "| --- | --- |", "|  |  |", "", ""])
-  view.dispatch({ changes: { from: line.to, insert }, selection: { anchor: line.to + insert.length },
-    userEvent: "input.table", scrollIntoView: true })
+  const { state } = view
+  const line = state.doc.lineAt(state.selection.main.anchor)
+  const prefix = line.length ? ["", ""] : [""]
+  const insert = Text.of([...prefix, "|     |     |", "| --- | --- |", "|     |     |", ""])
+  const from = line.to + prefix.length
+  view.dispatch({ changes: { from: line.to, insert }, selection: { anchor: from + 1 },
+    userEvent: "input.insertTable", scrollIntoView: true })
+  if (view.state.doc !== state.doc)
+    visibleGrids(view).find(grid => grid.from === from)?.enter({ row: 0, col: 0 }, null)
   return true
 }

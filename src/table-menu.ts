@@ -1,12 +1,10 @@
 import type { SelectionRange } from "@codemirror/state"
-import { formatLabels, type FormatCommand } from "./format.js"
-import { tableIcon } from "./table-icons.js"
-import { palette } from "./colors.js"
+import { formatMenu, textLabels, textMenu, withIcons, type TextCommand } from "./text-menu.js"
 import type { EditorView } from "@codemirror/view"
 import { closePopup, popup, type MenuItem } from "./menu.js"
 import type { TableAction, TableSelection } from "./table-model.js"
 
-export type TableCommand = TableAction | FormatCommand | "link" | "externalLink" | "selectAll" | "pastePlain" | "source" | "copy" | "cut" | "paste" | "clear" | "delete"
+export type TableCommand = TableAction | TextCommand | "source" | "clear" | "delete"
 
 export interface TableContext {
   readonly view: EditorView
@@ -48,7 +46,7 @@ export interface TableOptions {
 }
 
 export const labels: Record<TableCommand, string> = {
-  ...formatLabels, link: "Add link", externalLink: "Add external link", selectAll: "Select all", pastePlain: "Paste as plain text",
+  ...textLabels,
   addRowAbove: "Add row above", addRow: "Add row below", duplicateRow: "Duplicate row",
   removeRow: "Delete row", up: "Move row up", down: "Move row down",
   addColumnBefore: "Add column to the left", addColumn: "Add column to the right", duplicateColumn: "Duplicate column",
@@ -56,24 +54,15 @@ export const labels: Record<TableCommand, string> = {
   alignLeft: "Align left", alignCenter: "Align center", alignRight: "Align right",
   ascending: "Sort by column (A to Z)", descending: "Sort by column (Z to A)",
   columnsAscending: "Sort columns ascending", columnsDescending: "Sort columns descending",
-  copy: "Copy", cut: "Cut", paste: "Paste", clear: "Clear cells", delete: "Delete cells", source: "Edit Markdown",
+  clear: "Clear cells", delete: "Delete cells", source: "Edit Markdown",
 }
 
 function defaults(ctx: TableContext): TableMenuItem[] {
   const item = (id: TableCommand, separatorBefore = false): TableMenuItem =>
     ({ id, label: labels[id], separatorBefore, run: () => ctx.run(id) })
   const align = [item("alignLeft", true), item("alignCenter"), item("alignRight")]
-  const format: TableMenuItem = {
-    id: "format", label: "Format", children: [
-      item("bold"), item("italic"), item("strikethrough"),
-      { id: "highlight", label: labels.highlight, children: palette.map(({ label, color, symbol }) => ({
-        ...item(("highlight" + label) as FormatCommand), swatch: symbol ? color : undefined,
-      })) },
-      item("code"), item("comment"), item("clearFormatting", true),
-    ],
-  }
   if (ctx.selection) return [
-    format, ...align, item("clear", true), item("delete"),
+    formatMenu(item), ...align, item("clear", true), item("delete"),
   ]
   const row = [item("addRowAbove"), item("addRow")]
   if (ctx.row > 0) row.push(item("up", true))
@@ -83,12 +72,7 @@ function defaults(ctx: TableContext): TableMenuItem[] {
   if (ctx.column > 0) column.push(item("left", true))
   if (ctx.column + 1 < ctx.columnCount) column.push(item("right", !ctx.column))
   column.push(...align, item("duplicateColumn", true), item("removeColumn"))
-  const text: TableMenuItem[] = ctx.textSelection ? [
-    item("link"), item("externalLink"), format,
-    { id: "paragraph", label: "Paragraph", disabled: true },
-    { id: "insert", label: "Insert", disabled: true },
-    item("cut", true), item("copy"), item("paste"), item("pastePlain"), item("selectAll"),
-  ] : []
+  const text = ctx.textSelection ? textMenu(item) : []
   if (ctx.onPadding) return text
   return [
     ...text, { id: "row", label: "Row", children: row, separatorBefore: !!text.length },
@@ -100,10 +84,7 @@ function defaults(ctx: TableContext): TableMenuItem[] {
 export function showMenu(event: MouseEvent, ctx: TableContext, options: TableOptions, keyboard = false) {
   const { view, cell } = ctx
   if (event.defaultPrevented || options.contextMenu === false) return
-  const decorate = (item: TableMenuItem): TableMenuItem => ({
-    ...item, icon: tableIcon(item.id), children: item.children?.map(decorate),
-  })
-  const base = defaults(ctx).map(decorate)
+  const base = defaults(ctx).map(withIcons)
   const items = options.menuItems?.(base, ctx) ?? base
   closePopup(view)
   event.preventDefault()

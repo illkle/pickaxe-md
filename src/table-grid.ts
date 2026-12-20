@@ -3,10 +3,10 @@ import { EditorSelection, Text, Transaction, type SelectionRange } from "@codemi
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineImage } from "./inline-editor.js"
 import { activateLink } from "./markers.js"
-import { formatInline, isFormat } from "./format.js"
+import { isFormat } from "./format.js"
 import { caretAt, cellFormatter, paint, place, renderedOffset, startEditing, type Placement } from "./table-cell.js"
-import { pasteData } from "./paste.js"
-import { copyCells, markdown, parseCells, readClipboard } from "./table-clipboard.js"
+import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
+import { copyCells, markdown, parseCells } from "./table-clipboard.js"
 import { labels, showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
 import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
 
@@ -111,7 +111,7 @@ export class TableGrid {
     this.paintCell(this.cell(active.pos), this.text(active.pos))
   }
 
-  enter(pos: Cell, placement: Placement = "all") {
+  enter(pos: Cell, placement: Placement | null = "all") {
     const cell = this.cell(pos)
     if (!cell || !this.live()) return
     this.deselect()
@@ -124,7 +124,10 @@ export class TableGrid {
         (e, editor) => this.key(e, pos, editor), update => this.sync(pos, update)) }
     }
     this.refreshTools?.(pos)
-    place(this.editing!.editor, placement)
+    // A freshly inserted table already has its parent caret after the
+    // opening pipe. Focus the empty header without advancing past padding.
+    if (placement == null) this.editing!.editor.focus()
+    else place(this.editing!.editor, placement)
     cell.scrollIntoView({ block: "nearest", inline: "nearest" })
   }
 
@@ -252,43 +255,16 @@ export class TableGrid {
   }
 
   private textAction(command: TableCommand, pos: Cell, range: SelectionRange) {
-    if (!(isFormat(command)) && !["link", "externalLink", "selectAll", "copy", "cut", "paste", "pastePlain"].includes(command))
-      return false
+    if (!isTextCommand(command)) return false
     this.enter(pos, range.anchor)
-    const editor = this.editing!.editor, { from, to } = range
+    const editor = this.editing!.editor
     editor.dispatch({ selection: EditorSelection.create([range]) })
-    if (isFormat(command)) return formatInline(editor, command)
-    const text = editor.state.doc.sliceString(from, to)
-    if (command === "selectAll") {
-      editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } })
-    } else if (command === "link" || command === "externalLink") {
-      const local = command === "link"
-      const insert = local ? "[[" + text + "]]" : "[" + text + "]()"
-      editor.dispatch({ changes: { from, to, insert }, selection: { anchor: to + (local ? 2 : text ? 3 : 1) },
-        userEvent: "input.link" })
-    } else {
-      const before = editor.state, clipboard = this.box.ownerDocument.defaultView?.navigator.clipboard
-      const current = () => this.editing?.editor === editor && this.live() && editor.state === before
-      const replace = (value: string) => {
-        if (current()) editor.dispatch(editor.state.replaceSelection(value), { userEvent: value ? "input.paste" : "delete.cut" })
-      }
-      if (command === "copy" || command === "cut") {
-        if (text) clipboard?.writeText(text).then(() => { if (command === "cut") replace("") }).catch(() => {})
-      } else if (command === "pastePlain") {
-        clipboard?.readText().then(value => { if (value) replace(value) }).catch(() => {})
-      } else {
-        readClipboard(this.box.ownerDocument).then(data => {
-          if (!data || !current()) return
-          const block = parseCells(data)
-          if (block) return this.paste(pos, block)
-          if (!pasteData(editor, data)) {
-            const value = data.getData("text/plain")
-            if (value) replace(value)
-          }
-        }).catch(() => {})
-      }
-    }
-    return true
+    return runTextCommand(editor, command, data => {
+      const block = parseCells(data)
+      if (!block) return false
+      if (this.editing?.editor === editor && this.live()) this.paste(pos, block)
+      return true
+    })
   }
 
   private remove(area: TableSelection, clear: boolean, backwards = true) {

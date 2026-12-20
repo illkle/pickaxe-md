@@ -140,5 +140,5 @@ const commands = note === "folding" ? [["fold", foldAll], ["unfold", unfoldAll]]
 get("table").hidden = get("callout").hidden = note === "folding"
 for (const [id, command] of commands) {
   get(id).hidden = false
-  get(id).onclick = () => { command(view); view.focus() }
+  get(id).onclick = () => { view.focus(); command(view) }
 }

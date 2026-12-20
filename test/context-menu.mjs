@@ -1,0 +1,182 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { build } from "esbuild"
+import { chromium } from "playwright-core"
+
+test("Document context menu in Chrome", async t => {
+  const bundle = await build({
+    stdin: { resolveDir: process.cwd(), contents: `
+      import { EditorView } from "@codemirror/view"
+      import { EditorSelection, EditorState } from "@codemirror/state"
+      import { core, setPreviewMode } from "pickaxe-md/core"
+      import { createTables, insertTable } from "pickaxe-md/tables"
+      import { footnotes, insertFootnote } from "pickaxe-md/footnotes"
+      import { callouts, insertCallout } from "pickaxe-md/callouts"
+      import { editorMenu, runEditorCommand } from "pickaxe-md/context-menu"
+      import { undo } from "@codemirror/commands"
+      const insert = {callout:insertCallout, table:insertTable, footnote:insertFootnote}
+      window.mount = (doc, kind) => {
+        window.view?.destroy()
+        window.events = []
+        const options = kind === "host" ? {
+          menuItems(items, ctx) {
+            return [items.find(i => i.id === "format"), {id:"host", label:ctx.text, run:()=>ctx.run("quote")}]
+          },
+          onContextMenu(event, ctx, items) {
+            events.push([event.defaultPrevented, ctx.kind, ctx.trigger, ctx.text, items.map(i => i.id)])
+            window.context = ctx
+            window.invoke = items[1].run
+          }
+        } : {}
+        const tables = createTables({contextMenu:kind!=="native"})
+        window.view = new EditorView({ parent: document.body, doc,
+          extensions:[core({features:[tables,footnotes]}),callouts,
+            editorMenu({...options, insert:kind==="bare"?undefined:insert}),EditorState.readOnly.of(kind==="locked")] })
+        view.focus()
+      }
+      window.select = (...ranges) => view.dispatch({selection:EditorSelection.create(ranges.map(([a,b=a])=>EditorSelection.range(a,b)))})
+      window.run = cmd => cmd === "undo" ? undo(view) : runEditorCommand(view,cmd,insert)
+      window.source = () => view.dispatch({effects:setPreviewMode.of("source")})
+      window.snapshot = () => [view.state.sliceDoc(), ...view.state.selection.ranges.map(r=>[r.anchor,r.head])]
+    ` }, bundle: true, write: false,
+  })
+  const browser = await chromium.launch({ channel: "chrome", headless: true })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 720, height: 780 } })
+  const errors = []
+  page.on("pageerror", e => errors.push(e.message))
+  page.on("console", e => { if (e.type() === "error") errors.push(e.text()) })
+  page.setDefaultTimeout(2000)
+  await page.setContent("<!doctype html><body></body>")
+  await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  const mount = (doc, kind) => page.evaluate(([doc, kind]) => mount(doc, kind), [doc, kind])
+  const select = (...ranges) => page.evaluate(ranges => select(...ranges), ranges)
+  const read = () => page.evaluate(() => snapshot())
+  const run = name => page.evaluate(name => run(name), name)
+  const key = page.keyboard
+  const menu = page.locator(".cm-lp-editor-menu")
+  const item = id => menu.locator('[data-action="' + id + '"]')
+  const right = async at => {
+    const { left, top, bottom } = await page.evaluate(at => view.coordsAtPos(at), at)
+    await page.mouse.click(left + 1, (top + bottom) / 2, { button: "right" })
+  }
+
+  await t.test("right click retains a reversed range and formats it with nested items", async () => {
+    await mount("one word end")
+    await select([8, 4])
+    await right(6)
+    assert.deepEqual(await read(), ["one word end", [8, 4]])
+    await item("format").hover()
+    await item("highlight").hover()
+    await item("highlightGreen").click()
+    assert.deepEqual(await read(), ["one ==🟢word== end", [12, 8]])
+    assert.ok(await run("undo"))
+    assert.deepEqual(await read(), ["one word end", [8, 4]])
+    await right(2)
+    assert.deepEqual(await read(), ["one word end", [2, 2]])
+    await item("paragraph").hover()
+    await item("heading2").click()
+    assert.deepEqual(await read(), ["## one word end", [5, 5]])
+    assert.equal(await menu.count(), 0)
+  })
+
+  await t.test("keyboard focus returns to the editor and optional inserts are independent", async () => {
+    await mount("one", "bare")
+    await select([1])
+    await key.press("Shift+F10")
+    assert.equal(await item("link").evaluate(button => button.matches(":focus")), true)
+    await key.press("ArrowDown")
+    await key.press("ArrowDown")
+    await key.press("ArrowRight")
+    assert.equal(await item("bold").evaluate(button => button.matches(":focus")), true)
+    await key.press("Escape")
+    assert.equal(await menu.count(), 1)
+    await item("insert").hover()
+    assert.equal(await item("table").count(), 0)
+    await item("codeBlock").click()
+    assert.deepEqual(await read(), ["```\none\n```", [5, 5]])
+    assert.ok(await page.evaluate(() => view.hasFocus))
+    await key.press("Shift+F10")
+    await key.press("Escape")
+    assert.equal(await menu.count(), 0)
+    assert.ok(await page.evaluate(() => view.hasFocus))
+  })
+
+  await t.test("table menu precedence, header focus, Source and read-only", async () => {
+    await mount("Before\n\n")
+    await select([8])
+    await key.press("Shift+F10")
+    await item("insert").hover()
+    await item("table").click()
+    const first = page.locator(".cm-lp-table th").first()
+    await first.locator(".cm-content:focus").waitFor()
+    await key.type("Name")
+    assert.match((await read())[0], /Name/)
+    await first.click({ button: "right" })
+    assert.equal(await menu.count(), 0)
+    await page.locator(".cm-lp-table-menu").waitFor()
+    await key.press("Escape")
+    await mount("| a | b |\n|---|---|\n| c | d |", "native")
+    await first.click({ button: "right" })
+    assert.equal(await page.locator(".cm-lp-menu").count(), 0)
+    await mount("abc")
+    await page.evaluate(() => source())
+    await right(1)
+    await item("link").click()
+    assert.deepEqual(await read(), ["a[[]]bc", [3, 3]])
+    await mount("abc", "locked")
+    await right(1)
+    assert.equal(await menu.count(), 0)
+    for (const command of ["heading1", "callout", "footnote", "table", "divider", "codeBlock", "bold", "link"])
+      assert.equal(await run(command), false)
+    assert.equal((await read())[0], "abc")
+  })
+
+  await t.test("custom menus can restore targets and ignore outdated commands", async () => {
+    await mount("one two", "host")
+    await select([0, 3])
+    await key.press("Shift+F10")
+    assert.deepEqual(await page.evaluate(() => events), [[true, "editor", "keyboard", "one", ["format", "host"]]])
+    assert.equal(await menu.count(), 0)
+    await select([5])
+    assert.equal(await page.evaluate(() => invoke()), true)
+    assert.deepEqual(await read(), ["> one two", [2, 5]])
+    assert.equal(await page.evaluate(() => context.run("bulletList")), false)
+    await right(7)
+    assert.equal(await page.evaluate(() => events[1][2]), "pointer")
+    await key.type("a")
+    assert.equal(await page.evaluate(() => invoke()), false)
+  })
+
+  await t.test("paragraphs, inserts and links preserve unrelated Markdown in one undo step", async () => {
+    for (const [command, original, range, result, after] of [
+      ["taskList", "> te{{x}}", [4], "> - [ ] te{{x}}", [10]],
+      ["taskList", "- [ ] a\n- [x] b", [0, 15], "- [x] a\n- [x] b"],
+      ["orderedList", "4. a\n5. b\n6. c", [8], "4. a\nb\n5. c", [5]],
+      ["heading2", "4. a\n5. b\n6. c", [8], "4. a\n## 5. b\n4. c", [11]],
+      ["codeBlock", "4. a\n5. b\n6. c", [8], "4. a\n```\n5. b\n```\n4. c", [12]],
+      ["codeBlock", "1. a\n1. b\n3. c", [0, 14], "```\n1. a\n1. b\n3. c\n```", [4, 18]],
+      ["bulletList", "abc\n42. other", [2], "- abc\n42. other", [4]],
+      ["quote", "a\n\nb", [0, 4], "> a\n> \n> b", [2, 10]],
+      ["callout", "a\nb", [0, 3], "> [!NOTE]\n> a\n> b", [4, 8]],
+      ["footnote", "hello\n\n[^3]: previously", [1, 4], "h[^4]ello\n\n[^3]: previously\n\n[^4]: \n", [5]],
+      ["divider", "a{{unknown}}", [1], "a\n\n---\n{{unknown}}", [7]],
+      ["externalLink", "hello world", [0, 5], "[hello]() world", [8]],
+    ]) {
+      await mount(original)
+      await select(range)
+      assert.ok(await run(command))
+      const [text, cursor] = await read()
+      assert.equal(text, result, command)
+      if (after) assert.deepEqual(cursor, [after[0], after[1] ?? after[0]], command)
+      assert.ok(await run("undo"), command)
+      assert.equal((await read())[0], original)
+    }
+    await mount("one\ntwo")
+    await select([0, 3], [4, 7])
+    assert.ok(await run("link"))
+    assert.deepEqual(await read(), ["[[one]]\n[[two]]", [5, 5], [13, 13]])
+  })
+
+  assert.deepEqual(errors, [])
+})

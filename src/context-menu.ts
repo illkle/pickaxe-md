@@ -1,0 +1,109 @@
+import type { EditorSelection, Extension } from "@codemirror/state"
+import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from "@codemirror/view"
+import { closePopup, menuTheme, popup, type MenuItem } from "./menu.js"
+import { insertCodeBlock, insertHorizontalRule, paragraph, paragraphLabels, type ParagraphCommand } from "./paragraph.js"
+import { isTextCommand, runTextCommand, textLabels, textMenu, withIcons } from "./text-menu.js"
+
+export { insertCodeBlock, insertHorizontalRule, paragraph, type ParagraphCommand }
+export type EditorMenuItem = MenuItem
+export type EditorInsertCommands = Partial<Record<"footnote" | "table" | "callout", Command>>
+const insertLabels = {
+  footnote: "Footnote", table: "Table", callout: "Callout", divider: "Horizontal rule", codeBlock: "Code block",
+}
+const labels = { ...textLabels, ...paragraphLabels, ...insertLabels }
+export type EditorCommand = keyof typeof labels
+
+export interface EditorContext {
+  readonly view: EditorView
+  readonly kind: "editor"
+  readonly trigger: "keyboard" | "pointer"
+  /** The original ranges, including direction and secondary selections. */
+  readonly selection: EditorSelection
+  /** Selected Markdown in the main range. */
+  readonly text: string
+  /** Restore focus and the saved selection. Ignore stale actions after an edit. */
+  run(command: EditorCommand): boolean
+}
+
+export interface EditorMenuOptions {
+  /** Optional commands from the respective feature modules. */
+  insert?: EditorInsertCommands
+  menuItems?(defaults: readonly EditorMenuItem[], context: EditorContext): readonly EditorMenuItem[]
+  /** Render a host menu in place of the built-in popover. */
+  onContextMenu?(event: MouseEvent, context: EditorContext, items: readonly EditorMenuItem[]): void
+}
+
+/** Use the same actions from a host toolbar, keyboard shortcut or menu. */
+export function runEditorCommand(view: EditorView, command: EditorCommand, insert?: EditorInsertCommands): boolean {
+  if (isTextCommand(command)) return runTextCommand(view, command)
+  if (view.state.readOnly || view.composing) return false
+  if (command === "divider") return insertHorizontalRule(view)
+  if (command === "codeBlock") return insertCodeBlock(view)
+  if (command === "footnote" || command === "callout" || command === "table") return insert?.[command]?.(view) ?? false
+  return paragraph(view, command)
+}
+
+function defaults(ctx: EditorContext, insert: EditorInsertCommands = {}) {
+  const item = (id: EditorCommand, separatorBefore = false): MenuItem =>
+    ({ id, label: labels[id], separatorBefore, run: () => ctx.run(id) })
+  const paragraphs = (Object.keys(paragraphLabels) as ParagraphCommand[])
+    .map(id => item(id, id === "heading1" || id === "quote"))
+  const blocks = (Object.keys(insertLabels) as (keyof typeof insertLabels)[])
+    .filter(id => id === "codeBlock" || id === "divider" || insert[id])
+    .map(id => item(id))
+  return textMenu(item, paragraphs, blocks).map(withIcons)
+}
+
+/** Optional document context menu. Nested editors own their own menus. */
+export function editorMenu(options: EditorMenuOptions = {}): Extension {
+  return [menuTheme, ViewPlugin.fromClass(class {
+    private close?: () => void
+
+    constructor(readonly view: EditorView) {}
+
+    update(update: ViewUpdate) { if (update.docChanged) this.destroy() }
+    destroy() { this.close?.(); this.close = undefined }
+
+    show(event: MouseEvent, keyboard: boolean) {
+      const { view } = this
+      if (event.defaultPrevented || view.state.readOnly || view.composing) return false
+      if (!keyboard) {
+        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+        if (pos == null) return false
+        if (!view.state.selection.ranges.some(r => r.from <= pos && pos <= r.to))
+          view.dispatch({ selection: { anchor: pos }, userEvent: "select" })
+      }
+      const { doc, selection } = view.state
+      const { from, to } = selection.main
+      const ctx: EditorContext = {
+        view, selection, text: view.state.sliceDoc(from, to), kind: "editor", trigger: keyboard ? "keyboard" : "pointer",
+        run(command) {
+          if (!view.dom.isConnected || view.state.doc !== doc || view.state.readOnly || view.composing) return false
+          view.focus()
+          if (!view.state.selection.eq(selection)) view.dispatch({ selection, userEvent: "select" })
+          return runEditorCommand(view, command, options.insert)
+        },
+      }
+      const base = defaults(ctx, options.insert)
+      const items = options.menuItems?.(base, ctx) ?? base
+      closePopup(view)
+      event.preventDefault()
+      if (options.onContextMenu) options.onContextMenu(event, ctx, items)
+      else this.close = popup(view, items, event, view.contentDOM, "editor", "Editor", keyboard, () => view.focus())
+      return true
+    }
+  }, {
+    eventHandlers: {
+      contextmenu(event) {
+        const target = event.target as Element
+        if (target.closest(".cm-editor") !== this.view.dom || target.closest("table")) return false
+        return this.show(event, false)
+      },
+      keydown(event) {
+        if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return false
+        const win = this.view.dom.ownerDocument.defaultView!
+        return this.show(new win.MouseEvent("contextmenu", { cancelable: true }), true)
+      },
+    },
+  })]
+}

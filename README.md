@@ -124,7 +124,8 @@ export const extensions = [
 | `code` | Add `codeBlocks` to `features` and install `@lezer/highlight@1`. Supply `codeLanguages` as a language lookup or a CodeMirror language description array. Click the language label to copy the code. Moving into the body reveals both fences. Without a matching language the block retains monospace styling. |
 | `picker` | Add `highlightPicker`. Enter a highlight and use the color swatch. On an uncolored highlight, hover over the opening markers to reveal it. Default removes the color prefix. |
 | `internal` | Add `internalLinks(options)`. Type `[[` for suggestions. Tab fills the path and keeps the cursor inside the brackets for a heading, block or alias. Enter accepts the suggestion. Providers can return files, heading chains or block targets. Use `displayLabel` for menu text and `label` for an alias in the document. Use `format: "markdown"` for Markdown link insertion. Click the rendered label to open the target, or use middle-click or Ctrl/Cmd-click from the source. For a local fragment the editor looks up the heading or block in the current document. |
-| `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. |
+| `context-menu` | Install `editorMenu(options)` alongside the preset to add the document context menu. Call `runEditorCommand(view, name)` to trigger a command from a toolbar or shortcut. |
+| `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. Use `insertFootnote(view)` to add a numbered reference and append a definition. |
 | `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. |
 | `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. Click once or move onto the image with an arrow to select it. Press Enter to edit the path, Tab for the label or Escape to finish. Use `+`, `-`, `0` or drag the corner to resize. Space opens the gallery. |
 | `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for approved HTML blocks and paired inline elements, including `<kbd>`, `<em>` and `<mark>`. The display allowlist excludes attributes, scripts and external resources. Click a block to select the HTML source. Move the caret into an inline element to reveal it. |
@@ -156,6 +157,41 @@ Tables support top-level pipe tables. Each row occupies one Markdown line. The g
 The editor keeps each image intact when selecting surrounding text. Another arrow moves past the selected image. Shift with an arrow selects its complete Markdown. Copy, cut and delete work on that Markdown. Reset dimensions with `0` or double-click the resize handle. Dragging commits the new width on release.
 
 Click a selected image or press Space to zoom. Left and Right cycle through loaded images in the current editor viewport. Use `+` and `-` to zoom, drag a zoomed image to pan and Escape or Space to close. The resolver receives an `AbortSignal` when a request becomes obsolete. The host chooses which URLs to allow.
+
+### Document context menu
+
+Add `editorMenu()` to use right-click or Shift+F10 for links, inline formatting, paragraph styles, clipboard actions and inserting blocks. Leave out this extension to use the browser’s native menu. It also leaves read-only documents and nested table editors to their own handlers.
+
+```ts
+import { core } from "pickaxe-md/core"
+import { editorMenu, runEditorCommand } from "pickaxe-md/context-menu"
+import { callouts, insertCallout } from "pickaxe-md/callouts"
+import { footnotes, insertFootnote } from "pickaxe-md/footnotes"
+import { tables, insertTable } from "pickaxe-md/tables"
+
+const insert = { footnote: insertFootnote, table: insertTable, callout: insertCallout }
+
+export const extensions = [
+  core({ features: [tables, footnotes] }), callouts,
+  editorMenu({
+    insert,
+    menuItems(items, context) {
+      return [
+        { id: "title", label: "Make a title", run: () => context.run("heading1") },
+        ...items,
+      ]
+    },
+  }),
+]
+
+// Use the same command in a host toolbar.
+export const addTable = (view: import("@codemirror/view").EditorView) =>
+  runEditorCommand(view, "table", insert)
+```
+
+Omit an entry in `insert` to omit that action and its feature import. Code blocks and horizontal rules are always available. To render a custom menu, supply `onContextMenu(event, context, items)`. The callback receives the result of `menuItems`. The context exposes `trigger`, `view`, the full `selection`, and the selected Markdown in `text`. Calling `context.run(command)` restores that selection and ignores the command if the document has changed. Clipboard commands depend on browser permissions.
+
+Paragraph actions apply to the lines touched by the current selections. They preserve the selection direction. Inserting a callout selects its type, inserting a table puts the caret in the first header, and inserting a footnote leaves the caret after the reference. Wrapping text in a code block preserves its contents verbatim, including leading numbers.
 
 ### Table selection and context menus
 

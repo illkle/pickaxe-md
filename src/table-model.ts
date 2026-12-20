@@ -187,7 +187,7 @@ export function tableModel(raw: string) {
     for (let r = 0; r < row; r++) start += stringify(rows[r]).length + 1
     for (let c = 0; c < col && c < line.values.length; c++) start += line.values[c].length + 1
     const raw = line.values[col] ?? ""
-    const padding = raw.trim() ? raw.length - raw.trimStart().length : Math.min(1, raw.length)
+    const padding = raw.length - raw.trimStart().length
     const text = raw.slice(padding)
     let i = 0
     while (at-- > 0 && i < text.length) {

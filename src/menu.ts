@@ -18,7 +18,7 @@ const open = new WeakMap<EditorView, () => void>()
 export function closePopup(view: EditorView) { open.get(view)?.() }
 
 export function popup(view: EditorView, items: readonly MenuItem[], event: MouseEvent,
-  trigger: HTMLElement, kind: "table" | "picker", label: string, keyboard: boolean, restoreFocus: () => void) {
+  trigger: HTMLElement, kind: "table" | "picker" | "editor", label: string, keyboard: boolean, restoreFocus: () => void) {
   if (!items.length) return
 
   const doc = trigger.ownerDocument, win = doc.defaultView!
@@ -49,6 +49,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     const menu = doc.createElement("div")
     const depth = panels.push(menu) - 1
     menu.className = "cm-lp-menu cm-lp-" + kind + "-menu"
+    if (kind !== "picker") menu.classList.add("cm-lp-command-menu")
     menu.setAttribute("role", "menu")
     menu.setAttribute("aria-label", parent?.textContent ?? label)
     menu.tabIndex = -1
@@ -140,7 +141,8 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     menu.style.top = Math.max(4, Math.min(y, win.innerHeight - height - 4)) + "px"
     return { focus }
   }
-  const rect = trigger.getBoundingClientRect()
+  const cursor = keyboard && kind === "editor" ? view.coordsAtPos(view.state.selection.main.head) : null
+  const rect = cursor ?? trigger.getBoundingClientRect()
   const root = panel(items, keyboard ? rect.left : event.clientX, keyboard ? rect.bottom : event.clientY)
   if (keyboard) root.focus(0)
   else panels[0].focus({ preventScroll: true })
@@ -159,15 +161,15 @@ export const menuTheme = EditorView.baseTheme({
     width: "100%", border: "none", background: "transparent", color: "inherit", borderRadius: "5px",
     padding: "6px 9px", textAlign: "start", font: "inherit", cursor: "pointer", overflowWrap: "anywhere",
   },
-  ".cm-lp-table-menu": {
+  ".cm-lp-command-menu": {
     width: "max-content", minWidth: "0", padding: "6px", borderRadius: "8px",
     backgroundColor: "light-dark(#fff,#282828)", borderColor: "light-dark(#ddd,#3f3f3f)",
     font: "13px/1.3 system-ui,sans-serif",
   },
-  ".cm-lp-menu.cm-lp-table-menu button": { padding: "4px 8px", gap: "8px", borderRadius: "4px", justifyContent: "flex-start" },
+  ".cm-lp-menu.cm-lp-command-menu button": { padding: "4px 8px", gap: "8px", borderRadius: "4px", justifyContent: "flex-start" },
   ".cm-lp-menu-icon": { width: "16px", height: "16px", flex: "none", color: "var(--cm-lp-muted,#888)", pointerEvents: "none" },
-  ".cm-lp-menu.cm-lp-table-menu [role=separator]": { margin: "6px -6px" },
-  ".cm-lp-menu button:focus, .cm-lp-table-menu button[aria-expanded=true]": { background: "#8883", outline: "none" },
+  ".cm-lp-menu.cm-lp-command-menu [role=separator]": { margin: "6px -6px" },
+  ".cm-lp-menu button:focus, .cm-lp-command-menu button[aria-expanded=true]": { background: "#8883", outline: "none" },
   ".cm-lp-menu button[aria-haspopup]::after": { content: "''", marginInlineStart: "auto", marginInlineEnd: "5px", opacity: ".7", width: "5px",
     height: "5px", border: "solid currentColor", borderWidth: "0 1.5px 1.5px 0", transform: "rotate(-45deg)" },
   ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)": { justifyContent: "flex-start", gap: "10px" },

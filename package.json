@@ -51,6 +51,10 @@
       "types": "./dist/editor.d.ts",
       "import": "./dist/editor.js"
     },
+    "./context-menu": {
+      "types": "./dist/context-menu.d.ts",
+      "import": "./dist/context-menu.js"
+    },
     "./folding": {
       "types": "./dist/folding.d.ts",
       "import": "./dist/folding.js"
@@ -93,7 +97,7 @@
     "test": "npm run build && node --test test/*.test.js",
     "prepack": "npm run build",
     "test:parity": "npm run build && node --test test/parity.mjs",
-    "test:browser": "npm run build && node --test test/browser.mjs test/extended.mjs test/tables.mjs",
+    "test:browser": "npm run build && node --test test/browser.mjs test/extended.mjs test/tables.mjs test/context-menu.mjs",
     "demo": "npm run build && node demo/serve.mjs"
   },
   "peerDependencies": {

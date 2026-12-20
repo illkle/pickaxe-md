@@ -80,24 +80,3 @@ export function parseText(text: string): TableData | undefined {
     if (validate(data)) return data
   }
 }
-
-// Menu paste has no ClipboardEvent. Read only the formats used by the
-// existing paste handlers and support browsers with a text-only clipboard.
-export async function readClipboard(doc: Document) {
-  const win = doc.defaultView!
-  const clipboard = win.navigator.clipboard
-  if (!clipboard) return
-  const data = new win.DataTransfer()
-  if (clipboard.read) {
-    const [item] = await clipboard.read()
-    if (!item) return
-    for (const type of item.types) {
-      const mime = type.replace(/^web /, "")
-      if (!["text/plain", "text/html", "text/markdown", "text/tab-separated-values", "obsidian/table"].includes(mime)) continue
-      data.setData(mime, await (await item.getType(type)).text())
-    }
-  } else {
-    data.setData("text/plain", await clipboard.readText())
-  }
-  return data
-}

@@ -83,7 +83,7 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
   const found: Span[] = []
   syntaxTree(state).iterate({ from: Math.max(0, from - 1), to: to + 1, enter(node) {
     const open = node.name.startsWith("Open")
-    const delim = open ? ({ OpenItalic: "*", OpenStrong: "**", OpenBoth: mark, OpenStrike: "~~",
+    const delim = open ? ({ OpenItalic: "*", OpenStrong: "**", OpenBoth: mark === "*" ? "*" : "**", OpenStrike: "~~",
       OpenHighlight: "==", OpenCode: "`" } as Record<string, string>)[node.name] : marks[node.name]
     if (!delim || (mark && delim !== mark)) return
     const width = delim === "`" ? node.node.firstChild!.to - node.from : delim.length
