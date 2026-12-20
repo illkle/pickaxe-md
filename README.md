@@ -1,12 +1,12 @@
 # pickaxe-md
 
-Набор ESM-расширений для редактирования Markdown в CodeMirror 6. В режиме Live Preview редактор скрывает маркеры поддерживаемой разметки. Строки с курсором или выделением показывают исходник. Режим Source снимает все декорации библиотеки.
+A Markdown editor toolkit for CodeMirror 6. Our goal is feature and interaction parity with [Obsidian’s Markdown editor](https://obsidian.md/help/edit-and-read). We want typing, selecting text, and switching between Live Preview and Source to feel as close to Obsidian as possible.
 
-Единственный источник текста — документ CodeMirror. Библиотека не сериализует дерево Lezer, не загружает файлы и не зависит от фреймворка приложения.
+Today, `core()` covers headings, bold, italics, inline code, lists, and checkboxes. Live Preview reveals the Markdown on every line touched by a cursor or selection. Source shows the whole document as written. See the [parity table](https://github.com/illkle/pickaxe-md/blob/main/ROADMAP.md) for current limits and missing features.
 
-## Установка из локального архива
+## Install from a local archive
 
-В каталоге библиотеки выполните следующие команды. Для разработки подойдёт Node.js 26 с npm.
+In the library checkout, use Node.js 26 and npm to build and test the package.
 
 ```sh
 npm ci
@@ -14,9 +14,7 @@ npm test
 npm pack
 ```
 
-Команда `npm pack` запускает сборку и создаёт `pickaxe-md-0.1.0.tgz`. Пакет закрытый (`private: true`, `UNLICENSED`). Публикация в реестре не требуется.
-
-В проекте приложения установите архив и зависимости примера, подставив путь к архиву.
+In your application, replace the path below with the archive you just built.
 
 ```sh
 npm install /path/to/pickaxe-md-0.1.0.tgz \
@@ -24,28 +22,20 @@ npm install /path/to/pickaxe-md-0.1.0.tgz \
   @codemirror/lang-markdown@6 @lezer/common@1 @lezer/markdown@1
 ```
 
-Пакеты CodeMirror и `@lezer/common` объявлены как peer dependencies. Библиотека и приложение должны использовать один экземпляр каждого пакета CodeMirror.
+The package is private and ships as ESM with TypeScript declarations. Keep one copy of each CodeMirror package in your app. The Markdown peers are required for `pickaxe-md/core` and optional for the individual rules.
 
-## Пример
+## Start with one preset
 
-Для страницы с `<button id="mode">Source</button><div id="editor"></div>` подключите следующий модуль через сборщик приложения.
+Add `<button id="mode">Source</button><div id="editor"></div>` to the page and load this TypeScript module through your bundler.
 
 ```ts
 import { EditorView } from "@codemirror/view"
-import { markdown } from "@codemirror/lang-markdown"
-import { TaskList } from "@lezer/markdown"
-import { livePreview, previewMode, setPreviewMode } from "pickaxe-md"
-import { headings } from "pickaxe-md/headings"
-import { inline } from "pickaxe-md/inline"
-import { tasks } from "pickaxe-md/tasks"
+import { core, previewMode, setPreviewMode } from "pickaxe-md/core"
 
 const view = new EditorView({
   parent: document.querySelector<HTMLElement>("#editor")!,
-  doc: "Вступление\n\n# План\n\n- [ ] Проверить **текст** и _курсив_",
-  extensions: [
-    markdown({ extensions: TaskList }),
-    livePreview({ features: [headings, inline, tasks] }),
-  ],
+  doc: "Today\n\n# Release\n\n- Review **changes**\n- [ ] Run `npm test`",
+  extensions: [core()],
 })
 
 const button = document.querySelector<HTMLButtonElement>("#mode")!
@@ -65,25 +55,47 @@ export function dispose() {
 }
 ```
 
-При размонтировании вызовите `dispose()`. Чтобы открыть документ в Source, передайте `mode: "source"` в `livePreview`. Смена режима сохраняет выделение и историю правок. Подсветка синтаксиса и команды других расширений CodeMirror продолжают работать.
+Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves the selection and adds no undo step. The host can install history and key bindings separately.
 
-## Выбор возможностей
+## Choose individual features
 
-Ядро подключается один раз. Оно обходит дерево синтаксиса в видимой области и применяет только явно переданные правила. Для одних заголовков достаточно `[markdown(), livePreview({ features: [headings] })]` и соответствующих импортов. Парсер Markdown выбирает приложение.
+The root entry point provides the preview engine. It imports no feature modules. For example, an editor that only previews headings can use these extensions.
 
-| Импорт относительно пакета | Экспорт | Поведение |
+```ts
+import { markdown } from "@codemirror/lang-markdown"
+import { livePreview } from "pickaxe-md"
+import { headings } from "pickaxe-md/headings"
+
+export const extensions = [markdown(), livePreview({ features: [headings] })]
+```
+
+| Import | Export | What it does |
 | --- | --- | --- |
-| `/headings` | `headings` | ATX-заголовки H1–H6, включая закрывающие решётки. Пустые заголовки остаются видимыми. |
-| `/inline` | `inline` | Жирное выделение, курсив и строчный код, включая вложенное выделение. |
-| `/tasks` | `tasks` | Заменяет маркеры задач чекбоксами, если парсер поддерживает `TaskList`. Щелчок заменяет один символ внутри скобок. В режиме `EditorState.readOnly` чекбоксы отключены. |
+| `pickaxe-md/headings` | `headings` | Styles ATX headings H1–H6 and hides opening and optional closing hashes. |
+| `pickaxe-md/inline` | `inline` | Renders bold, italic, nested emphasis, and inline code. |
+| `pickaxe-md/lists` | `lists` | Shows bullets, keeps explicit numbering and indentation, and removes redundant bullets before task markers. |
+| `pickaxe-md/tasks` | `tasks` | Turns `[ ]`, `[x]`, and `[X]` in task lists into checkboxes. Each click edits one character. Read-only editors disable them. |
 
-Для своего правила реализуйте тип `PreviewFeature` из ядра. Метод `decorate(node, state, ranges)` получает узел Lezer и добавляет в `ranges` строчные декорации CodeMirror. Не сохраняйте ссылку на курсор обхода дерева. Блочные виджеты и замена диапазонов с переносами строк этим механизмом не поддерживаются.
+If your app already configures Markdown, use `coreFeatures` with that parser. Include Lezer’s `TaskList` extension for checkboxes. Install only one Markdown language and one preview engine per editor.
 
-Стили задаются через `EditorView.baseTheme`. Приложение может переопределить классы `.cm-lp-heading`, `.cm-lp-h1`–`.cm-lp-h6`, `.cm-lp-strong`, `.cm-lp-em`, `.cm-lp-code` и `.cm-lp-task`.
+```ts
+import { markdown } from "@codemirror/lang-markdown"
+import { TaskList } from "@lezer/markdown"
+import { livePreview } from "pickaxe-md"
+import { coreFeatures } from "pickaxe-md/core"
 
-## Сохранение и ограничения
+export const extensions = [
+  markdown({ extensions: TaskList, addKeymap: false }),
+  livePreview({ features: coreFeatures }),
+]
+```
 
-- Для сохранения читайте `view.state.sliceDoc()`. Разметка незнакомых плагинов остаётся в тексте дословно. Если внутри неё Lezer распознаёт обычный Markdown, он может получить оформление.
-- CodeMirror по умолчанию нормализует переводы строк до LF. Для файла с CRLF добавьте `EditorState.lineSeparator.of("\r\n")` из `@codemirror/state` при создании редактора. Смешанные окончания строк, кодировку и BOM контролирует приложение.
-- Учитываются все курсоры и обе границы выделения. При редактировании многострочного выделения Markdown раскрываются оба его маркера. Для отмены правок подключите `history()` и команды отмены из `@codemirror/commands`.
-- Таблицы, Wiki-ссылки, вложения и другие будущие возможности описаны в [плане проекта](https://github.com/illkle/pickaxe-md/blob/main/ROADMAP.md).
+To add your own rule, implement `PreviewFeature` from `pickaxe-md`. Its `decorate(node, state, ranges)` method can append inline CodeMirror decorations to `ranges`. The engine visits visible syntax nodes and skips nodes being edited. Avoid retaining the Lezer cursor, adding block widgets, or replacing text across line breaks.
+
+Override the default theme with `.cm-lp-heading`, `.cm-lp-h1` through `.cm-lp-h6`, `.cm-lp-strong`, `.cm-lp-em`, `.cm-lp-code`, `.cm-lp-bullet`, `.cm-lp-number`, and `.cm-lp-task`.
+
+## Save the original Markdown
+
+Read `view.state.sliceDoc()` when saving. Preview decorations leave the document untouched. Unknown syntax survives edits elsewhere because pickaxe-md never serializes a syntax tree back to Markdown. Recognized Markdown inside an unfamiliar construct may still receive styling.
+
+CodeMirror normalizes line endings to LF by default. For a CRLF file, add `EditorState.lineSeparator.of("\r\n")` from `@codemirror/state` when creating the editor. The host handles mixed line endings, encoding, and byte order marks.

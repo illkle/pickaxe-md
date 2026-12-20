@@ -15,6 +15,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
+    },
     "./headings": {
       "types": "./dist/headings.d.ts",
       "import": "./dist/headings.js"
@@ -26,6 +30,10 @@
     "./tasks": {
       "types": "./dist/tasks.d.ts",
       "import": "./dist/tasks.js"
+    },
+    "./lists": {
+      "types": "./dist/lists.d.ts",
+      "import": "./dist/lists.js"
     }
   },
   "scripts": {
@@ -37,7 +45,9 @@
     "@codemirror/language": "^6.10.0",
     "@codemirror/state": "^6.4.0",
     "@codemirror/view": "^6.26.0",
-    "@lezer/common": "^1.2.0"
+    "@lezer/common": "^1.2.0",
+    "@codemirror/lang-markdown": "^6.0.0",
+    "@lezer/markdown": "^1.0.0"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -46,5 +56,13 @@
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
     "typescript": "^7.1.2"
+  },
+  "peerDependenciesMeta": {
+    "@codemirror/lang-markdown": {
+      "optional": true
+    },
+    "@lezer/markdown": {
+      "optional": true
+    }
   }
 }
