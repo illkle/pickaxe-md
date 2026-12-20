@@ -16,6 +16,7 @@ In the library checkout, use Node.js 26 and npm to build and test the package.
 npm ci
 npm test
 npm run test:browser  # requires a local installation of Google Chrome
+npm run test:parity   # replay the macOS navigation fixtures in Chrome
 npm pack
 ```
 
