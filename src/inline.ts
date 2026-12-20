@@ -18,7 +18,7 @@ export const inline: PreviewFeature = {
     ".cm-lp-strong": { fontWeight: "700" },
     ".cm-lp-em": { fontStyle: "italic" },
     ".cm-lp-strike": { textDecoration: "line-through" },
-    ".cm-lp-highlight": { backgroundColor: "var(--cm-lp-color, #ffdb0066)" },
+    ".cm-lp-highlight": { backgroundColor: "var(--cm-lp-color, light-dark(#ffeb8480,#ffef993f))" },
     ".cm-lp-code": {
       fontFamily: "ui-monospace, monospace", fontSize: "0.875em", padding: "0.12em 0.25em",
       backgroundColor: "rgba(128, 128, 128, .15)",

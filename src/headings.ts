@@ -8,7 +8,8 @@ export const headings: PreviewFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
     ".cm-lp-heading": { fontWeight: "700", lineHeight: "1.25", letterSpacing: "-0.015em" },
-    ".cm-lp-heading-line": { paddingBlockStart: "1em" },
+    ".cm-lp-heading-line": { paddingBlockStart: "var(--cm-lp-heading-gap, 1em)" },
+    ".cm-line:has(.cm-lp-heading) + .cm-line:has(> br:only-child) + .cm-lp-heading-line": { "--cm-lp-heading-gap": "0px" },
     ".cm-lp-h1": { fontSize: "1.60em" },
     ".cm-lp-h2": { fontSize: "1.42em" },
     ".cm-lp-h3": { fontSize: "1.3em" },

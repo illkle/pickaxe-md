@@ -1,13 +1,23 @@
 import { Text, StateEffect, StateField, type EditorState } from "@codemirror/state"
-import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
+import { BlockWrapper, Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewBlocks } from "./preview-blocks.js"
 
+// Paths use the same 24-unit view box so title metrics do not depend on symbol fonts.
 const kinds: Record<string, [string, string]> = {
-  note: ["✎", "#4285f4"], abstract: ["≡", "#26b9be"], info: ["ⓘ", "#318af7"],
-  todo: ["☑", "#318af7"], tip: ["♨", "#37c9c7"], success: ["✓", "#3db670"],
-  question: ["?", "#ecaa4a"], warning: ["⚠", "#eea045"], failure: ["×", "#eb5959"],
-  danger: ["ϟ", "#eb5959"], bug: ["⚙", "#eb5959"], example: ["☷", "#a68af6"], quote: ["❝", "#999999"],
+  note: ["M4 16 17 3l4 4L8 20l-5 1z M14 6l4 4", "#4285f4"],
+  abstract: ["M5 3h14v18H5z M8 8h8M8 12h8M8 16h5", "#26b9be"],
+  info: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 11v5M12 7v.2", "#318af7"],
+  todo: ["M20 12v8H4V4h12 M9 10l4 4 9-10", "#318af7"],
+  tip: ["M12 2c1 6-4 7-2 12-3-1-3-3-3-5-7 9 2 15 9 12 7-3 4-11-4-19Z M12 18c2-1 3-3 2-5", "#53dfdd"],
+  success: ["M3 12l6 6L21 5", "#3db670"],
+  question: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M9 9a3 3 0 1 1 4 3l-1 2M12 17v.2", "#ecaa4a"],
+  warning: ["M10.3 4a2 2 0 0 1 3.4 0L22 18a2 2 0 0 1-1.7 3H3.7A2 2 0 0 1 2 18Z M12 9v5M12 17v.2", "#eda653"],
+  failure: ["M5 5l14 14M19 5 5 19", "#eb5959"],
+  danger: ["M14 2 4 14h7l-1 8 10-12h-7z", "#eb5959"],
+  bug: ["M7 12a5 5 0 0 1 10 0v4a5 5 0 0 1-10 0zM9 8 7 4M15 8l2-4M3 14h4M17 14h4M4 8l3 3M17 11l3-3M4 20l3-3M17 17l3 3", "#eb5959"],
+  example: ["M4 6h1M4 12h1M4 18h1M9 6h11M9 12h11M9 18h11", "#a68af6"],
+  quote: ["M3 5h7v8l-5 6H3l3-6H3z M14 5h7v8l-5 6h-2l3-6h-3z", "#999999"],
 }
 for (const [type, aliases] of Object.entries({
   abstract: ["summary","tldr"], tip: ["hint","important"], success: ["check","done"], question: ["help","faq"],
@@ -34,7 +44,13 @@ class Title extends WidgetType {
   toDOM(view: EditorView) {
     const dom = view.dom.ownerDocument.createElement(this.open == null ? "span" : "button")
     dom.className = "cm-lp-callout-icon"
-    dom.textContent = this.icon + " " + this.label
+    const svg = dom.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "svg")
+    svg.setAttribute("viewBox", "0 0 24 24")
+    svg.setAttribute("aria-hidden", "true")
+    const path = dom.ownerDocument.createElementNS(svg.namespaceURI, "path")
+    path.setAttribute("d", this.icon)
+    svg.append(path)
+    dom.append(svg, this.label)
     if (this.open != null) {
       dom.setAttribute("type", "button")
       dom.setAttribute("aria-expanded", String(this.open))
@@ -50,15 +66,16 @@ class Title extends WidgetType {
 }
 
 class TitleEnd extends WidgetType {
-  constructor(readonly from: number, readonly to: number, readonly open?: boolean) { super() }
-  eq(other: TitleEnd) { return this.from === other.from && this.to === other.to && this.open === other.open }
+  constructor(readonly from: number, readonly to: number, readonly outer: boolean, readonly open?: boolean) { super() }
+  eq(other: TitleEnd) { return this.from === other.from && this.to === other.to && this.outer === other.outer && this.open === other.open }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument
     const end = doc.createElement("span")
     if (this.open != null) {
-      end.textContent = this.open ? " ⌄" : " ›"
+      end.className = "cm-lp-callout-arrow" + (this.open ? " cm-lp-open" : "")
       end.onclick = () => end.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>(".cm-lp-callout-icon")?.click()
     }
+    if (!this.outer) return end
     const edit = doc.createElement("button")
     edit.type = "button"
     edit.className = "cm-lp-callout-edit"
@@ -87,15 +104,16 @@ function header(node: SyntaxNode, state: EditorState) {
   return { line, start, end, icon, color, label, open }
 }
 
-const display = previewBlocks("Blockquote", (node, state, ranges) => {
+const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
   const info = header(node, state)
   if (!info) return
   const { line, start, end, color, icon, label, open } = info
-  let outer = node, depth = 1
+  let outer = node, depth = 1, foldedParent = false
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (parent.name !== "Blockquote") continue
     const ancestor = header(parent, state)
     if (!ancestor) continue
+    if (ancestor.open === false) foldedParent = true
     outer = parent
     depth++
   }
@@ -103,43 +121,55 @@ const display = previewBlocks("Blockquote", (node, state, ranges) => {
     ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(start, end))
     return
   }
+  if (foldedParent) return
   const hidden = open === false
-  const last = hidden ? line.number : state.doc.lineAt(node.to).number
-  for (let i = line.number; i <= last; i++) {
-    const cls = "cm-lp-callout" + (i === line.number ? " cm-lp-callout-title" : "") + (i === last ? " cm-lp-callout-end" : "")
-    ranges.push(Decoration.line({ attributes: { class: cls,
-      style: "--lp-tint:" + color + ";--lp-depth:" + depth } }).range(state.doc.line(i).from))
-  }
+  wrappers.push(BlockWrapper.create({ tagName: "div", rank: Math.max(0, 100 - depth), attributes: {
+    class: "cm-lp-callout-box", style: "--lp-tint:" + color,
+  } }).range(line.from, hidden ? line.to : node.to))
+  ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
   ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
-    Decoration.widget({ widget: new TitleEnd(outer.from, outer.to, open), side: -1 }).range(line.to))
+    Decoration.widget({ widget: new TitleEnd(outer.from, outer.to, depth === 1, open), side: -1 }).range(line.to))
   if (hidden && line.to < node.to) ranges.push(Decoration.replace({}).range(line.to, node.to))
 })
 
 const toggleTitle = EditorView.domEventHandlers({
-  mousedown(event) {
+  mousedown(event, view) {
     if (event.button || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
     const target = event.target as Element
-    if (target.closest("button,a,[data-lp-target]")) return false
+    if (target.closest("button,a,input,select,[data-lp-target],.cm-lp-callout-arrow")) return false
     const toggle = target.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>("button.cm-lp-callout-icon")
-    if (!toggle) return false
-    toggle.click()
+    if (toggle) { toggle.click(); return true }
+    const box = target.closest(".cm-lp-callout-box")
+    const edit = box?.closest(".cm-content > .cm-lp-callout-box")?.querySelector<HTMLButtonElement>(".cm-lp-callout-edit")
+    if (!edit || view.composing) return false
+    edit.click()
     return true
   },
 })
 
 export const callouts = [expanded, display, toggleTitle, EditorView.baseTheme({
-  ".cm-line.cm-lp-callout.cm-lp-quote-row": {
-    marginInline: "calc((var(--lp-depth) - 1) * 1.5em)", paddingInline: "1.5em", backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",
+  ".cm-content > .cm-lp-callout-box": { marginInline: "6px 2px" },
+  ".cm-content > .cm-lp-callout-box:hover": { outline: "1px solid var(--cm-lp-border,#8885)" },
+  ".cm-lp-callout-box": {
+    position: "relative", paddingInline: "1.5em .75em", borderRadius: "4px",
+    backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",
   },
-  ".cm-line.cm-lp-callout.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInlineStart: "1.5em" },
-  ".cm-lp-callout.cm-lp-quote-row::after": { display: "none" },
-  ".cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".65em", borderRadius: "5px 5px 0 0" },
-  ".cm-line.cm-lp-callout-end": { paddingBlockEnd: ".75em", borderEndStartRadius: "5px", borderEndEndRadius: "5px" },
-  ".cm-lp-callout-icon": { color: "inherit", background: "none", border: "none", font: "inherit", padding: "0 .35em 0 0" },
+  ".cm-lp-callout-box:has(> :nth-child(2))": { paddingBlockEnd: "1.75em" },
+  ".cm-lp-callout-box > .cm-lp-callout-box": { marginBlockStart: "1em" },
+  ".cm-lp-callout-box > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0" },
+  ".cm-lp-callout-box .cm-lp-quote-row::after": { display: "none" },
+  ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".65625em" },
+  ".cm-lp-callout-title + .cm-line": { paddingBlockStart: ".25em" },
+  ".cm-lp-callout-icon": { color: "inherit", background: "none", border: "none", font: "inherit", padding: "0" },
+  ".cm-lp-callout-icon svg": { width: "1em", height: "1em", verticalAlign: "-.14em", marginInlineEnd: ".25em",
+    fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" },
+  ".cm-lp-callout-arrow::before": { content: "''", display: "inline-block", width: "5px", height: "5px",
+    marginInlineStart: ".5em", verticalAlign: ".12em", border: "solid currentColor", borderWidth: "0 1.5px 1.5px 0", transform: "rotate(-45deg)" },
+  ".cm-lp-callout-arrow.cm-lp-open::before": { transform: "translateY(-1px) rotate(45deg)" },
   ".cm-lp-callout-title:has(button.cm-lp-callout-icon), button.cm-lp-callout-icon": { cursor: "pointer" },
   ".cm-lp-callout-edit": { position: "absolute", insetInlineEnd: ".4em", insetBlockStart: ".4em",
     background: "transparent", color: "inherit", cursor: "pointer", border: 0, opacity: "0" },
-  ".cm-lp-callout-title:hover .cm-lp-callout-edit, .cm-lp-callout-edit:focus": { opacity: "1" },
+  ".cm-lp-callout-box:hover .cm-lp-callout-edit, .cm-lp-callout-edit:focus": { opacity: "1" },
 })]
 
 export const insertCallout: Command = view => {

@@ -39,13 +39,16 @@ export const codeBlocks: PreviewFeature = {
   theme: EditorView.baseTheme({
     ".cm-line.cm-lp-code-line": {
       fontFamily: "ui-monospace, monospace", fontSize: ".875em",
-      background: "rgba(128,128,128,.09)", paddingInline: "1em",
+      background: "light-dark(#f5f5f5,#242424)", paddingInline: "1.14em", marginInline: "6px 2px",
     },
-    ".cm-line.cm-lp-language": { textAlign: "end", fontSize: ".8em", fontFamily: "inherit" },
-    ".cm-lp-language button": { font: "inherit", color: "inherit", border: 0, background: "none", cursor: "pointer" },
+    ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
+    ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },
+    ".cm-line.cm-lp-language": { position: "relative", textAlign: "end" },
+    ".cm-lp-language button": { font: "12px system-ui, sans-serif", color: "inherit",
+      position: "absolute", insetInlineEnd: "8px", top: "9px", zIndex: "1", border: 0, background: "none", cursor: "pointer" },
     ".cm-lp-language button:hover::after, .cm-lp-language button:focus-visible::after": { content: "' ⧉'" },
     ".cm-lp-language button:hover": { textDecoration: "underline" },
-    ".cm-lp-fence": { color: "var(--cm-lp-muted,#888)", borderRadius: "4px" },
+    ".cm-lp-fence": { color: "light-dark(#666,#bcbcbc)" },
     ".cm-lp-code-line .tok-keyword": { color: "light-dark(#a32368,#f8a5d0)" },
     ".cm-lp-code-line .tok-number, .cm-lp-code-line .tok-bool": { color: "var(--cm-lp-accent,#986cde)" },
     ".cm-lp-code-line .tok-string": { color: "light-dark(#318741,#98ce82)" },
@@ -60,7 +63,8 @@ export const codeBlocks: PreviewFeature = {
       const block = n
       const hide = mark && !state.selection.ranges.some(r => r.from <= block.to && r.to >= block.from)
       const label = hide && mark === marks[0]
-      const classes = "cm-lp-code-line" + (mark ? " cm-lp-fence" : "") + (label ? " cm-lp-language" : "")
+      const classes = "cm-lp-code-line" + (mark ? " cm-lp-fence" : "") + (label ? " cm-lp-language" : "") +
+        (n.from >= line.from ? " cm-lp-code-start" : "") + (n.to <= line.to ? " cm-lp-code-end" : "")
       ranges.push(Decoration.line({ class: classes }).range(line.from))
       if (label) {
         const info = n.getChild("CodeInfo")

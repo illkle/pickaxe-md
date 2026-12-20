@@ -5,16 +5,19 @@ import { Compartment, EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { core, previewMode, setPreviewMode } from "pickaxe-md/core"
 import { extensions } from "./extensions.js"
+import { foldAll, unfoldAll } from "pickaxe-md/folding"
 import { insertTable } from "pickaxe-md/tables"
 import { insertCallout } from "pickaxe-md/callouts"
+import folding from "../test/fixtures/Folding.md"
 import extended from "../test/fixtures/Extended.md"
 import compare from "../test/fixtures/Compare.md"
 
 const get = id => document.getElementById(id)
 const settings = new Compartment()
 const [fileName, ...fragments] = location.hash.slice(1).split("#")
-const note = fileName === "extended" ? "extended" : "compare"
-const sample = note === "extended" ? extended : compare
+const notes = new Map([["compare", compare], ["extended", extended], ["folding", folding]])
+const note = notes.has(fileName) ? fileName : "compare"
+const sample = notes.get(note)
 const draftKey = "pickaxe-md:" + note
 get("note").value = note
 get("note").onchange = () => { location.hash = get("note").value }
@@ -30,7 +33,6 @@ try {
 }
 document.documentElement.style.colorScheme = theme
 
-const notes = new Map([["compare", compare], ["extended", extended]])
 function targetState(path) {
   const file = path.replace(/\.md$/i, "").toLowerCase() || note
   if (file === note) return view.state
@@ -42,7 +44,7 @@ function targetState(path) {
 
 function suggest(query) {
   const separator = query.search(/[#^]/)
-  if (separator < 0) return ["Compare", "Extended"].filter(name => name.toLowerCase().includes(query.toLowerCase()))
+  if (separator < 0) return ["Compare", "Extended", "Folding"].filter(name => name.toLowerCase().includes(query.toLowerCase()))
     .map(target => ({ target }))
   const path = query.slice(0, separator)
   const state = targetState(path)
@@ -134,6 +136,9 @@ get("reset").onclick = () => {
   view.focus()
 }
 
-for (const [id, command] of [["table", insertTable], ["callout", insertCallout]]) {
+const commands = note === "folding" ? [["fold", foldAll], ["unfold", unfoldAll]] : [["table", insertTable], ["callout", insertCallout]]
+get("table").hidden = get("callout").hidden = note === "folding"
+for (const [id, command] of commands) {
+  get(id).hidden = false
   get(id).onclick = () => { command(view); view.focus() }
 }

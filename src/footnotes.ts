@@ -42,7 +42,11 @@ export const footnotes: CoreFeature = {
   theme: [
     EditorView.baseTheme({
       ".cm-lp-note": { verticalAlign: "super", fontSize: ".8em", cursor: "pointer", lineHeight: "1" },
-      ".cm-lp-definition": { fontSize: ".87em" },
+      ".cm-line.cm-lp-definition": { fontSize: ".875em" },
+      ".cm-lp-note-indent": { fontFamily: "ui-monospace, monospace", fontSize: ".94em" },
+      ".cm-lp-definition.cm-lp-continuation": { position: "relative" },
+      ".cm-lp-continuation::before": { content: "''", position: "absolute", insetBlock: "0",
+        insetInlineStart: "calc(6px + .94em)", width: "1px", background: "#8884", pointerEvents: "none" },
     }),
     EditorView.domEventHandlers({
       mousedown(event, view) {
@@ -62,7 +66,16 @@ export const footnotes: CoreFeature = {
   ],
   decorate(n, state, ranges) {
     if (n.name === "NoteDefinition") {
-      ranges.push(Decoration.mark({ class: "cm-lp-definition" }).range(n.from, n.to))
+      const first = state.doc.lineAt(n.from).number, last = state.doc.lineAt(n.to).number
+      for (let i = first; i <= last; i++) {
+        const line = state.doc.line(i)
+        const cls = i === first ? "cm-lp-definition" : "cm-lp-definition cm-lp-continuation"
+        ranges.push(Decoration.line({ class: cls }).range(line.from))
+        if (i !== first) {
+          const indent = line.text.startsWith("\t") ? 1 : 4
+          ranges.push(Decoration.mark({ class: "cm-lp-note-indent" }).range(line.from, line.from + indent))
+        }
+      }
       return
     }
     if (!["NoteLabel", "NoteRef", "InlineNote"].includes(n.name)) return

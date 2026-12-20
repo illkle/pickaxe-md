@@ -6,7 +6,7 @@ The `core()` preset includes inline formatting, headings, lists, tasks, blockquo
 
 ## Try the editor
 
-Run `npm ci` and `npm run demo` in the checkout, then open [the local demo](http://127.0.0.1:5303/). Set `PORT` to change the loopback port. Use the note selector or open the [extended example](http://127.0.0.1:5303/#extended) to try the optional modules. Each sample has an independent draft. Edits stay in the current browser’s local storage. Switch between Live Preview and Source to compare the rendered note with its Markdown.
+Run `npm ci` and `npm run demo` in the checkout, then open [the local demo](http://127.0.0.1:5303/). Set `PORT` to change the loopback port. Use the note selector or open the [extended example](http://127.0.0.1:5303/#extended) to try the optional modules. Open the [folding example](http://127.0.0.1:5303/#folding) to try nested headings, lists and the fold-all controls. Each sample has an independent draft. Edits stay in the current browser’s local storage. Switch between Live Preview and Source to compare the rendered note with its Markdown.
 
 ## Install from a local archive
 
@@ -23,12 +23,12 @@ In your application, replace the path below with the archive you just built.
 
 ```sh
 npm install /path/to/pickaxe-md-0.1.0.tgz \
-  @codemirror/state@6 @codemirror/view@6 @codemirror/language@6 \
+  @codemirror/state@6 @codemirror/view@^6.43.0 @codemirror/language@6 \
   @codemirror/commands@6 @codemirror/autocomplete@6 \
   @codemirror/lang-markdown@6 @lezer/common@1 @lezer/markdown@1
 ```
 
-The package is private and ships as ESM with TypeScript declarations. Keep one copy of each CodeMirror package in your app. Install all the peers above for `pickaxe-md/core`. The root engine only requires state, view, language, and Lezer common. The editor helpers use commands and autocomplete. The syntax extension uses Lezer Markdown.
+The package is private and ships as ESM with TypeScript declarations. Keep one copy of each CodeMirror package in your app. Nested callouts use ranked block wrappers from `@codemirror/view` 6.43 or later. Install all the peers above for `pickaxe-md/core`. The root engine only requires state, view, language, and Lezer common. The editor helpers use commands and autocomplete. The syntax extension uses Lezer Markdown.
 
 ## Start with one preset
 
@@ -113,15 +113,17 @@ export const extensions = [
 
 | Module | Usage |
 | --- | --- |
-| `folding` | Click gutter arrows or run `toggleFold(view)`, `foldAll(view)` and `unfoldAll(view)`. Entering Source expands folded ranges. |
+| `folding` | Hover over a heading or parent list item to reveal its arrow. Click the arrow to collapse, or click the ellipsis to reopen. Use `toggleFold(view)`, `foldAll(view)` and `unfoldAll(view)` from the host. Fold all includes nested sections. Entering Source expands folded ranges. |
 | `code` | Add `codeBlocks` to `features` and install `@lezer/highlight@1`. Supply `codeLanguages` as a language lookup or a CodeMirror language description array. Click the language label to copy the code. Moving into the body reveals both fences. Without a matching language the block retains monospace styling. |
 | `picker` | Add `highlightPicker`. Enter a highlight and use the color swatch. On an uncolored highlight, hover over the opening markers to reveal it. Default removes the color prefix. |
 | `internal` | Add `internalLinks(options)`. Type `[[` for suggestions. Tab fills the path and keeps the cursor inside the brackets for a heading, block or alias. Enter accepts the suggestion. Providers can return files, heading chains or block targets. Use `displayLabel` for menu text and `label` for an alias in the document. Use `format: "markdown"` for Markdown link insertion. Ctrl/Cmd-click opens the target. For a local fragment the editor looks up the heading or block in the current document. |
 | `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. |
-| `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. The edit button selects the entire outer callout. The initial sign stays in the source. |
+| `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. |
 | `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. Focus the image to zoom or select its path for editing. Escape closes the enlarged view. |
 | `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for complete blocks approved by the host. The display allowlist excludes attributes, scripts and external resources. Click to select the HTML source. |
 | `tables` | Add `tables` to `features` and run `insertTable(view)` to insert a grid. Click to place the caret. Tab and Shift-Tab select adjacent cells, Enter selects the cell below, and Shift-Enter inserts a break stored as `<br>`. Arrow keys cross cell boundaries. Escape keeps focus in the cell. Select a cell and use the table menu to change alignment, add, move, remove or sort rows and columns. Choose Edit Markdown to reveal the source. |
+
+With folding enabled, Left and Right cross the ellipsis in one step. At a fold boundary, Backspace or Delete toward the hidden text opens the fold first. The Markdown stays intact.
 
 The image resolver and the `suggest` and `preview` callbacks accept an `AbortSignal` as their second argument. Return a value or a promise. Hover previews display plain text. The host owns the index, navigation, asset lifetime and network policy. For code highlighting with JavaScript, install `@codemirror/lang-javascript` and use the following configuration.
 
@@ -136,7 +138,7 @@ export const extensions = core({
 })
 ```
 
-The demo indexes headings and block IDs in both local drafts. In the extended example, type `[[co`, press Tab, type `#`, then press Enter on a heading. Ctrl/Cmd-click the link to open that heading in the other note. The sample SVG is bundled locally.
+The demo indexes headings and block IDs in the local drafts. In the extended example, type `[[co`, press Tab, type `#`, then press Enter on a heading. Ctrl/Cmd-click the link to open that heading in the other note. The sample SVG is bundled locally.
 
 Tables support top-level pipe tables. Each row occupies one Markdown line. The grid displays escaped pipes as ordinary pipes while editing. Embedded files in cells show a label. Rich paste supports conventional HTML formatting and does not preserve arbitrary styles. Inline HTML and incomplete HTML blocks stay editable as text.
 

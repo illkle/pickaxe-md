@@ -313,9 +313,9 @@ const navigation = Prec.high(EditorView.domEventHandlers({
 export const tables: CoreFeature = {
   syntax: Table,
   theme: [display, navigation, EditorView.baseTheme({
-    ".cm-lp-table": { overflowX: "auto", paddingBlock: ".5em 2em", position: "relative", whiteSpace: "normal" },
+    ".cm-lp-table": { overflowX: "auto", paddingBlock: "1em 2em", marginInline: "6px 2px", marginBlockEnd: "-1em", position: "relative", whiteSpace: "normal" },
     ".cm-lp-table table": { borderCollapse: "collapse", color: "inherit", font: "inherit" },
-    ".cm-lp-table td, .cm-lp-table th": { minWidth: "4em", padding: ".18em .5em",
+    ".cm-lp-table td, .cm-lp-table th": { minWidth: "4em", padding: ".15em .5em",
       border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "anywhere", boxSizing: "border-box" },
     ".cm-lp-table :is(td,th):empty::before": { content: "'\u00a0'" },
     ".cm-lp-table u": { color: "var(--cm-lp-accent,#9870ea)" },

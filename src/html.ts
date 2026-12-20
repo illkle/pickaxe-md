@@ -21,6 +21,7 @@ class HtmlBlock extends WidgetType {
     const doc = view.dom.ownerDocument
     const box = doc.createElement("div")
     box.className = "cm-lp-html"
+    box.style.marginInline = "6px 2px"
     const fragment = clean(doc, this.raw)
     if (fragment?.childNodes.length) box.append(fragment)
     else box.textContent = this.raw

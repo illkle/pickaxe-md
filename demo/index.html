@@ -22,6 +22,7 @@
   .tools {display:flex; align-items:center; gap:5px; padding:6px 4vw; border-bottom:1px solid var(--border)}
   .tools select {font:inherit; font-size:13px; padding:6px; border:none; border-radius:7px; background:var(--soft); color:var(--fg); margin-right:auto}
   .tools button {color:var(--accent)}
+  .tools button[hidden] {display:none}
   @media(max-width:550px) { .tools {padding-inline:10px;flex-wrap:wrap} .tools button {font-size:12px;padding:5px} }
   main { flex:1; min-height:0; padding:0 max(12px,3vw) }
   .cm-editor { height:100% }
@@ -38,7 +39,8 @@
   <button id="theme" title="Сменить тему" aria-label="Сменить тему"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg></button>
 </header>
 <div class="tools">
-  <select id="note" aria-label="Заметка"><option value="compare">Основное</option><option value="extended">Расширенное</option></select>
+  <select id="note" aria-label="Заметка"><option value="compare">Основное</option><option value="extended">Расширенное</option><option value="folding">Сворачивание</option></select>
+  <button id="fold" hidden>Свернуть всё</button><button id="unfold" hidden>Развернуть всё</button>
   <button id="table">+ Таблица</button><button id="callout">+ Выноска</button>
 </div>
 <main></main>
