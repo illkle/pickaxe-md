@@ -1,5 +1,5 @@
 import { syntaxTree } from "@codemirror/language"
-import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type Line, type Range, type SelectionRange } from "@codemirror/state"
+import { EditorSelection, EditorState, Facet, StateEffect, StateField, type Extension, type Line, type Range, type SelectionRange } from "@codemirror/state"
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view"
 import type { SyntaxNodeRef, Tree } from "@lezer/common"
 
@@ -15,6 +15,9 @@ export interface PreviewFeature {
 }
 
 export const setPreviewMode = StateEffect.define<PreviewMode>()
+
+/** Source owned by a renderer, e.g. literal Markdown inside inline HTML. */
+export const literalRanges = Facet.define<DecorationSet>()
 
 const mode = StateField.define<PreviewMode>({
   create: () => "live",
@@ -40,6 +43,7 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
   }))
   const ranges: Range<Decoration>[] = []
   const tree = syntaxTree(state)
+  const literal = state.facet(literalRanges)
   const lineFeatures = features.filter(f => f.decorateLine)
   let previousLine = 0, previousEnd = -1
   for (const { from, to } of view.visibleRanges) {
@@ -58,6 +62,13 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
       from, to,
       enter(node) {
         if (node.name === "FencedCode" || node.name === "CodeBlock") return false
+        let skip = false
+        for (const set of literal) {
+          set.between(node.from, node.from, (start, end) => {
+            if (start <= node.from && end >= node.to) skip = true
+          })
+          if (skip) return false
+        }
         // A node spanning multiple visible fragments needs only one decoration.
         if (node.from <= previousEnd) return
         const onLine = active.some(line => line.from < node.to && node.from <= line.to)
@@ -83,7 +94,7 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
   const pending = new Set([range.from, range.to])
   for (const point of pending) {
     marks.between(point, point, (left, right, { spec }) => {
-      if (spec.previewHeading && range.empty) return
+      if (spec.previewHeading && range.empty && !(spec.trailing && range.goalColumn != null)) return
       if (spec.previewPrefix || spec.previewHeading) {
         if (from >= left && from <= right) from = left
         if (to >= left && to <= right) to = left

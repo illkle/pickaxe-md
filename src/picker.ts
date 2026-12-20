@@ -31,7 +31,7 @@ class Swatch extends WidgetType {
           view.focus()
         },
       }))
-      const close = popup(view, items, event, button, "Highlight color", !event.detail, () => view.focus())
+      const close = popup(view, items, event, button, "picker", "Highlight color", !event.detail, () => view.focus())
       if (close) cleanup.set(button, close)
     }
     return button
@@ -50,7 +50,7 @@ export const highlightPicker: CoreFeature = {
     ".cm-lp-swatch.cm-lp-default:not(:hover):not(:focus)": { opacity: "0" },
   })],
   decorate(node, state, ranges) {
-    if (node.name !== "Highlight" || state.readOnly || !touchesInline(node, state)) return
+    if (node.name !== "Highlight" && node.name !== "OpenHighlight" || state.readOnly || !touchesInline(node, state)) return
     const from = node.from + 2
     const text = state.doc.sliceString(from, from + 2)
     const prefix = highlightColor(text).symbol ? text : ""

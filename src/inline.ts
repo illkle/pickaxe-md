@@ -8,6 +8,8 @@ const shown = Decoration.mark({ class: "cm-lp-mark" })
 const styles = new Map([
   ["StrongEmphasis", "strong"], ["Emphasis", "em"], ["InlineCode", "code"],
   ["Strikethrough", "strike"], ["Highlight", "highlight"],
+  ["OpenItalic", "em"], ["OpenStrong", "strong"], ["OpenBoth", "em cm-lp-strong"],
+  ["OpenHighlight", "highlight"], ["OpenStrike", "strike"], ["OpenCode", "code"],
 ])
 
 export const inline: PreviewFeature = {
@@ -33,8 +35,17 @@ export const inline: PreviewFeature = {
     const style = styles.get(ref.name)
     if (!style) return
     const node = ref.node
+    // Emphasis cannot start a second run of the same style just by
+    // switching delimiter characters, e.g. *one _two_ three*.
+    if (style === "em" || style === "strong") {
+      for (let p = node.parent; p; p = p.parent) {
+        if (styles.get(p.name) === style || p.name === "OpenBoth") return
+      }
+    }
     const open = node.firstChild, close = node.lastChild
-    if (!open || !close || open.to >= close.from) return
+    if (!open || !close) return
+    const end = open.name === "OpenMark" ? node.to : close.from
+    if (open.to > end) return
     const color = style === "highlight" ? highlightColor(state.doc.sliceString(open.to, open.to + 2)) : undefined
     const start = open.to + (color?.symbol.length ?? 0)
     const mark = Decoration.mark({
@@ -42,9 +53,11 @@ export const inline: PreviewFeature = {
       attributes: color ? { style: "--cm-lp-color:" + color.background } : undefined,
     })
     const active = touchesInline(ref, state)
+    const closing = end < node.to && touchesInline(ref, state, end)
     if (style === "highlight" && active) ranges.push(mark.range(ref.from, ref.to))
-    else if (start < close.from) ranges.push(mark.range(start, close.from))
-    if (active) ranges.push(shown.range(open.from, start), shown.range(close.from, close.to))
-    else conceal(ranges, open.from, start, close.from, close.to)
+    else if (start < end) ranges.push(mark.range(start, end))
+    if (active) ranges.push(shown.range(open.from, start))
+    if (closing) ranges.push(shown.range(end, node.to))
+    if (!active || !closing) conceal(ranges, open.from, active ? open.from : start, closing ? node.to : end, node.to)
   },
 }

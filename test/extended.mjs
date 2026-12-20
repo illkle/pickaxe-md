@@ -506,6 +506,71 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), "one\ntwo")
   })
 
+  await t.test("inline HTML stays literal inside the element, sanitized in preview and exact in Source", async () => {
+    const raw = "<b onclick='oops()'>**literal** <em>nested</em></b>"
+    const doc = "x\n\nBefore " + raw + " and <kbd>K</kbd> <br> <a href='https://invalid.test'>test</a> <i>unfinished"
+    await mount(doc)
+    const spans = get(".cm-lp-html-inline")
+    assert.equal(await spans.count(), 4)
+    assert.equal(await spans.first().textContent(), "**literal** nested")
+    assert.equal(await spans.locator("b em").textContent(), "nested")
+    assert.equal(await spans.locator("[onclick], [href], script, img").count(), 0)
+    await cursor(doc.indexOf("literal"))
+    assert.equal(await spans.count(), 3)
+    assert.equal(await get(".cm-lp-html-source").textContent(), raw)
+    assert.equal(await get(".cm-lp-strong").count(), 0)
+    await mode("source")
+    assert.equal(await spans.count(), 0)
+    assert.equal(await read(), doc)
+    await mode("live")
+    await cursor(0)
+    assert.equal(await spans.count(), 4)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("paste preserves selected link direction, per-cursor URLs and the destination list prefix", async () => {
+    const paste = (text, html = "") => page.evaluate(([text, html]) => {
+      const transfer = new DataTransfer()
+      transfer.setData("text/plain", text)
+      if (html) transfer.setData("text/html", html)
+      view.contentDOM.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }))
+      return view.state.selection.ranges.map(r => [r.anchor, r.head])
+    }, [text, html])
+    await mount("one two")
+    await page.evaluate(() => selectRanges([3,0], [4,7]))
+    assert.deepEqual(await paste("https://a.com\nhttps://b.com"), [[20,0], [21,41]])
+    assert.equal(await read(), "[one](https://a.com) [two](https://b.com)")
+    assert.ok(await run("undo"))
+    assert.equal(await read(), "one two")
+    for (const [prefix, plain, html, expected] of [
+      ["- ", "- one\n- two", "", "- one\n- two"],
+      ["2. [ ] ", "- [x] Done", "", "2. [x] Done"],
+      ["- ", "x", "<ul><li>one</li><li>two</li></ul>", "- one\n- two"],
+      ["", "x", "<ul><li><input type='checkbox' checked>Done</li></ul>", "- [x] Done"],
+      ["", "x", "<ol start='3'><li>one<ul><li>X</li></ul></li></ol>", "3. one\n    - X"],
+      ["", "x", "<mark>ok</mark>", "==ok=="],
+      ["", "x", "<pre><code class='language-js'>a = b\n</code></pre>", "```js\na = b\n```"],
+      ["", "x", "<table><tr><th>Name</th><th align='right'>Qty</th></tr><tr><td><b>a|b</b></td><td>3</td></tr></table>",
+        "|Name|Qty|\n|---|--:|\n|**a\\|b**|3|"],
+      ["", "x", "<table><tr><td>a</td><td>b</td></tr></table>", "|   |   |\n|---|---|\n|a|b|"],
+    ]) {
+      await mount(prefix)
+      await cursor(prefix.length)
+      await paste(plain, html)
+      assert.equal(await read(), expected)
+      assert.ok(await run("undo"))
+      assert.equal(await read(), prefix)
+    }
+    await mount("label")
+    await page.evaluate(() => selectRanges([0,5]))
+    await paste("https://example.net", "<strong>rich</strong>")
+    assert.equal(await read(), "**rich**")
+    await mount("label")
+    await page.evaluate(() => selectRanges([0,5]))
+    await paste("javascript:alert(0)")
+    assert.equal(await read(), "javascript:alert(0)")
+  })
+
   await t.test("sanitized HTML, rich paste and drop, plain paste and read-only", async () => {
     const doc = "x\n\n<div onclick='bad()'><strong>Hello</strong><script>bad()</script><img src=x onerror='bad()'></div>"
     await mount(doc)

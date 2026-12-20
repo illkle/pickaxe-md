@@ -1,7 +1,8 @@
 import { keymap } from "@codemirror/view"
 import type { MarkdownExtension } from "@lezer/markdown"
 import { indentUnit } from "@codemirror/language"
-import { orderedLists } from "./list-editing.js"
+import { listPaste, pasteSupport } from "./paste.js"
+import { orderedLists, pasteList } from "./list-editing.js"
 import { markdown } from "@codemirror/lang-markdown"
 import { Prec, type Extension } from "@codemirror/state"
 import { appearance, type Appearance } from "./appearance.js"
@@ -39,12 +40,12 @@ export interface CoreOptions extends EditorOptions, LinkOptions {
 export function core(options: CoreOptions = {}): Extension {
   const extra = options.features ?? []
   const syntax = extra.map(feature => feature.syntax ?? [])
-  const parser = markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: false })
+  const parser = markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: false, pasteURLAsLink: false })
   const externalLinks = links(options)
   let nested: Extension | undefined
   return [
     options.shortcuts === false ? [] : [Prec.high(keymap.of(listKeys)), indentUnit.of("\t"), orderedLists],
-    parser,
+    parser, pasteSupport, listPaste.of(pasteList),
     livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode }),
     inlineEditor.of(() => nested ??= [
       parser.language,

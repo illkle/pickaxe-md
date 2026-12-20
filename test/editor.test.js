@@ -148,10 +148,14 @@ test("unclosed syntax, indented and fenced code stay literal", t => {
   assert.equal(view.contentDOM.querySelector("input"), null)
 })
 
-test("editing either line of multiline emphasis exposes both delimiters", t => {
+test("multiline emphasis exposes only the delimiters on selected lines", t => {
   const view = editor(t, "\n**one\ntwo**")
   assert.deepEqual(lines(view), ["", "one", "two"])
   view.dispatch({ selection: { anchor: view.state.doc.length } })
+  assert.deepEqual(lines(view), ["", "one", "two**"])
+  view.dispatch({ selection: { anchor: 3 } })
+  assert.deepEqual(lines(view), ["", "**one", "two"])
+  view.dispatch({ selection: { anchor: 3, head: 8 } })
   assert.deepEqual(lines(view), ["", "**one", "two**"])
 })
 
@@ -195,12 +199,11 @@ test("standalone lists preserve numbering, reveal active markers and ignore code
   assert.equal(view.state.sliceDoc(), doc)
 })
 
-test("coreFeatures works with a host parser and keeps line breaks before tasks", t => {
+test("a list marker and brackets on different lines never become one task", t => {
   const doc = "\n-\n  [ ] on next line"
   const view = editor(t, doc, { features: coreFeatures })
-  assert.deepEqual(lines(view), ["", "•", "   on next line"])
-  view.contentDOM.querySelector(".cm-lp-task").click()
-  assert.equal(view.state.sliceDoc(), doc.replace("[ ]", "[x]"))
+  assert.deepEqual(lines(view), doc.split("\n"))
+  assert.equal(view.contentDOM.querySelector(".cm-lp-task"), null)
 })
 
 function preset(t, doc, options = {}) {
@@ -246,8 +249,9 @@ test("comments remain editable across blank lines, with Markdown after the closi
 test("escaping, code and unfinished spans protect literal text", t => {
   const doc = "\n\\*raw\\* `==literal== #skip` ==open\n\n~~~md\n%%\n#test ~~strike~~\n~~~"
   const view = preset(t, doc)
-  assert.equal(lines(view)[1], "*raw* ==literal== #skip ==open")
-  assert.equal(view.contentDOM.querySelector(".cm-lp-tag,.cm-lp-highlight,.cm-lp-comment,.cm-lp-strike"), null)
+  assert.equal(lines(view)[1], "*raw* ==literal== #skip open")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-highlight").textContent, "open")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-tag,.cm-lp-comment,.cm-lp-strike"), null)
   view.dispatch({ selection: { anchor: 2 } })
   assert.ok(lines(view)[1].startsWith("\\*raw\\*"))
   assert.equal(view.state.sliceDoc(), doc)
@@ -359,4 +363,37 @@ test("custom task statuses do not cross out their labels, x does", t => {
   assert.deepEqual(labels(), ["done", "next"])
   assert.ok(undo(view))
   assert.deepEqual(labels(), ["done"])
+})
+
+test("temporary Markdown spans stop at real paragraph boundaries without adding syntax to the source", t => {
+  for (const [prefix, cls] of [
+    ["*", "em"], ["_", "em"], ["**", "strong"], ["~~", "strike"],
+    ["==", "highlight"], ["==🟦", "highlight"], ["`", "code"], ["``", "code"],
+  ]) {
+    const doc = "x\n\n" + prefix + "open\n\nplain"
+    const view = preset(t, doc)
+    assert.equal(view.contentDOM.querySelector(".cm-lp-" + cls).textContent, "open", prefix)
+    assert.equal(lines(view)[2], "open", prefix)
+    view.dispatch({ selection: { anchor: doc.indexOf("open") } })
+    assert.equal(lines(view)[2], prefix + "open")
+    assert.equal(view.state.sliceDoc(), doc)
+    view.dispatch({ effects: setPreviewMode.of("source") })
+    assert.deepEqual(lines(view), doc.split("\n"))
+  }
+  const doc = "x\n\n**\n\n==\n\n_a\nnext\n\n`code **literal**\n**bold**\n\nid_part #tag\n\n*a \\* b*"
+  const view = preset(t, doc)
+  assert.deepEqual(lines(view), "x\n\n**\n\n==\n\na\nnext\n\ncode **literal**\nbold\n\nid_part #tag\n\na * b".split("\n"))
+  view.dispatch({ selection: { anchor: doc.indexOf("next") } })
+  assert.equal(lines(view)[6], "a")
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("a reference link resolves its destination without hiding unrelated brackets", t => {
+  const doc = "x\n\n[alias][Ref] [brackets] [unfinished](ur\n\n[ref]: https://example.org"
+  const view = preset(t, doc)
+  assert.equal(lines(view)[2], "alias [brackets] unfinished(ur")
+  assert.equal(view.contentDOM.querySelector("[data-lp-url]").dataset.lpUrl, "https://example.org")
+  view.dispatch({ selection: { anchor: doc.indexOf("alias") } })
+  assert.equal(lines(view)[2], "[alias][Ref] [brackets] unfinished(ur")
+  assert.equal(view.state.sliceDoc(), doc)
 })

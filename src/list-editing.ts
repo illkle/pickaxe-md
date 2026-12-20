@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common"
 import { syntaxTree } from "@codemirror/language"
-import { countColumn, EditorSelection, EditorState, type ChangeSpec, type Line, type Text } from "@codemirror/state"
-import type { Command, KeyBinding } from "@codemirror/view"
+import { countColumn, EditorSelection, EditorState, type ChangeSpec, type Line, Text } from "@codemirror/state"
+import type { Command, EditorView, KeyBinding } from "@codemirror/view"
 
 export function linePrefix(text: string) {
   const lead = /^[\s>]*/.exec(text)![0]
@@ -198,7 +198,7 @@ export const orderedLists = EditorState.transactionFilter.of(tr => {
       if (previous.quotes !== item.quotes || previous.depth < item.depth) break
       if (previous.depth > item.depth) continue
       if (previous.number) expected = (numbers.get(i) ?? Number(previous.number)) + 1
-      else if (previous.marker) expected = 1
+      else if (previous.marker && !tr.isUserEvent("input.paste")) expected = 1
       else {
         // Deleting just the first digit or delimiter leaves the rest of the
         // first line intact. The next sibling inherits the old start number.
@@ -228,3 +228,32 @@ export const orderedLists = EditorState.transactionFilter.of(tr => {
   }
   return updates.length ? [tr, { changes: updates, sequential: true }] : tr
 })
+
+// Pasting a list into a fresh item keeps the destination's bullet and
+// numbering. A status from the clipboard takes precedence over an empty box.
+export function pasteList(view: EditorView, text: string) {
+  const { state } = view
+  if (!text || !/^[>\s]*(?:[-+*]|\d+[.)]) /.test(text)) return false
+  const lines = state.toText(text)
+  const distribute = lines.lines > 1 && lines.lines === state.selection.ranges.length
+  let index = 0, handled = false
+  const spec = state.changeByRange(range => {
+    const { from, to } = range
+    const part = distribute ? lines.line(++index).text : lines.toString()
+    const line = state.doc.lineAt(from)
+    const target = linePrefix(line.text.slice(0, from - line.from))
+    const source = linePrefix(part.split("\n", 1)[0])
+    let start = from, insert = part
+    if (target.marker && line.from + target.size === from && source.marker && !inside(state, line, false)) {
+      handled = true
+      const bullet = target.marker.split(" ", 1)[0]
+      const task = /\[.\] $/.exec(source.marker) ?? /\[.\] $/.exec(target.marker)
+      start = line.from + target.lead.length
+      insert = bullet + " " + (task?.[0] ?? "") + part.slice(source.size)
+    }
+    return { changes: { from: start, to, insert: Text.of(insert.split("\n")) },
+      range: EditorSelection.cursor(start + insert.length) }
+  })
+  if (handled) view.dispatch(spec, { userEvent: "input.paste", scrollIntoView: true })
+  return handled
+}

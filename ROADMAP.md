@@ -12,14 +12,14 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | Effort | Obsidian editor capability | Status | What works or remains |
 | --- | --- | --- | --- |
 | 1 | [Bold and italic][syntax] | ✅ Done | Both asterisk and underscore forms, including nested emphasis. |
-| 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. |
+| 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. Unfinished runs stop at the line break. |
 | 1 | [Headings][syntax] | ✅ Done | Apply H1–H6 sizing from the first `#`. Keep empty markers visible and hide opening and closing hashes on inactive headings with text. |
 | 1 | [Escaped punctuation][syntax] | ✅ Done | Hide the escape backslash in preview and show it on active lines. |
 | 1 | [Strikethrough][syntax] | ✅ Done | Render text between paired `~~` markers with a line through it. |
 | 1 | [Horizontal rules][syntax] | ✅ Done | Replace parsed thematic breaks with dividers. List markers and Setext underlines stay distinct. |
 | 1 | [Editor display options][settings] | ✅ Done | Configure line numbers, readable width in characters, tab width, direction, and spellcheck. |
 | 1 | [Source mode][modes] | ✅ Done | Toggle all preview rules while retaining the document and selection. |
-| 2 | [Live Preview reveal][modes] | ✅ Done | Reveal markers for the selected inline spans while keeping adjacent formatting and task labels in preview. |
+| 2 | [Live Preview reveal][modes] | ✅ Done | Reveal markers for the selected inline spans and lines, including incomplete spans. Keep adjacent formatting and task labels in preview. |
 | 2 | [Multiple cursors][cursors] | ✅ Done | Alt/Option-click to add cursors, Shift-Alt-drag for a rectangle, and Escape to simplify the selection. |
 | 2 | [Bulleted, numbered, and nested lists][syntax] | ✅ Done | Preview bullets and explicit numbers, keeping the original nesting. Editing commands are tracked separately. |
 | 2 | [Task list checkboxes][syntax] | ✅ Done | Recognize a single UTF-16 code unit between brackets followed by whitespace. Space is unchecked. Non-space symbols are checked. Only `x` and `X` cross out the label. Undo restores the original marker. |
@@ -27,7 +27,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 2 | [Inline and block comments][syntax] | ✅ Done | Keep `%%` comments visible and editable across blank lines. Render nested Markdown within the dimmed comment and keep the delimiters visible. |
 | 2 | [Blockquotes][syntax] | ✅ Done | Keep quote bars aligned across wrapped text, nesting, and continuation lines. Retain the bars when revealing markers on the active line. |
 | 2 | [Tags][tags] | ✅ Done | Recognize Unicode and nested tags, exclude numeric-only tags, and pass Ctrl/Cmd-clicks to the host. |
-| 2 | [External links][syntax] | ✅ Done | Style labels, bare URLs, and email addresses. Reveal destinations for editing and delegate Ctrl/Cmd-clicks to the host. |
+| 2 | [External links][syntax] | ✅ Done | Style labels, reference links, bare URLs, and email addresses. Reveal destinations for editing and delegate Ctrl/Cmd-clicks to the host. |
 | 2 | [Automatic pairing][settings] | ✅ Done | Pair brackets, quotes, and Markdown delimiters when typing or wrapping a selection. |
 | 2 | [Indentation guides][settings] | ✅ Done | Draw a vertical guide for each parent list level across wrapped lines. |
 | 2 | [Basic editing shortcuts][shortcuts] | ✅ Done | Use CodeMirror history, navigation and editing keymaps, bold and italic toggles, and native clipboard handling. Hosts can opt out. |
@@ -44,8 +44,8 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 4 | [Nested and foldable callouts][callouts] | ✅ Done | Click the title to toggle. Keep the parent background and padding around nested blocks. Click the body to select the outer Markdown. Keep independent fold states with initial + and - markers and preserve them when text moves. |
 | 4 | [Internal link suggestions][links] | ✅ Done | Query a host index for files, headings and blocks after `[[`. Use Tab to continue inside the brackets or Enter to insert a wiki or Markdown link. |
 | 4 | [Linked file previews][links] | ✅ Done | Show plain text from the host on hover. Abort stale requests when the tooltip closes. |
-| 4 | [HTML paste and drop][settings] | ✅ Done | Convert common rich HTML to Markdown and allow plain paste. Preserve ordinary text when HTML is unavailable. |
-| 4 | [HTML in notes][html] | ✅ Done | Render complete, approved HTML blocks through a restricted DOMPurify allowlist. Keep incomplete and inline markup as source. |
+| 4 | [HTML paste and drop][settings] | ✅ Done | Convert inline formatting, nested lists, tasks, code and simple HTML tables to Markdown. Allow plain paste. Preserve ordinary text when HTML is unavailable. |
+| 4 | [HTML in notes][html] | ✅ Done | Render approved blocks and paired inline elements through a restricted DOMPurify allowlist. Leave incomplete markup editable and treat Markdown inside approved tags as literal text. |
 | 4 | [Math][advanced] | ⚪ Not planned | Render inline and display math through an optional renderer. Reveal source and handle incomplete expressions. |
 | 4 | [Mermaid diagrams][advanced] | ⚪ Not planned | Render fenced diagrams with an optional renderer, including internal links and invalid input handling. |
 | 4 | [Audio and PDF embeds][embeds] | ⚪ Not planned | Support playback and PDF page and height parameters through host-provided resources. |
@@ -86,9 +86,9 @@ The [extended fixture](test/fixtures/Extended.md) uses [a local image](test/fixt
 
 Backspace at the end of a fold in Obsidian removed part of the hidden text during a manual test. In pickaxe-md the first Backspace or Delete toward a fold opens it without changing the source. The editor keeps existing table padding on focus and edits only the affected text. Obsidian realigned the entire sample table. The demo indexes its three drafts. Embedded files in cells appear as labels. Complex mixed list indentation, composed input and very large tables need more testing.
 
-A paired Chrome run also compared the editor from a local Obsidian 1.15.1 installation and the library, with identical Markdown and macOS keyboard events. All 1,428 single-key samples matched the resulting text, anchor and head. The independent browser tests keep representative cases, including Shift-Enter, deleting list markers, Option-arrow navigation and extending a selection through a collapsed callout. The reference renderer used in-memory test notes and a stub application host. The package and tests contain no Obsidian assets or code.
+A paired Chrome run also compared the editor from a local Obsidian 1.15.1 installation and the library, with identical Markdown and macOS keyboard events. All 1,428 single-key samples matched the resulting text, anchor and head. Another 3,905 steps across 24 notes compared arrow keys with and without Shift and Option. A separate set of 129 paste scenarios checked HTML, lists, tasks and links. These runs compared text and selection offsets, without measuring pixels. The independent browser tests keep representative cases, including Shift-Enter, deleting list markers, Option-arrow navigation and extending a selection through a collapsed callout. The reference renderer used in-memory test notes and a stub application host. The package and tests contain no Obsidian assets or code.
 
-Exact font rendering varies across platforms. Wrapped layouts and keyboard edge cases still need testing across operating systems. The host chooses how to handle links and tags. Done tracks the behavior in the table. It does not imply a pixel-for-pixel match or identical behavior on every keyboard layout.
+Exact font rendering varies across platforms. Some overlapping or repeated Markdown delimiters still have different interpretations in Lezer and Obsidian. Wrapped layouts and keyboard edge cases need testing across operating systems. The host chooses how to handle links and tags. Done tracks the behavior in the table. It does not imply a pixel-for-pixel match or identical behavior on every keyboard layout.
 
 For new features, test incomplete input, keyboard access, IME composition, large documents, and behavior when an optional provider is unavailable. Check the packed ESM files and type declarations in a clean consumer.
 

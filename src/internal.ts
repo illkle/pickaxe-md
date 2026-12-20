@@ -86,7 +86,7 @@ function completion(suggest: NonNullable<InternalOptions["suggest"]>, format: In
     const prefix = cx.matchBefore(/\[\[[^\[\]\n|]*/)
     if (!prefix) return null
     for (let n: SyntaxNode | null = syntaxTree(cx.state).resolve(prefix.from, 1); n; n = n.parent)
-      if (["InlineCode","CodeBlock","FencedCode","HTMLBlock","InlineComment","BlockComment"].includes(n.name)) return null
+      if (["InlineCode","OpenCode","CodeBlock","FencedCode","HTMLBlock","InlineComment","BlockComment"].includes(n.name)) return null
     const controller = new AbortController()
     cx.addEventListener("abort", () => controller.abort(), { onDocChange: true })
     try {

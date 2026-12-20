@@ -51,6 +51,12 @@ export const blocks: PreviewFeature = {
   })],
   // A logical line can wrap or continue a quote without another explicit marker.
   decorateLine(line, tree, ranges, active) {
+    for (let n: SyntaxNode | null = tree.resolve(line.from, 1); n; n = n.parent) {
+      if (n.name === "BlockComment" && n.from <= line.from && n.to >= line.to) {
+        ranges.push(Decoration.line({ class: "cm-lp-comment" }).range(line.from))
+        break
+      }
+    }
     let depth = 0
     for (let n: SyntaxNode | null = tree.resolveInner(line.to, -1); n; n = n.parent) {
       if (n.name === "Blockquote") depth++
@@ -65,8 +71,12 @@ export const blocks: PreviewFeature = {
   },
   decorate(node, state, ranges) {
     const { name, from, to } = node
-    if (name === "InlineComment" || name === "BlockComment") {
+    if (name === "InlineComment") {
       ranges.push(comment.range(from, to))
+    } else if (name === "BlockComment") {
+      const start = state.doc.lineAt(from), end = state.doc.lineAt(to)
+      if (from > start.from) ranges.push(comment.range(from, Math.min(to, start.to)))
+      if (to < end.to && (start.from === from || start.number !== end.number)) ranges.push(comment.range(end.from, to))
     } else if (name === "Blockquote") {
       ranges.push(quote.range(from, to))
     } else if (name === "QuoteMark" || name === "HorizontalRule") {

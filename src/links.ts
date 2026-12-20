@@ -1,10 +1,31 @@
 import { Decoration, EditorView } from "@codemirror/view"
+import { syntaxTree } from "@codemirror/language"
+import type { EditorState } from "@codemirror/state"
+import type { Tree } from "@lezer/common"
 import type { PreviewFeature } from "./index.js"
 import { conceal, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
   onOpenLink?: (url: string, view: EditorView) => void
   onTagClick?: (tag: string, view: EditorView) => void
+}
+
+const definitions = new WeakMap<Tree, Map<string, string>>()
+function reference(state: EditorState, label: string) {
+  const tree = syntaxTree(state)
+  let values = definitions.get(tree)
+  if (!values) {
+    const found = new Map<string, string>()
+    tree.iterate({ enter(node) {
+      if (node.name !== "LinkReference") return
+      const key = node.node.getChild("LinkLabel"), url = node.node.getChild("URL")
+      if (!key || !url) return
+      const id = state.doc.sliceString(key.from + 1, key.to - 1).trim().toLowerCase()
+      if (!found.has(id)) found.set(id, state.doc.sliceString(url.from, url.to))
+    } })
+    definitions.set(tree, values = found)
+  }
+  return values.get(label.trim().toLowerCase())
 }
 
 /** The host decides whether to navigate or search. No URL is loaded by the extension. */
@@ -49,11 +70,16 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       const node = ref.node
       const url = node.getChild("URL")
       const [left, right] = node.getChildren("LinkMark")
-      if (!url || !left || !right || left.to >= right.from) return
-      const value = destination(state.doc.sliceString(url.from, url.to), ref.name === "Autolink")
-      if (!value) return
+      if (!left || !right || left.to >= right.from) return
+      const label = node.getChild("LinkLabel")
+      const placeholder = !url && (label || right.to < ref.to || state.doc.sliceString(ref.to, ref.to + 1) === "(")
+      if (!url && !placeholder) return
+      const raw = url ? state.doc.sliceString(url.from, url.to) : label ?
+        reference(state, state.doc.sliceString(label.from + 1, label.to - 1) || state.doc.sliceString(left.to, right.from)) : undefined
+      const value = raw && destination(raw, ref.name === "Autolink")
+      if (!value && !placeholder) return
       const active = touchesInline(ref, state)
-      const mark = linkMark(value, !active && ref.name === "Link")
+      const mark = value ? linkMark(value, !active && ref.name === "Link") : Decoration.mark({ class: "cm-lp-link" })
       ranges.push(mark.range(left.to, right.from))
       if (active || state.doc.lineAt(right.from).to < ref.to) {
         const marker = Decoration.mark({ class: "cm-lp-mark" })

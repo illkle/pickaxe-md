@@ -38,6 +38,7 @@ export const lists: PreviewFeature = {
     if (ref.name !== "ListMark") return
     const marker = ref.node
     const line = state.doc.lineAt(ref.from)
+    if (ref.to >= line.to) return
     ranges.push(Decoration.line({ class: "cm-lp-list-line" }).range(line.from))
     const prefix = line.text.slice(0, ref.from - line.from)
     if (prefix && !prefix.trim()) {

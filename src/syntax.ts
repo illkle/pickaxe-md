@@ -4,9 +4,79 @@ const highlight = { resolve: "Highlight", mark: "HighlightMark" }
 const tag = /#[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+)*/uy
 
 const syntax: MarkdownConfig = {
-  defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment",
+  defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment", "OpenCode",
+    "OpenStrong", "OpenItalic", "OpenBoth", "OpenStrike", "OpenHighlight", "OpenMark",
     { name: "BlockComment", block: true }],
   parseInline: [{
+    // Code spans end at the line break even if another line has a matching
+    // run. Protect the rest of the line while typing an unfinished span.
+    name: "OpenCode", before: "InlineCode",
+    parse(cx, ch, pos) {
+      if (ch !== 96 || cx.hasOpenLink) return -1
+      let end = pos + 1
+      while (cx.char(end) === ch) end++
+      const newline = cx.text.indexOf("\n", end - cx.offset)
+      const to = newline < 0 ? cx.end : cx.offset + newline
+      for (let cursor = end; cursor < to;) {
+        if (cx.char(cursor) !== ch) { cursor++; continue }
+        const start = cursor++
+        while (cx.char(cursor) === ch) cursor++
+        if (cursor - start === end - pos) return -1
+      }
+      return cx.addElement(cx.elt("OpenCode", pos, to, [cx.elt("OpenMark", pos, end)]))
+    },
+  }, {
+    // A provisional span never consumes a possible matching delimiter.
+    // Leave complete pairs, links and ambiguous runs to Lezer.
+    name: "OpenFormatting", before: "Emphasis",
+    parse(cx, ch, pos) {
+      if (ch !== 42 && ch !== 95 && ch !== 61 && ch !== 126 || cx.hasOpenLink) return -1
+      const start = pos - cx.offset, text = cx.text, char = text[start]
+      if (text[start - 1] === char) return -1
+      let end = start + 1
+      while (text[end] === char) end++
+      const size = end - start
+      if (size > 3 || end === text.length || /\s/.test(text[end])) return -1
+      const emph = char === "*" || char === "_"
+      if (!emph && size !== 2 || char === "_" && start && /[\p{L}\p{N}]/u.test(text[start - 1])) return -1
+      const mark = text.slice(start, end)
+      let next = text.indexOf(mark, end)
+      while (next >= 0 && text[next - 1] === "\\") {
+        let left = next - 1
+        while (text[left - 1] === "\\") left--
+        if ((next - left) % 2 === 0) break
+        next = text.indexOf(mark, next + 1)
+      }
+      if (next >= 0) {
+        if (next + size !== text.length || !/\s/.test(text[next - 1])) return -1
+        if (!emph) {
+          const type = char === "=" ? "Highlight" : "Strikethrough"
+          const last = cx.end - size
+          return cx.addElement(cx.elt(type, pos, cx.end, [
+            cx.elt(type + "Mark", pos, pos + size),
+            ...cx.parser.parseInline(text.slice(end, next), pos + size),
+            cx.elt(type + "Mark", last, cx.end),
+          ]))
+        }
+      }
+      if (start && !/\s/.test(text[start - 1])) {
+        const earlier = text.lastIndexOf(mark, start - 1)
+        if (earlier >= 0 && !/\s/.test(text[earlier + size])) return -1
+      }
+      const rest = text.slice(end)
+      if (size === 3 && rest.endsWith(char) && !rest.endsWith(mark)) {
+        const split = rest.endsWith(char + char) ? 1 : 2
+        const nested = cx.parser.parseInline(text.slice(start + split), pos + split)
+        return cx.addElement(cx.elt(split === 1 ? "OpenItalic" : "OpenStrong", pos, cx.end,
+          [cx.elt("OpenMark", pos, pos + split), ...nested]))
+      }
+      if (rest.includes("</") || /[*_~=]/.test(text.slice(0, start)) && /[*_~=]/.test(rest)) return -1
+      const kind = !emph ? char === "=" ? "OpenHighlight" : "OpenStrike" :
+        size === 3 ? "OpenBoth" : size === 2 ? "OpenStrong" : "OpenItalic"
+      const content = cx.parser.parseInline(rest, pos + size)
+      return cx.addElement(cx.elt(kind, pos, cx.end, [cx.elt("OpenMark", pos, pos + size), ...content]))
+    },
+  }, {
     name: "Highlight",
     parse(cx, ch, pos) {
       if (ch !== 61 || cx.char(pos + 1) !== 61) return -1

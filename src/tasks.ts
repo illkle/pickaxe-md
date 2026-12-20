@@ -58,6 +58,8 @@ export const tasks: PreviewFeature = {
     if (ref.name !== "TaskMarker") return
     const symbol = state.doc.sliceString(ref.from + 1, ref.to - 1)
     const line = state.doc.lineAt(ref.from)
+    const item = ref.node.parent?.parent
+    if (item?.name === "ListItem" && item.from < line.from) return
     if (/^[xX]$/.test(symbol) && ref.to < line.to) {
       ranges.push(Decoration.mark({ class: "cm-lp-complete" }).range(ref.to, line.to))
     }

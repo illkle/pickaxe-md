@@ -76,9 +76,11 @@ Pass these options directly to `core()`. Except for `appearance`, the display an
 | `indentationGuides` | On | Draw vertical guides at parent list markers, including wrapped lines. |
 | `multipleCursors` | On | Alt/Option-click to add a cursor, Shift-Alt-drag for a rectangle, Escape to simplify the selection. The browser paints the primary range and a CodeMirror layer paints additional ranges. Omit a separate `drawSelection()` extension to keep native highlighting. |
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
-| `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. CodeMirror handles clipboard events. |
+| `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. The preset also handles Markdown links and list prefixes on paste. |
 
 Enter continues a list or quote. Shift-Enter adds a continuation aligned with the label. Tab and Shift-Tab indent and outdent lines, moving nested items with their parent. Numbered siblings update in the same undo step. Home moves to the start of a list label and then to the line start. On macOS, Option-Up and Option-Down move to line boundaries. Hold Shift to extend a selection.
+
+Paste a URL over a single-line selection to turn it into a link. With multiple selections, paste one URL for all labels or one URL per line. Pasting items at the start of a list label reuses the existing bullet and keeps task states. Plain paste bypasses these transformations.
 
 Use `core({ onOpenLink, onTagClick })` for host actions. Ctrl/Cmd-click a previewed HTTP(S) or mailto link, bare web address, or email address to call `onOpenLink(url, view)`. The same gesture on a tag calls `onTagClick(tag, view)` with the original spelling, excluding the hash. Ordinary clicks edit the source. The host validates destinations and decides whether to open or search. The core preset never initiates a request.
 
@@ -122,7 +124,7 @@ export const extensions = [
 | `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. |
 | `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. |
 | `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. Focus the image to zoom or select its path for editing. Escape closes the enlarged view. |
-| `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for complete blocks approved by the host. The display allowlist excludes attributes, scripts and external resources. Click to select the HTML source. |
+| `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for approved HTML blocks and paired inline elements, including `<kbd>`, `<em>` and `<mark>`. The display allowlist excludes attributes, scripts and external resources. Click a block to select the HTML source. Move the caret into an inline element to reveal it. |
 | `tables` | Add `tables` to `features` and run `insertTable(view)` to insert a grid. Click to place the caret. Tab and Shift-Tab select adjacent cells, Enter selects the cell below, and Shift-Enter inserts a break stored as `<br>`. Arrow keys cross cell boundaries. Escape keeps focus in the cell. Select a cell and use the table menu to change alignment, add, move, remove or sort rows and columns. Choose Edit Markdown to reveal the source. |
 
 With folding enabled, Left and Right cross the ellipsis in one step. At a fold boundary, Backspace or Delete toward the hidden text opens the fold first. The Markdown stays intact.
@@ -142,7 +144,7 @@ export const extensions = core({
 
 The demo indexes headings and block IDs in the local drafts. In the extended example, type `[[co`, press Tab, type `#`, then press Enter on a heading. Ctrl/Cmd-click the link to open that heading in the other note. The sample SVG is bundled locally.
 
-Tables support top-level pipe tables. Each row occupies one Markdown line. The grid displays escaped pipes as ordinary pipes while editing. Embedded files in cells show a label. Rich paste supports conventional HTML formatting and does not preserve arbitrary styles. Inline HTML and incomplete HTML blocks stay editable as text.
+Tables support top-level pipe tables. Each row occupies one Markdown line. The grid displays escaped pipes as ordinary pipes while editing. Embedded files in cells show a label. Rich paste converts common inline formatting, tasks, lists, language-tagged code and simple HTML tables. It discards arbitrary styles. Unapproved or incomplete HTML stays editable as text.
 
 ### Table selection and context menus
 

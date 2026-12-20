@@ -72,7 +72,7 @@ export function showMenu(event: MouseEvent, ctx: TableContext, options: TableOpt
   closePopup(view)
   event.preventDefault()
   if (options.onContextMenu) return options.onContextMenu(event, ctx, items)
-  return popup(view, items, event, cell, "Table", keyboard, () => {
+  return popup(view, items, event, cell, "table", "Table", keyboard, () => {
     const target = cell.querySelector<HTMLElement>(".cm-lp-cell-editor .cm-content") ?? cell
     target.focus({ preventScroll: true })
   })

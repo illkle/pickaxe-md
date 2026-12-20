@@ -16,7 +16,7 @@ const open = new WeakMap<EditorView, () => void>()
 export function closePopup(view: EditorView) { open.get(view)?.() }
 
 export function popup(view: EditorView, items: readonly MenuItem[], event: MouseEvent,
-  trigger: HTMLElement, label: string, keyboard: boolean, restoreFocus: () => void) {
+  trigger: HTMLElement, kind: "table" | "picker", label: string, keyboard: boolean, restoreFocus: () => void) {
   if (!items.length) return
 
   const doc = trigger.ownerDocument, win = doc.defaultView!
@@ -46,7 +46,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
   function panel(entries: readonly MenuItem[], x: number, y: number, parent?: HTMLButtonElement) {
     const menu = doc.createElement("div")
     const depth = panels.push(menu) - 1
-    menu.className = "cm-lp-menu " + (label === "Table" ? "cm-lp-table-menu" : "cm-lp-picker-menu")
+    menu.className = "cm-lp-menu cm-lp-" + kind + "-menu"
     menu.setAttribute("role", "menu")
     menu.setAttribute("aria-label", parent?.textContent ?? label)
     menu.tabIndex = -1
@@ -87,7 +87,10 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
         button.setAttribute("aria-haspopup", "menu")
         button.setAttribute("aria-expanded", "false")
       }
-      button.onpointerenter = () => {
+      // Opening the menu under a stationary mouse can fire pointerenter.
+      // Only a real move should override the keyboard's focused choice.
+      button.onpointermove = () => {
+        if (button.matches(":focus") && (!item.children?.length || button.getAttribute("aria-expanded") === "true")) return
         if (!button.disabled) button.focus({ preventScroll: true })
         submenu(button, item, false)
       }
@@ -110,7 +113,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
         trim(depth + 1)
         if (current.hasAttribute("aria-expanded")) current.setAttribute("aria-expanded", "false")
-        focus(e.key === "Home" ? 0 : e.key === "End" ? -1 : index + (e.key === "ArrowUp" ? -1 : 1))
+        focus(e.key === "Home" ? 0 : e.key === "End" ? -1 : e.key === "ArrowUp" ? Math.max(index, 0) - 1 : index + 1)
       } else return
       e.preventDefault()
       e.stopPropagation()

@@ -2,7 +2,7 @@ import { Decoration, EditorView } from "@codemirror/view"
 import type { PreviewFeature } from "./index.js"
 
 const hidden = Decoration.replace({ previewHeading: true })
-const trailing = Decoration.replace({ previewPrefix: true })
+const trailing = Decoration.replace({ previewHeading: true, trailing: true })
 
 /** ATX headings, including optional closing hashes. */
 export const headings: PreviewFeature = {
