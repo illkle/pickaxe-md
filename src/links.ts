@@ -1,13 +1,13 @@
 import { Decoration, EditorView } from "@codemirror/view"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
-import type { Tree } from "@lezer/common"
+import type { SyntaxNode, Tree } from "@lezer/common"
 import type { PreviewFeature } from "./index.js"
-import { conceal, touchesInline } from "./markers.js"
+import { conceal, linkGestures, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
-  onOpenLink?: (url: string, view: EditorView) => void
-  onTagClick?: (tag: string, view: EditorView) => void
+  onOpenLink?: (url: string, view: EditorView, event: MouseEvent) => void
+  onTagClick?: (tag: string, view: EditorView, event: MouseEvent) => void
 }
 
 const definitions = new WeakMap<Tree, Map<string, string>>()
@@ -35,21 +35,35 @@ export function links(options: LinkOptions = {}): PreviewFeature {
     theme: [
       EditorView.baseTheme({
         ".cm-lp-link": { color: "var(--cm-lp-accent, #7d68d6)", textDecoration: "underline" },
+        ".cm-lp-link:not([data-lp-editing]), .cm-lp-tag": { cursor: "pointer" },
+        ".cm-lp-link[data-lp-editing]": { textDecoration: "none" },
         ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "color-mix(in srgb, var(--cm-lp-interactive,#8a5cf5) 10%, transparent)",
           borderRadius: "1em", padding: ".25em .65em", fontSize: ".875em" },
       }),
-      EditorView.domEventHandlers({
-        mousedown(event, view) {
-          if (event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false
-          const target = (event.target as Element).closest<HTMLElement>("[data-lp-url], [data-lp-tag]")
-          if (!target) return false
-          const { lpUrl, lpTag } = target.dataset
-          if (lpUrl && options.onOpenLink) options.onOpenLink(lpUrl, view)
-          else if (lpTag && options.onTagClick) options.onTagClick(lpTag, view)
-          else return false
-          event.preventDefault()
-          return true
-        },
+      linkGestures((view, event, force) => {
+        const target = (event.target as Element).closest<HTMLElement>("[data-lp-url], [data-lp-tag]")
+        if (!force && (!target || target.hasAttribute("data-lp-editing"))) return
+        if (!force && target?.classList.contains("cm-lp-link-icon")) {
+          const end = view.posAtDOM(target, target.childNodes.length)
+          const pos = view.posAtCoords(event)
+          if (pos != null && pos >= end) return
+        }
+        let url = target?.dataset.lpUrl, tag = target?.dataset.lpTag
+        if (!target && force) {
+          const pos = view.posAtCoords(event)
+          if (pos == null) return
+          const { state } = view
+          for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
+            if (n.name === "Hashtag") tag = state.doc.sliceString(n.from + 1, n.to)
+            if (n.name === "Image" || n.name === "LinkReference") return
+            if (n.name === "Link" || n.name === "Autolink" || n.name === "URL") {
+              const node = n.name === "URL" ? n : n.getChild("URL")
+              if (node) url = destination(state.doc.sliceString(node.from, node.to), n.name !== "Link") ?? undefined
+            }
+          }
+        }
+        if (url && options.onOpenLink) return { activate: () => options.onOpenLink!(url, view, event) }
+        if (tag && options.onTagClick) return { placeCaret: true, activate: () => options.onTagClick!(tag, view, event) }
       }),
     ],
     decorate(ref, state, ranges) {
@@ -63,7 +77,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         const parent = ref.node.parent?.name
         if (parent && ["Link", "Image", "Autolink", "LinkReference"].includes(parent)) return
         const url = destination(state.doc.sliceString(ref.from, ref.to), true)
-        if (url) ranges.push(linkMark(url, false).range(ref.from, ref.to))
+        if (url) ranges.push(linkMark(url, false, touchesInline(ref, state)).range(ref.from, ref.to))
         return
       }
       if (ref.name !== "Link" && ref.name !== "Autolink") return
@@ -79,7 +93,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       const value = raw && destination(raw, ref.name === "Autolink")
       if (!value && !placeholder) return
       const active = touchesInline(ref, state)
-      const mark = value ? linkMark(value, !active && ref.name === "Link") : Decoration.mark({ class: "cm-lp-link" })
+      const mark = value ? linkMark(value, !active && ref.name === "Link", active) : Decoration.mark({ class: "cm-lp-link" })
       ranges.push(mark.range(left.to, right.from))
       if (active || state.doc.lineAt(right.from).to < ref.to) {
         const marker = Decoration.mark({ class: "cm-lp-mark" })
@@ -89,10 +103,10 @@ export function links(options: LinkOptions = {}): PreviewFeature {
   }
 }
 
-function linkMark(value: string, icon: boolean) {
+function linkMark(value: string, icon: boolean, active: boolean) {
   return Decoration.mark({
     class: icon ? "cm-lp-link cm-lp-link-icon" : "cm-lp-link",
-    attributes: { "data-lp-url": value, title: value },
+    attributes: { "data-lp-url": value, title: value, ...(active && { "data-lp-editing": "" }) },
   })
 }
 

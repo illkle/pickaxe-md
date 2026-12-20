@@ -1,7 +1,7 @@
 import { Facet, type EditorState, type Line, type Range } from "@codemirror/state"
-import { Decoration } from "@codemirror/view"
+import { Decoration, EditorView } from "@codemirror/view"
 import type { SyntaxNodeRef } from "@lezer/common"
-import { literalRanges } from "./index.js"
+import { literalRanges, previewSelection } from "./index.js"
 
 // An optional renderer can occupy a whole line (or hide several lines).
 // The first vertical step into it uses Markdown columns, before the
@@ -27,11 +27,39 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
       else if (a >= at) to = Math.min(to, a)
     })
   }
-  return state.selection.ranges.some(r => r.from <= to && r.to >= from)
+  return previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
 }
 
 export function conceal(ranges: Range<Decoration>[], from: number, start: number, end: number, to: number) {
   const hidden = Decoration.replace({ previewPair: { from, start, end, to } })
   if (from < start) ranges.push(hidden.range(from, start))
   if (end < to) ranges.push(hidden.range(end, to))
+}
+
+// Rendered links keep the caret in place until the click completes. A
+// plain click on revealed markup is an edit. Shift and Alt remain available
+// for extending a selection and adding cursors.
+export function linkGestures(resolve: (view: EditorView, event: MouseEvent, force: boolean) =>
+  { activate: () => void, placeCaret?: boolean } | undefined) {
+  return EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.button > 1 || view.composing) return false
+      const force = event.button === 1 || event.metaKey || event.ctrlKey
+      if (!force && (event.altKey || event.shiftKey)) return false
+      const link = resolve(view, event, force)
+      if (!link) return false
+      if (force) link.activate()
+      return force || !link.placeCaret
+    },
+    click(event, view) {
+      if (event.button || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || view.composing) return false
+      const link = resolve(view, event, false)
+      if (!link) return false
+      const selection = view.dom.ownerDocument.getSelection()
+      const target = event.target as Element
+      if (selection && !selection.isCollapsed && (target.contains(selection.anchorNode) || target.contains(selection.focusNode))) return false
+      link.activate()
+      return true
+    },
+  })
 }

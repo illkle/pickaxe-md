@@ -1,3 +1,4 @@
+import { previewSelection } from "./index.js"
 import { syntaxTree } from "@codemirror/language"
 import { Decoration, EditorView } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
@@ -85,7 +86,7 @@ export const footnotes: CoreFeature = {
     if (!["NoteLabel", "NoteRef", "InlineNote"].includes(n.name)) return
     const label = n.name === "NoteLabel"
     const end = label ? n.from + state.doc.sliceString(n.from, n.to).trimEnd().length : n.to
-    const active = state.selection.ranges.some(r => r.from <= end && r.to >= n.from)
+    const active = previewSelection(state).ranges.some(r => r.from <= end && r.to >= n.from)
     const attributes: Record<string, string> = {}
     if (n.name !== "InlineNote") {
       attributes["data-lp-note"] = state.sliceDoc(n.from, n.to).split("]")[0].slice(2)

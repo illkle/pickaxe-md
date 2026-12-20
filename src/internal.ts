@@ -5,7 +5,7 @@ import { Decoration, EditorView, hoverTooltip, keymap } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
-import { conceal, touchesInline } from "./markers.js"
+import { conceal, linkGestures, touchesInline } from "./markers.js"
 
 export interface Reference {
   path: string
@@ -47,7 +47,7 @@ export interface LinkSuggestion {
   detail?: string
 }
 export interface InternalOptions {
-  open?: (ref: Reference, view: EditorView) => void
+  open?: (ref: Reference, view: EditorView, event: MouseEvent) => void
   suggest?: (query: string, signal: AbortSignal) => readonly LinkSuggestion[] | Promise<readonly LinkSuggestion[]>
   format?: "wiki" | "markdown"
   preview?: (ref: Reference, signal: AbortSignal) => string | undefined | Promise<string | undefined>
@@ -163,20 +163,30 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
         ".cm-lp-choice .cm-completionIcon": { display: "none" },
         ".cm-lp-choice .cm-completionDetail": { float: "right", opacity: ".7", fontStyle: "normal" },
         ".cm-lp-internal": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", cursor: "pointer" },
+        ".cm-lp-internal[data-lp-editing]": { cursor: "text", textDecoration: "none" },
         ".cm-lp-id": { fontSize: ".8em", verticalAlign: "text-top", color: "var(--cm-lp-muted,#888)" },
         ".cm-lp-preview": { maxWidth: "28em", padding: "1em", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
       }),
-      EditorView.domEventHandlers({
-        mousedown(event, view) {
-          if (!(event.metaKey || event.ctrlKey) || event.button) return false
-          const target = (event.target as Element).closest<HTMLElement>("[data-lp-target]")?.dataset.lpTarget
-          if (!target) return false
-          const link = parseReference(target)
+      linkGestures((view, event, force) => {
+        const element = (event.target as Element).closest<HTMLElement>("[data-lp-target]")
+        if (!force && (!element || element.hasAttribute("data-lp-editing"))) return
+        let target = element?.dataset.lpTarget
+        if (!target && force) {
+          const pos = view.posAtCoords(event)
+          if (pos == null) return
+          for (let n: SyntaxNode | null = syntaxTree(view.state).resolveInner(pos, -1); n; n = n.parent) {
+            target = destination(n, view.state)?.target
+            if (target) break
+          }
+        }
+        if (!target) return
+        const link = parseReference(target)
+        if (link.path && !options.open) return
+        return { activate() {
           const pos = !link.path ? findReference(view.state, link) : undefined
           if (pos != null) view.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
-          else options.open?.(link, view)
-          return true
-        },
+          else options.open?.(link, view, event)
+        } }
       }),
       source ? [EditorState.languageData.of(() => [{ autocomplete: source }]), autocompletion({
           optionClass: choice => wikiTarget in choice ? "cm-lp-choice" : "",
@@ -209,11 +219,12 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       if (ref.name !== "WikiLink" && ref.name !== "Link") return
       const link = destination(ref.node, state)
       if (!link || link.from >= link.to) return
-      if (touchesInline(ref, state)) {
+      const active = touchesInline(ref, state)
+      if (active) {
         const marker = Decoration.mark({ class: "cm-lp-mark" })
         ranges.push(marker.range(ref.from, link.from), marker.range(link.to, ref.to))
       } else conceal(ranges, ref.from, link.from, link.to, ref.to)
-      ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target } }).range(link.from, link.to))
+      ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target, ...(active && { "data-lp-editing": "" }) } }).range(link.from, link.to))
     },
   }
 }

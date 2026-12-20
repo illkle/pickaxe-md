@@ -13,7 +13,7 @@ test("Chrome editing interactions", async t => {
         window.view?.destroy()
         window.events = []
         window.view = new EditorView({ parent: document.body, doc,
-          extensions: core({ onOpenLink: value => events.push(value), ...options }) })
+          extensions: core({ onOpenLink: value => events.push(value), onTagClick: value => events.push(value), ...options }) })
         view.focus()
       }
       window.source = () => view.dispatch({effects: setPreviewMode.of("source")})
@@ -23,6 +23,7 @@ test("Chrome editing interactions", async t => {
   const browser = await chromium.launch({ channel: "chrome", headless: true })
   t.after(() => browser.close())
   const page = await browser.newPage()
+  page.setDefaultTimeout(4000)
   const errors = []
   page.on("pageerror", e => errors.push(e.message))
   page.on("console", e => { if (e.type() === "error") errors.push(e.text()) })
@@ -218,12 +219,80 @@ test("Chrome editing interactions", async t => {
   await page.locator(".cm-lp-link").click({ modifiers: ["ControlOrMeta"] })
   assert.deepEqual(await page.evaluate(() => events), ["https://example.org"])
   await page.locator(".cm-lp-strong").click()
-  assert.equal(await rows.last().textContent(), "**bold** and em site")
+  await page.waitForFunction(() => document.querySelector(".cm-line:last-child")?.textContent === "**bold** and em site")
   await page.evaluate(() => window.source())
   assert.equal(await rows.last().textContent(), "**bold** and _em_ [site](https://example.org)")
   await mount("", { autoPair: false })
   await key.type("[")
   assert.equal(await read(), "[")
+  await t.test("a mouse selection uses the original layout until release and includes complete delimiters", async () => {
+    const selection = () => page.evaluate(() => {
+      const { anchor, head } = view.state.selection.main
+      return [anchor, head]
+    })
+    for (const [markdown, cls] of [
+      ["**strong**", "strong"], ["~~strike~~", "strike"], ["***triple***", "strong"],
+      ["==🟢lime==", "highlight"], ["`code`", "code"],
+    ]) {
+      const doc = "x\n\na " + markdown + " tail\n\ny"
+      await mount(doc)
+      const mark = page.locator(".cm-lp-" + cls)
+      await mark.dblclick()
+      await page.waitForFunction(() => !!view.contentDOM.querySelector(".cm-lp-mark"))
+      assert.deepEqual(await selection(), [5, 5 + markdown.length], markdown)
+      await mark.click({ clickCount: 3 })
+      assert.deepEqual(await selection(), [3, doc.indexOf("\n\ny")])
+      assert.equal(await read(), doc)
+    }
+    await mount("x\n\n# Heading\n\ny")
+    await page.locator(".cm-lp-heading").dblclick()
+    await page.waitForFunction(() => document.querySelector(".cm-lp-h1")?.textContent === "# Heading")
+    assert.deepEqual(await selection(), [5, 12])
+    await mount("x\n\na **strong** end\n\ny")
+    const row = page.locator(".cm-line").nth(2)
+    const word = await row.locator(".cm-lp-strong").boundingBox()
+    const { mouse } = page
+    await mouse.move(word.x + word.width / 2, word.y + word.height / 2)
+    await mouse.down()
+    await mouse.move(word.x + word.width / 2 + 32, word.y + word.height / 2, { steps: 6 })
+    assert.equal(await row.textContent(), "a strong end")
+    await mouse.up()
+    await page.waitForFunction(() => !!view.contentDOM.querySelector(".cm-lp-mark"))
+    const [anchor, head] = await selection()
+    assert.ok(anchor > 6 && head >= 15)
+    assert.equal(await row.textContent(), "a **strong** end")
+    await mount("x\n\n**word**")
+    await page.locator(".cm-lp-strong").dblclick()
+    await key.type("z")
+    assert.equal(await read(), "x\n\n**z**")
+    await mount("fresh")
+    assert.equal(await read(), "fresh")
+  })
+
+  await t.test("preview links open on plain and middle clicks, raw links and modifiers allow editing", async () => {
+    const doc = "x\n\n[site](https://example.org) #test"
+    await mount(doc)
+    const link = page.locator(".cm-lp-link")
+    const events = () => page.evaluate(() => window.events)
+    await link.click()
+    assert.equal(await page.evaluate(() => view.state.selection.main.head), 0)
+    await link.click({ button: "middle" })
+    assert.deepEqual(await events(), ["https://example.org", "https://example.org"])
+    await link.click({ modifiers: ["Shift"] })
+    await page.waitForFunction(() => !!view.contentDOM.querySelector("[data-lp-editing]"))
+    await link.click()
+    assert.equal((await events()).length, 2)
+    await page.locator(".cm-lp-tag").click()
+    assert.equal((await events()).at(-1), "test")
+    await page.evaluate(() => source())
+    const point = await page.evaluate(() => view.coordsAtPos(6))
+    await key.down("ControlOrMeta")
+    await page.mouse.click(point.left, (point.top + point.bottom) / 2)
+    await key.up("ControlOrMeta")
+    assert.equal((await events()).at(-1), "https://example.org")
+    assert.equal(await read(), doc)
+  })
+
   await t.test("reference note layout and marker reveal", async () => {
     const doc = await readFile(new URL("./fixtures/Compare.md", import.meta.url), "utf8")
     await page.setViewportSize({ width: 700, height: 800 })
@@ -253,9 +322,11 @@ test("Chrome editing interactions", async t => {
     const heading = rows.nth(2)
     const before = await heading.boundingBox()
     await heading.locator(".cm-lp-heading").click()
+    await page.waitForFunction(() => document.querySelector(".cm-lp-h1")?.textContent.startsWith("# Heading"))
     assert.ok((await heading.textContent()).startsWith("# Heading"))
     assert.equal((await heading.boundingBox()).height, before.height)
     await rows.nth(4).locator(".cm-lp-strong").click()
+    await page.waitForFunction(() => document.querySelectorAll(".cm-line")[4]?.textContent.includes("**bold**"))
     assert.equal(await rows.nth(4).textContent(), "Normal **bold** and italic then strike and color.")
     await rows.nth(7).click()
     assert.equal(await page.locator(".cm-lp-task:checked").count(), 2)

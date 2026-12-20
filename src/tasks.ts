@@ -1,5 +1,5 @@
 import { Decoration, WidgetType, EditorView } from "@codemirror/view"
-import type { PreviewFeature } from "./index.js"
+import { previewSelection, type PreviewFeature } from "./index.js"
 
 class Checkbox extends WidgetType {
   constructor(readonly checked: boolean, readonly readOnly: boolean, readonly size: number) {
@@ -64,7 +64,7 @@ export const tasks: PreviewFeature = {
       ranges.push(Decoration.mark({ class: "cm-lp-complete" }).range(ref.to, line.to))
     }
     const start = Math.max(line.from, ref.node.parent?.parent?.from ?? ref.from)
-    if (state.selection.ranges.some(r => r.from <= ref.to && r.to >= start)) {
+    if (previewSelection(state).ranges.some(r => r.from <= ref.to && r.to >= start)) {
       ranges.push(Decoration.mark({ class: "cm-lp-task-mark cm-lp-mark" }).range(ref.from, ref.to))
       return
     }

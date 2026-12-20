@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common"
 import { syntaxTree } from "@codemirror/language"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import type { PreviewFeature } from "./index.js"
+import { previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
 
 function insideList(node: SyntaxNode) {
@@ -81,7 +81,7 @@ export const blocks: PreviewFeature = {
       ranges.push(quote.range(from, to))
     } else if (name === "QuoteMark" || name === "HorizontalRule") {
       const line = state.doc.lineAt(from)
-      if (state.selection.ranges.some(r => r.from <= line.to && r.to >= line.from)) {
+      if (previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)) {
         if (name === "QuoteMark") ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(from, to))
         return
       }

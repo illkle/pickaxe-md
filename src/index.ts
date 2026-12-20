@@ -1,6 +1,6 @@
 import { syntaxTree } from "@codemirror/language"
 import { EditorSelection, EditorState, Facet, StateEffect, StateField, type Extension, type Line, type Range, type SelectionRange } from "@codemirror/state"
-import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view"
+import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view"
 import type { SyntaxNodeRef, Tree } from "@lezer/common"
 
 export type PreviewMode = "live" | "source"
@@ -33,11 +33,85 @@ export function previewMode(state: EditorState): PreviewMode {
   return state.field(mode)
 }
 
+// Keep geometry stable under the pointer. The real selection continues
+// to update synchronously for copying, typing, undo and host callbacks.
+const finishGesture = StateEffect.define<null>()
+const held = StateField.define<EditorSelection | null>({
+  create: () => null,
+  update(value, tr) {
+    if (tr.docChanged || tr.reconfigured || tr.effects.some(e => e.is(finishGesture) || e.is(setPreviewMode))) return null
+    if (!tr.selection) return value
+    return tr.isUserEvent("select.pointer") ? value ?? tr.startState.selection : null
+  },
+})
+
+/** Selection to use for preview visibility during a mouse gesture. */
+export function previewSelection(state: EditorState) {
+  return state.field(held, false) ?? state.selection
+}
+
+const gestures = ViewPlugin.fromClass(class {
+  private listeners?: AbortController
+  private timer?: number
+  private win: Window & typeof globalThis
+  constructor(readonly view: EditorView) {
+    this.win = view.dom.ownerDocument.defaultView!
+  }
+  start() {
+    this.destroy()
+    const listeners = this.listeners = new this.win.AbortController()
+    const options = { signal: listeners.signal, capture: true }
+    const end = () => {
+      listeners.abort()
+      this.listeners = undefined
+      this.schedule()
+    }
+    for (const event of ["mouseup", "dragend", "pointercancel"]) this.win.addEventListener(event, end, options)
+    this.win.addEventListener("blur", end, { signal: listeners.signal })
+    this.win.addEventListener("mousemove", e => { if (!e.buttons) end() }, options)
+  }
+  schedule() {
+    this.win.clearTimeout(this.timer)
+    if (this.view.state.field(held)) this.timer = this.win.setTimeout(() => {
+      if (this.view.state.field(held)) this.view.dispatch({ effects: finishGesture.of(null) })
+    }, 50)
+  }
+  update(update: ViewUpdate) {
+    if (!this.listeners && update.selectionSet) this.schedule()
+  }
+  destroy() {
+    this.listeners?.abort()
+    this.win.clearTimeout(this.timer)
+  }
+}, { eventHandlers: { mousedown(event) { if (event.button === 0) this.start() } } })
+
+const selectLines = EditorView.mouseSelectionStyle.of((view, event) => {
+  if (event.detail !== 3 || event.button) return null
+  const pos = view.posAtCoords(event)
+  if (pos == null) return null
+  let start = pos, initial = view.state.selection
+  return {
+    get(current, extend, multiple) {
+      const end = view.posAtCoords(current)
+      if (end == null) return initial
+      const anchor = extend ? initial.main.anchor : start
+      const a = view.state.doc.lineAt(anchor), b = view.state.doc.lineAt(end)
+      const line = end < anchor ? EditorSelection.range(a.to, b.from) : EditorSelection.range(a.from, b.to)
+      return multiple ? initial.addRange(line) : EditorSelection.create([line])
+    },
+    update({ changes }) {
+      initial = initial.map(changes)
+      start = changes.mapPos(start)
+    },
+  }
+})
+
 function render(view: EditorView, features: readonly PreviewFeature[]) {
   const { state } = view
   if (previewMode(state) === "source") return Decoration.none
 
-  const active = state.selection.ranges.map(range => ({
+  const selection = previewSelection(state)
+  const active = selection.ranges.map(range => ({
     from: state.doc.lineAt(range.from).from,
     to: state.doc.lineAt(range.to).to,
   }))
@@ -72,7 +146,7 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
         // A node spanning multiple visible fragments needs only one decoration.
         if (node.from <= previousEnd) return
         const onLine = active.some(line => line.from < node.to && node.from <= line.to)
-        const inSpan = onLine && state.selection.ranges.some(r => r.from <= node.to && node.from <= r.to)
+        const inSpan = onLine && selection.ranges.some(r => r.from <= node.to && node.from <= r.to)
         for (const feature of features) {
           if (feature.reveal === "span" ? inSpan : feature.reveal !== "never" && onLine) continue
           feature.decorate(node, state, ranges)
@@ -90,11 +164,14 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
 function visualRange(state: EditorState, marks: DecorationSet, range: SelectionRange) {
   const line = state.doc.lineAt(range.from)
   let { from, to } = range
+  let sharedEnd = false
   const whole = range.empty || line.to < to
   const pending = new Set([range.from, range.to])
   for (const point of pending) {
     marks.between(point, point, (left, right, { spec }) => {
       if (spec.previewHeading && range.empty && !(spec.trailing && range.goalColumn != null)) return
+      if (spec.previewHeading && !spec.trailing && range.from === right && range.to <= line.to) return
+      if (spec.trailing && !range.empty && range.to === right) return
       if (spec.previewPrefix || spec.previewHeading) {
         if (from >= left && from <= right) from = left
         if (to >= left && to <= right) to = left
@@ -105,7 +182,10 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
       const includesText = whole || (from <= pair.start && to >= pair.end)
       if (from >= pair.from && from <= pair.start) from = includesText ? pair.from : pair.start
       else if (from >= pair.end && from <= pair.to) from = pair.to
-      if (to >= pair.end && to <= pair.to) to = includesText ? pair.to : pair.end
+      if (to >= pair.end && to <= pair.to) {
+        to = includesText ? pair.to : pair.end
+        if (!includesText && range.to < pair.end) sharedEnd = true
+      }
       else if (to >= pair.from && to <= pair.start) to = pair.from
     })
     // Consecutive pairs such as ***bold*** share one visible boundary.
@@ -113,6 +193,9 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
     pending.add(from)
     pending.add(to)
   }
+  // When two pairs close together the visible boundary is before both
+  // delimiters, unless the selection covers the enclosing text as well.
+  if (sharedEnd) to = range.to
   if (from > to || (from === range.from && to === range.to)) return range
   return range.anchor > range.head ? EditorSelection.range(to, from) : EditorSelection.range(from, to)
 }
@@ -132,7 +215,7 @@ export function livePreview(options: {
     }
     update(update: ViewUpdate) {
       const { state, startState } = update
-      if (update.docChanged || update.viewportChanged || update.selectionSet ||
+      if (update.docChanged || update.viewportChanged || previewSelection(state) !== previewSelection(startState) ||
           syntaxTree(state) !== syntaxTree(startState) ||
           previewMode(state) !== previewMode(startState) ||
           state.readOnly !== startState.readOnly) {
@@ -144,11 +227,14 @@ export function livePreview(options: {
 
   return [
     mode.init(() => options.mode ?? "live"),
+    held, gestures, selectLines,
     EditorState.transactionFilter.of(tr => {
-      if (!tr.selection || tr.docChanged || !tr.isUserEvent("select") || tr.isUserEvent("select.pointer")) return tr
+      if (tr.docChanged) return tr
+      const release = tr.effects.some(e => e.is(finishGesture))
+      if (!release && (!tr.selection || !tr.isUserEvent("select") || tr.isUserEvent("select.pointer"))) return tr
       const marks = visible.get(tr.startState)
       if (!marks?.size) return tr
-      const { selection } = tr
+      const selection = tr.newSelection
       const ranges = selection.ranges.map(r => visualRange(tr.startState, marks, r))
       if (ranges.every((r, i) => r === selection.ranges[i])) return tr
       return [tr, { selection: EditorSelection.create(ranges, selection.mainIndex) }]

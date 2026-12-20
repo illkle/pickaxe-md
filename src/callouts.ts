@@ -1,3 +1,4 @@
+import { previewSelection } from "./index.js"
 import { Text, StateEffect, StateField, type EditorState } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
@@ -83,7 +84,7 @@ class TitleEnd extends WidgetType {
     edit.textContent = "</>"
     edit.onclick = event => {
       event.stopPropagation()
-      view.dispatch({ selection: { anchor: this.from, head: this.to }, scrollIntoView: true })
+      view.dispatch({ selection: { anchor: this.to, head: this.from }, scrollIntoView: true })
       view.focus()
     }
     end.append(edit)
@@ -117,7 +118,7 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
     outer = parent
     depth++
   }
-  if (state.selection.ranges.some(r => r.from <= outer.to && r.to >= outer.from)) {
+  if (previewSelection(state).ranges.some(r => r.from <= outer.to && r.to >= outer.from)) {
     ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(start, end))
     return
   }

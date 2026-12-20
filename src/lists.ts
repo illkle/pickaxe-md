@@ -3,7 +3,7 @@ import type { EditorState, Line } from "@codemirror/state"
 import type { Command, KeyBinding } from "@codemirror/view"
 import { countColumn, EditorSelection } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import { previewMode, type PreviewFeature } from "./index.js"
+import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
 
 class Bullet extends WidgetType {
@@ -47,7 +47,7 @@ export const lists: PreviewFeature = {
     const next = marker.nextSibling
     const task = next?.name === "Task" && next.from <= line.to
     const end = task ? next.firstChild?.to ?? ref.to : ref.to
-    const active = state.selection.ranges.some(r => r.from <= end && r.to >= ref.from)
+    const active = previewSelection(state).ranges.some(r => r.from <= end && r.to >= ref.from)
     const ordered = marker.parent?.parent?.name === "OrderedList"
     if (!prefix.trim()) {
       const indent = countColumn(prefix, state.tabSize)

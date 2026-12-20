@@ -1,3 +1,4 @@
+import { previewSelection } from "./index.js"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
 
@@ -139,7 +140,7 @@ export function images(resolve: ImageResolver): CoreFeature {
       }
       const size = /(?:^|\|)(\d{1,5})(?:x(\d{1,5}))?$/.exec(alt)
       if (size) alt = alt.slice(0, size.index)
-      const active = state.selection.ranges.some(r => r.from <= n.to && r.to >= n.from)
+      const active = previewSelection(state).ranges.some(r => r.from <= n.to && r.to >= n.from)
       const widget = new Picture(path, alt || path, Number(size?.[1] || 0), Number(size?.[2] || 0),
         resolve, offset - (active ? n.to - n.from : 0), active)
       ranges.push(active ? Decoration.widget({ widget, side: 1 }).range(n.to) : Decoration.replace({ widget }).range(n.from, n.to))

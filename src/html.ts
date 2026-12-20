@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import { htmlPaste, pasteSupport } from "./paste.js"
-import { literalRanges } from "./index.js"
+import { literalRanges, previewSelection } from "./index.js"
 import { Prec, type EditorState } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import createDOMPurify from "dompurify"
@@ -18,41 +18,42 @@ function clean(doc: Document, html: string, paste = false) {
   })
 }
 
-class HtmlBlock extends WidgetType {
-  constructor(readonly raw: string) { super() }
-  eq(other: HtmlBlock) { return this.raw === other.raw }
+const cancelClick = new WeakMap<HTMLElement, () => void>()
+
+class HTMLPreview extends WidgetType {
+  constructor(readonly raw: string, readonly block: boolean) { super() }
+  eq(other: HTMLPreview) { return this.raw === other.raw && this.block === other.block }
   toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument
-    const box = doc.createElement("div")
-    box.className = "cm-lp-html"
-    box.style.marginInline = "6px 2px"
+    const doc = view.dom.ownerDocument, win = doc.defaultView!
+    const box = doc.createElement(this.block ? "div" : "span")
+    box.className = this.block ? "cm-lp-html" : "cm-lp-html-inline"
+    box.tabIndex = -1
+    if (this.block) box.style.marginInline = "6px 2px"
     const fragment = clean(doc, this.raw)
     if (fragment?.childNodes.length) box.append(fragment)
     else box.textContent = this.raw
+
+    // A second click or a drag selects rendered text. Give that gesture
+    // priority over switching the whole element back to its Markdown.
+    let timer: number | undefined
+    const cancel = () => win.clearTimeout(timer)
+    cancelClick.set(box, cancel)
+    box.onmousedown = cancel
     box.onclick = event => {
+      if (event.detail > 1 || event.shiftKey || event.defaultPrevented || (event.target as Element).closest("summary")) return
       const selection = doc.getSelection()
-      if ((event.target as Element).closest("summary") || (selection && !selection.isCollapsed && box.contains(selection.anchorNode))) return
-      const from = view.posAtDOM(box)
-      view.dispatch({ selection: { anchor: from, head: from + this.raw.length }, scrollIntoView: true })
-      view.focus()
+      if (selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode))) return
+      const { doc: source, selection: before } = view.state
+      timer = win.setTimeout(() => {
+        if (!box.isConnected || source !== view.state.doc || before !== view.state.selection) return
+        const from = view.posAtDOM(box)
+        view.focus()
+        view.dispatch({ selection: { anchor: from + this.raw.length, head: from }, scrollIntoView: true })
+      }, 150)
     }
     return box
   }
-}
-
-class InlineHTML extends WidgetType {
-  constructor(readonly raw: string) { super() }
-  eq(other: InlineHTML) { return this.raw === other.raw }
-  toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument
-    const box = doc.createElement("span")
-    box.className = "cm-lp-html-inline"
-    box.tabIndex = -1
-    const fragment = clean(doc, this.raw)
-    if (fragment?.childNodes.length) box.append(fragment)
-    else box.textContent = this.raw
-    return box
-  }
+  destroy(dom: HTMLElement) { cancelClick.get(dom)?.() }
 }
 
 const inlineTags = new Set("a span strong b em i u del s mark sub sup small code kbd br".split(" "))
@@ -90,12 +91,12 @@ function inlineSpans(state: EditorState) {
 /** Render complete host-approved blocks and inline elements with no active attributes. */
 export function htmlBlocks(allow: (raw: string) => boolean) {
   const blocks = previewBlocks("HTMLBlock", (node, state, ranges) => {
-    if (state.selection.ranges.some(r => r.from <= node.to && r.to >= node.from)) return
+    if (previewSelection(state).ranges.some(r => r.from <= node.to && r.to >= node.from)) return
     const raw = state.doc.sliceString(node.from, node.to)
     const start = /^<([a-z][\w-]*)\b/i.exec(raw)
     if (!start || !tags.includes(start[1].toLowerCase()) ||
         !new RegExp("</" + start[1] + ">\\s*$", "i").test(raw) || !allow(raw)) return
-    ranges.push(Decoration.replace({ widget: new HtmlBlock(raw), renderedLine: true, block: true }).range(node.from, node.to))
+    ranges.push(Decoration.replace({ widget: new HTMLPreview(raw, true), renderedLine: true, block: true }).range(node.from, node.to))
   })
   const cache = new WeakMap<Tree, Map<number, number>>()
   const inline = previewBlocks("HTMLTag", (node, state, ranges) => {
@@ -105,9 +106,9 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     const { from } = node, to = spans.get(from)
     if (to == null) return
     const raw = state.doc.sliceString(from, to)
-    const editing = state.selection.ranges.some(r => r.from <= to && r.to >= from)
+    const editing = previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
     const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
-      Decoration.replace({ widget: new InlineHTML(raw) })
+      Decoration.replace({ widget: new HTMLPreview(raw, false) })
     ranges.push(presentation.range(from, to))
   })
   return [blocks, inline, literalRanges.from(inline, value => value.decorations)]

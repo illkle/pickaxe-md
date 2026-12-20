@@ -1,7 +1,7 @@
 import { classHighlighter, highlightTree } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
-import type { PreviewFeature } from "./index.js"
+import { previewSelection, type PreviewFeature } from "./index.js"
 
 const languages = new Map(Object.entries({
   js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", typescript: "TypeScript",
@@ -61,7 +61,7 @@ export const codeBlocks: PreviewFeature = {
       const marks = n.getChildren("CodeMark")
       const mark = marks.find(m => m.from >= line.from && m.to <= line.to)
       const block = n
-      const hide = mark && !state.selection.ranges.some(r => r.from <= block.to && r.to >= block.from)
+      const hide = mark && !previewSelection(state).ranges.some(r => r.from <= block.to && r.to >= block.from)
       const label = hide && mark === marks[0]
       const classes = "cm-lp-code-line" + (mark ? " cm-lp-fence" : "") + (label ? " cm-lp-language" : "") +
         (n.from >= line.from ? " cm-lp-code-start" : "") + (n.to <= line.to ? " cm-lp-code-end" : "")
