@@ -1,6 +1,8 @@
 import type { SyntaxNode } from "@lezer/common"
+import { syntaxTree } from "@codemirror/language"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { PreviewFeature } from "./index.js"
+import { renderedLine } from "./markers.js"
 
 function insideList(node: SyntaxNode) {
   for (let n = node.parent; n; n = n.parent) {
@@ -22,18 +24,22 @@ class Rule extends WidgetType {
 
 const divider = Decoration.replace({ widget: new Rule() })
 const quote = Decoration.mark({ class: "cm-lp-quote" })
-const marker = Decoration.replace({})
+// Keep the marker's native advance so a click or an arrow can land on either
+// side of '>' even while it is transparent.
+const marker = Decoration.mark({ class: "cm-lp-quote-hidden" })
 const comment = Decoration.mark({ class: "cm-lp-comment" })
 
 export const blocks: PreviewFeature = {
   reveal: "never",
-  theme: EditorView.baseTheme({
+  theme: [renderedLine.of((state, line) =>
+    syntaxTree(state).resolve(line.from, 1).name === "HorizontalRule"), EditorView.baseTheme({
     ".cm-lp-rule": {
       display: "inline-block", width: "100%", borderTop: "2px solid var(--cm-lp-border, #8885)", verticalAlign: "middle",
     },
     ".cm-lp-quote": { color: "var(--cm-lp-quote-color, inherit)" },
-    ".cm-line.cm-lp-quote-row": { position: "relative" },
-    ".cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInlineStart: "calc(6px + var(--cm-lp-inset))" },
+    ".cm-line.cm-lp-quote-row": { position: "relative", paddingInlineStart: "calc(6px + var(--cm-lp-inset))" },
+    ".cm-lp-quote-prefix": { textIndent: "calc(-1 * var(--cm-lp-inset))" },
+    ".cm-lp-quote-hidden": { color: "transparent" },
     ".cm-lp-quote-row::after": {
       content: '""', position: "absolute", insetBlock: "0", insetInlineStart: "6px",
       width: "var(--cm-lp-inset)", pointerEvents: "none",
@@ -42,7 +48,7 @@ export const blocks: PreviewFeature = {
     ".cm-lp-quote-row:dir(rtl)::after": { transform: "scaleX(-1)" },
     ".cm-lp-quote-marker": { color: "transparent", borderInlineStart: "2px solid var(--cm-lp-interactive, #8b5cf6)" },
     ".cm-lp-comment": { opacity: "0.6" },
-  }),
+  })],
   // A logical line can wrap or continue a quote without another explicit marker.
   decorateLine(line, tree, ranges, active) {
     let depth = 0
@@ -52,7 +58,7 @@ export const blocks: PreviewFeature = {
     }
     if (depth && line.length) {
       ranges.push(Decoration.line({ attributes: {
-        class: active && /^\s*>/.test(line.text) ? "cm-lp-quote-row cm-lp-quote-editing" : "cm-lp-quote-row",
+        class: "cm-lp-quote-row" + (/^\s*>/.test(line.text) ? " cm-lp-quote-prefix" + (active ? " cm-lp-quote-editing" : "") : ""),
         style: `--cm-lp-inset:${depth * 0.875}em`,
       } }).range(line.from))
     }
@@ -74,8 +80,7 @@ export const blocks: PreviewFeature = {
         return
       }
       if (!insideList(node.node)) {
-        const space = /[ \t]/.test(state.doc.sliceString(to, to + 1))
-        ranges.push(marker.range(from, to + (space ? 1 : 0)))
+        ranges.push(marker.range(from, to))
       } else {
         ranges.push(Decoration.mark({ class: "cm-lp-quote-marker" }).range(from, to))
       }

@@ -1,12 +1,11 @@
 import { Decoration, EditorView } from "@codemirror/view"
 import type { PreviewFeature } from "./index.js"
+import { conceal, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
   onOpenLink?: (url: string, view: EditorView) => void
   onTagClick?: (tag: string, view: EditorView) => void
 }
-
-const hidden = Decoration.replace({})
 
 /** The host decides whether to navigate or search. No URL is loaded by the extension. */
 export function links(options: LinkOptions = {}): PreviewFeature {
@@ -15,7 +14,8 @@ export function links(options: LinkOptions = {}): PreviewFeature {
     theme: [
       EditorView.baseTheme({
         ".cm-lp-link": { color: "var(--cm-lp-accent, #7d68d6)", textDecoration: "underline" },
-        ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "#8472cc22", borderRadius: "1em", padding: ".18em .6em", fontSize: ".9em" },
+        ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "color-mix(in srgb, var(--cm-lp-interactive,#8a5cf5) 10%, transparent)",
+          borderRadius: "1em", padding: ".25em .65em", fontSize: ".875em" },
       }),
       EditorView.domEventHandlers({
         mousedown(event, view) {
@@ -52,12 +52,13 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       if (!url || !left || !right || left.to >= right.from) return
       const value = destination(state.doc.sliceString(url.from, url.to), ref.name === "Autolink")
       if (!value) return
-      const active = state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)
-      const marker = active || state.doc.lineAt(right.from).to < ref.to
-        ? Decoration.mark({ class: "cm-lp-mark" }) : hidden
+      const active = touchesInline(ref, state)
       const mark = linkMark(value, !active && ref.name === "Link")
-      ranges.push(marker.range(left.from, left.to), mark.range(left.to, right.from),
-                  marker.range(right.from, ref.to))
+      ranges.push(mark.range(left.to, right.from))
+      if (active || state.doc.lineAt(right.from).to < ref.to) {
+        const marker = Decoration.mark({ class: "cm-lp-mark" })
+        ranges.push(marker.range(left.from, left.to), marker.range(right.from, ref.to))
+      } else conceal(ranges, left.from, left.to, right.from, ref.to)
     },
   }
 }

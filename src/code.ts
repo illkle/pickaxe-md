@@ -39,7 +39,7 @@ export const codeBlocks: PreviewFeature = {
   theme: EditorView.baseTheme({
     ".cm-line.cm-lp-code-line": {
       fontFamily: "ui-monospace, monospace", fontSize: ".875em",
-      background: "light-dark(#f5f5f5,#232323)", paddingInline: "1.143em", marginInline: "6px 2px",
+      background: "light-dark(#fafafa,#232323)", paddingInline: "1.143em", marginInline: "6px 2px",
     },
     ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
     ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },

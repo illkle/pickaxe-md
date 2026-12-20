@@ -1,6 +1,8 @@
 import { keymap } from "@codemirror/view"
 import type { MarkdownExtension } from "@lezer/markdown"
-import { markdown, insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown"
+import { indentUnit } from "@codemirror/language"
+import { orderedLists } from "./list-editing.js"
+import { markdown } from "@codemirror/lang-markdown"
 import { Prec, type Extension } from "@codemirror/state"
 import { appearance, type Appearance } from "./appearance.js"
 import { blocks } from "./blocks.js"
@@ -10,7 +12,7 @@ import { livePreview, type PreviewMode, type PreviewFeature } from "./index.js"
 import { inline } from "./inline.js"
 import { inlineEditor } from "./inline-editor.js"
 import { links, type LinkOptions } from "./links.js"
-import { lists, listKeys } from "./lists.js"
+import { lists, listKeys, listMovement } from "./lists.js"
 import { coreSyntax } from "./syntax.js"
 import { tasks } from "./tasks.js"
 
@@ -37,13 +39,11 @@ export interface CoreOptions extends EditorOptions, LinkOptions {
 export function core(options: CoreOptions = {}): Extension {
   const extra = options.features ?? []
   const syntax = extra.map(feature => feature.syntax ?? [])
-  const parser = markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: options.shortcuts !== false })
+  const parser = markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: false })
   const externalLinks = links(options)
   let nested: Extension | undefined
   return [
-    options.shortcuts === false ? [] : Prec.high(keymap.of([
-      ...listKeys, { key: "Enter", run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
-    ])),
+    options.shortcuts === false ? [] : [Prec.high(keymap.of(listKeys)), indentUnit.of("\t"), orderedLists],
     parser,
     livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode }),
     inlineEditor.of(() => nested ??= [
@@ -52,6 +52,7 @@ export function core(options: CoreOptions = {}): Extension {
       editorOptions({ ...options, indentationGuides: false, lineNumbers: false, readableLineLength: 0 }),
     ]),
     options.appearance === false ? [] : appearance(options.appearance ?? "auto"),
+    options.shortcuts === false ? [] : keymap.of(listMovement),
     editorOptions({ readableLineLength: options.appearance === false ? undefined : 80, ...options }),
   ]
 }

@@ -123,13 +123,22 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
   }
   if (foldedParent) return
   const hidden = open === false
+  // Each box supplies its own inset. Remove one quote level per box while
+  // leaving any ordinary blockquote inside its body alone.
+  const last = hidden ? line.number : state.doc.lineAt(node.to).number
+  const prefix = new RegExp("^((?:[ \\t]*> ?){" + (depth - 1) + "})[ \\t]*> ?")
+  for (let i = line.number; i <= last; i++) {
+    const row = state.doc.line(i)
+    const mark = prefix.exec(row.text)
+    if (mark) ranges.push(Decoration.replace({}).range(row.from + mark[1].length, row.from + mark[0].length))
+  }
   wrappers.push(BlockWrapper.create({ tagName: "div", rank: Math.max(0, 100 - depth), attributes: {
     class: "cm-lp-callout-box", style: "--lp-tint:" + color,
   } }).range(line.from, hidden ? line.to : node.to))
   ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
   ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
     Decoration.widget({ widget: new TitleEnd(outer.from, outer.to, depth === 1, open), side: -1 }).range(line.to))
-  if (hidden && line.to < node.to) ranges.push(Decoration.replace({}).range(line.to, node.to))
+  if (hidden && line.to < node.to) ranges.push(Decoration.replace({ renderedLine: true }).range(line.to, node.to))
 })
 
 const toggleTitle = EditorView.domEventHandlers({
@@ -156,7 +165,7 @@ export const callouts = [expanded, display, toggleTitle, EditorView.baseTheme({
   },
   ".cm-lp-callout-box:has(> :nth-child(2))": { paddingBlockEnd: "1.75em" },
   ".cm-lp-callout-box > .cm-lp-callout-box": { marginBlockStart: "1em" },
-  ".cm-lp-callout-box > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0" },
+  ".cm-lp-callout-box > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0", textIndent: "0" },
   ".cm-lp-callout-box .cm-lp-quote-row::after": { display: "none" },
   ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".65625em" },
   ".cm-lp-callout-title + .cm-line": { paddingBlockStart: ".25em" },

@@ -65,12 +65,12 @@ const syntax: MarkdownConfig = {
       return true
     },
   }, {
-    // Reuse the Task and TaskMarker node types, including for non-BMP status symbols.
+    // The marker needs one UTF-16 code unit and a separating space or tab.
     name: "TaskStatus",
     before: "TaskList",
     leaf(cx, leaf) {
       if (cx.parentType().name !== "ListItem") return null
-      const marker = /^\[.\](?=[ \t]|$)/u.exec(leaf.content)
+      const marker = /^\[.\](?=[ \t])/.exec(leaf.content)
       if (!marker) return null
       const size = marker[0].length
       return {

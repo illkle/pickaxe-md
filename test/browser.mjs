@@ -32,23 +32,49 @@ test("Chrome editing interactions", async t => {
   const read = () => page.evaluate(() => view.state.sliceDoc())
   const cursors = () => page.evaluate(() => view.state.selection.ranges.length)
   const key = page.keyboard
-  for (const [typed, expected] of [["(", "()"], ['"', '""'], ["[", "[]"], ["**bold", "**bold**"],
-    ["*em", "*em*"], ["* list", "* list"], ["%%note%%", "%%note%%"], ["==mark==", "==mark=="], ["~~gone", "~~gone~~"], ["==mark", "==mark=="], ["`code", "`code`"]]) {
+  for (const [typed, expected] of [["(", "()"], ['"', '""'], ["[", "[]"], ["**bold", "**bold"],
+    ["*em", "*em*"], ["* list", "* list*"], ["%%note%%", "%%note%%"], ["==mark==", "==mark=="], ["~~gone", "~~gone"], ["==mark", "==mark"], ["`code", "`code`"]]) {
     await mount()
     await key.type(typed)
     assert.equal(await read(), expected, typed)
   }
-  for (const delimiter of ["*", "==", "~~", "`"]) {
+  for (const delimiter of ["*", "==", "~~", "%%", "**", "`"]) {
     await mount()
     await key.type(delimiter)
     await key.press("Backspace")
-    assert.equal(await read(), "", delimiter)
+    assert.equal(await read(), delimiter.slice(0, -1), delimiter)
   }
   for (const fence of ["```", "~~~"]) {
     await mount()
     await key.type(fence)
-    assert.equal(await read(), fence)
+    assert.equal(await read(), fence === "~~~" ? "~~~" : "```\n```")
   }
+  await t.test("reference pairing at each key, including fences and wrapping selections", async () => {
+    for (const [typed, steps] of [
+      ["**a**", ["**","**","**a","**a*","**a**"]],
+      ["_a_", ["__","_a_","_a_"]],
+      ["```js", ["``","``","```\n```","```j\n```","```js\n```"]],
+      ["==a==", ["=","==","==a","==a=","==a=="]],
+    ]) {
+      await mount()
+      for (let i = 0; i < typed.length; i++) {
+        await key.type(typed[i])
+        assert.deepEqual(await page.evaluate(() => [view.state.sliceDoc(), view.state.selection.main.head]), [steps[i],i+1])
+      }
+    }
+    for (const mark of ["*", "_", "=", "~", "%", "`"]) {
+      await mount("one")
+      await key.press("ControlOrMeta+a")
+      for (let i = 1; i <= 2; i++) {
+        await key.type(mark)
+        assert.equal(await read(), mark.repeat(i) + "one" + mark.repeat(i))
+      }
+    }
+    await mount("> ")
+    await key.press("End")
+    await key.type("```")
+    assert.equal(await read(), "> ```\n> ```")
+  })
   await mount("bold")
   await key.press("ControlOrMeta+a")
   await key.press("ControlOrMeta+b")
@@ -207,7 +233,7 @@ test("Chrome editing interactions", async t => {
     const scroller = page.locator(".cm-scroller")
     const style = (locator, prop) => locator.evaluate((el, prop) => getComputedStyle(el)[prop], prop)
     const background = () => style(page.locator(".cm-editor"), "backgroundColor")
-    assert.equal(await background(), "rgb(30, 30, 30)")
+    assert.equal(await background(), "rgb(28, 28, 28)")
     assert.equal(await style(scroller, "lineHeight"), "24px")
     // Centers relative to the first line of the same note in Obsidian 1.15.1 on macOS.
     const center = async locator => {
@@ -239,7 +265,7 @@ test("Chrome editing interactions", async t => {
     await page.evaluate(() => window.source())
     assert.deepEqual(await rows.allTextContents(), doc.split("\n"))
     await mount(doc, { appearance: "dark" })
-    assert.equal(await background(), "rgb(30, 30, 30)")
+    assert.equal(await background(), "rgb(28, 28, 28)")
     await mount(doc, { appearance: false })
     assert.equal(await background(), "rgba(0, 0, 0, 0)")
   })

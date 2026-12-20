@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language"
 import { Decoration, EditorView } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
+import { conceal } from "./markers.js"
 
 const definition = /^\[\^([^\]\s]+)\]:[ \t]*/
 export const footnotes: CoreFeature = {
@@ -42,9 +43,11 @@ export const footnotes: CoreFeature = {
   reveal: "never",
   theme: [
     EditorView.baseTheme({
-      ".cm-lp-note": { verticalAlign: "super", fontSize: ".8em", cursor: "pointer", lineHeight: "1" },
+      ".cm-lp-note": { verticalAlign: "text-top", fontSize: ".8em", cursor: "pointer" },
+      ".cm-lp-note[data-lp-note]": { color: "var(--cm-lp-muted,#888)" },
+      ".cm-lp-definition .cm-lp-note": { verticalAlign: "baseline", textDecoration: "underline" },
       ".cm-line.cm-lp-definition": { fontSize: ".875em" },
-      ".cm-lp-note-indent": { fontFamily: "ui-monospace, monospace", fontSize: ".94em" },
+      ".cm-lp-note-indent": { display: "inline-block", minWidth: "2.25em", textIndent: "0" },
       ".cm-lp-definition.cm-lp-continuation": { position: "relative" },
       ".cm-lp-continuation::before": { content: "''", position: "absolute", insetBlock: "0",
         insetInlineStart: "calc(6px + .94em)", width: "1px", background: "#8884", pointerEvents: "none" },
@@ -81,16 +84,18 @@ export const footnotes: CoreFeature = {
     }
     if (!["NoteLabel", "NoteRef", "InlineNote"].includes(n.name)) return
     const label = n.name === "NoteLabel"
-    const active = state.selection.ranges.some(r => r.from <= n.to && r.to >= n.from)
+    const end = label ? n.from + state.doc.sliceString(n.from, n.to).trimEnd().length : n.to
+    const active = state.selection.ranges.some(r => r.from <= end && r.to >= n.from)
     const attributes: Record<string, string> = {}
     if (n.name !== "InlineNote") {
       attributes["data-lp-note"] = state.sliceDoc(n.from, n.to).split("]")[0].slice(2)
       if (label) attributes["data-definition"] = "true"
     }
-    ranges.push(Decoration.mark({ class: "cm-lp-note", attributes }).range(n.from, n.to))
+    ranges.push(Decoration.mark({ class: "cm-lp-note", attributes }).range(n.from, end))
     if (label && !active) {
       const close = n.from + 2 + attributes["data-lp-note"].length
-      ranges.push(Decoration.replace({}).range(n.from, n.from + 2), Decoration.replace({}).range(close, close + 2))
+      conceal(ranges, n.from, n.from + 2, close, close)
+      ranges.push(Decoration.replace({ previewPrefix: true }).range(close, end))
     }
   },
 }

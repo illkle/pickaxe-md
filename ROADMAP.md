@@ -14,7 +14,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 1 | [Bold and italic][syntax] | ✅ Done | Both asterisk and underscore forms, including nested emphasis. |
 | 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. |
 | 1 | [Headings][syntax] | ✅ Done | Apply H1–H6 sizing from the first `#`. Keep empty markers visible and hide opening and closing hashes on inactive headings with text. |
-| 1 | [Escaped punctuation][syntax] | ✅ Done | Hide the escape backslash in preview and show it when the cursor touches the escape. |
+| 1 | [Escaped punctuation][syntax] | ✅ Done | Hide the escape backslash in preview and show it on active lines. |
 | 1 | [Strikethrough][syntax] | ✅ Done | Render text between paired `~~` markers with a line through it. |
 | 1 | [Horizontal rules][syntax] | ✅ Done | Replace parsed thematic breaks with dividers. List markers and Setext underlines stay distinct. |
 | 1 | [Editor display options][settings] | ✅ Done | Configure line numbers, readable width in characters, tab width, direction, and spellcheck. |
@@ -22,8 +22,8 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 2 | [Live Preview reveal][modes] | ✅ Done | Reveal markers for the selected inline spans while keeping adjacent formatting and task labels in preview. |
 | 2 | [Multiple cursors][cursors] | ✅ Done | Alt/Option-click to add cursors, Shift-Alt-drag for a rectangle, and Escape to simplify the selection. |
 | 2 | [Bulleted, numbered, and nested lists][syntax] | ✅ Done | Preview bullets and explicit numbers, keeping the original nesting. Editing commands are tracked separately. |
-| 2 | [Task list checkboxes][syntax] | ✅ Done | Toggle one Unicode status character. Space is unchecked. Non-space symbols are checked. Only `x` and `X` cross out the label. Undo restores the original marker. |
-| 2 | [Highlights][syntax] | ✅ Done | Render `==text==` with a default color or a red, orange, yellow, green, blue, or purple circle prefix. |
+| 2 | [Task list checkboxes][syntax] | ✅ Done | Recognize a single UTF-16 code unit between brackets followed by whitespace. Space is unchecked. Non-space symbols are checked. Only `x` and `X` cross out the label. Undo restores the original marker. |
+| 2 | [Highlights][syntax] | ✅ Done | Render `==text==` with a default color or a red, orange, yellow, green, blue, or purple circle or square prefix. |
 | 2 | [Inline and block comments][syntax] | ✅ Done | Keep `%%` comments visible and editable across blank lines. Render nested Markdown within the dimmed comment and keep the delimiters visible. |
 | 2 | [Blockquotes][syntax] | ✅ Done | Keep quote bars aligned across wrapped text, nesting, and continuation lines. Retain the bars when revealing markers on the active line. |
 | 2 | [Tags][tags] | ✅ Done | Recognize Unicode and nested tags, exclude numeric-only tags, and pass Ctrl/Cmd-clicks to the host. |
@@ -31,10 +31,10 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 2 | [Automatic pairing][settings] | ✅ Done | Pair brackets, quotes, and Markdown delimiters when typing or wrapping a selection. |
 | 2 | [Indentation guides][settings] | ✅ Done | Draw a vertical guide for each parent list level across wrapped lines. |
 | 2 | [Basic editing shortcuts][shortcuts] | ✅ Done | Use CodeMirror history, navigation and editing keymaps, bold and italic toggles, and native clipboard handling. Hosts can opt out. |
-| 3 | [Smart lists][settings] | ✅ Done | Enter continues bullets, numbers and tasks, or exits an empty item. Tab and Shift-Tab move list items and renumber consecutive siblings. |
+| 3 | [Smart lists][settings] | ✅ Done | Enter continues bullets, numbers, quotes and tasks or exits an empty item. Shift-Enter keeps label alignment. Tab and Shift-Tab move items with their descendants. Renumber affected siblings. |
 | 3 | [Heading and list folding][folding] | ✅ Done | Show arrows on hover and keep collapsed markers visible. Cross an ellipsis in one cursor step. Fold all levels and preserve nested folds when toggling a parent. Switching to Source expands folds. |
 | 3 | [Code blocks][syntax] | ✅ Done | Style fenced and indented blocks. Highlight tokens with a host-supplied language. Reveal both fences while editing the body and copy code from the language label. |
-| 3 | [Highlight color picker][syntax] | ✅ Done | Show the color swatch on cursor entry or hover over the default highlight markers. Change or remove just the color prefix with one undoable edit. |
+| 3 | [Highlight color picker][syntax] | ✅ Done | Open the color menu from the swatch at the start of an active highlight. Change or remove just the color prefix with one undoable edit. |
 | 3 | [Internal links and display text][links] | ✅ Done | Render wiki aliases and relative Markdown paths. Ctrl/Cmd-click delegates note navigation to the host. |
 | 3 | [Heading and block references][links] | ✅ Done | Resolve local heading chains and block IDs. Send the path, headings and block ID to the host for cross-note links. |
 | 3 | [Footnotes][syntax] | ✅ Done | Connect named and numeric references to definitions with indented continuations. Support inline notes and Ctrl/Cmd-click navigation. |
@@ -86,7 +86,9 @@ The [extended fixture](test/fixtures/Extended.md) uses [a local image](test/fixt
 
 Backspace at the end of a fold in Obsidian removed part of the hidden text during a manual test. In pickaxe-md the first Backspace or Delete toward a fold opens it without changing the source. The editor keeps existing table padding on focus and edits only the affected text. Obsidian realigned the entire sample table. The demo indexes its three drafts. Embedded files in cells appear as labels. Complex mixed list indentation, composed input and very large tables need more testing.
 
-Exact font rendering varies across platforms. The light palette, keyboard edge cases, and wrapped layouts still need direct comparison with Obsidian. The host chooses how to handle links and tags. Done tracks the behavior in the table. It does not imply a pixel-for-pixel match or identical behavior on every keyboard layout.
+A paired Chrome run also compared the editor from a local Obsidian 1.15.1 installation and the library, with identical Markdown and macOS keyboard events. All 1,428 single-key samples matched the resulting text, anchor and head. The independent browser tests keep representative cases, including Shift-Enter, deleting list markers, Option-arrow navigation and extending a selection through a collapsed callout. The reference renderer used in-memory test notes and a stub application host. The package and tests contain no Obsidian assets or code.
+
+Exact font rendering varies across platforms. Wrapped layouts and keyboard edge cases still need testing across operating systems. The host chooses how to handle links and tags. Done tracks the behavior in the table. It does not imply a pixel-for-pixel match or identical behavior on every keyboard layout.
 
 For new features, test incomplete input, keyboard access, IME composition, large documents, and behavior when an optional provider is unavailable. Check the packed ESM files and type declarations in a clean consumer.
 

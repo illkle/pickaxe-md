@@ -74,74 +74,55 @@ function toggleEmphasis(delimiter: "*" | "**") {
   }
 }
 
-// Extend CodeMirror's quote and bracket handling for doubled Markdown delimiters.
+const pairedCharacters = ["(", "[", "{", "'", '"', "*", "_", "`"]
+const autoPair = EditorState.languageData.of(() => [{ closeBrackets: { brackets: pairedCharacters } }])
+
+// CodeMirror tracks auto-inserted closers, including the second asterisk in
+// **. The third backtick starts a block and needs a separate closing line.
 const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
   const { state } = view
-  const main = state.selection.main
-  if (state.readOnly || view.compositionStarted || from !== main.from || to !== main.to ||
-      !/^[*_~=%`]$/.test(char)) return false
-  // Turning two auto-paired marks into a fence should leave exactly three.
-  if ((char === "`" || char === "~") && freshPair.has(state) &&
-      state.doc.lineAt(from).text.trim() === char.repeat(4)) {
-    view.dispatch({ changes: { from, to: from + 2, insert: char },
-      selection: { anchor: from + 1 }, userEvent: "input.type" })
-    return true
-  }
-  const doubled = "~=%".includes(char)
-  const { doc } = state
+  const { main, ranges } = state.selection
+  if (state.readOnly || view.compositionStarted || from !== main.from || to !== main.to || char.length !== 1) return false
+  const wrapOnly = "=~%$".includes(char)
+  if (wrapOnly ? ranges.some(r => r.empty) : !pairedCharacters.includes(char)) return false
+  let custom = false
   const changes = state.changeByRange(range => {
     const { from, to } = range
-    const before = doc.sliceString(Math.max(0, from - 2), from)
-    const after = doc.sliceString(to, to + 2)
-    const pair = doubled ? char + char : char
-    if (!range.empty) {
-      // A single keystroke already wrapped this selection in a double delimiter.
-      if (doubled && before === pair && after === pair) return { range }
-      return {
-        changes: [{ from, insert: pair }, { from: to, insert: pair }],
-        range: EditorSelection.range(range.anchor + pair.length, range.head + pair.length),
+    const literal = () => ({ changes: { from, to, insert: char }, range: EditorSelection.cursor(from + 1) })
+    const line = state.doc.lineAt(from)
+    const prefix = line.text.slice(0, from - line.from)
+    const triple = char === "`" && prefix.endsWith("``") && !prefix.endsWith("```")
+    const multiline = to > line.to
+    if (triple) {
+      custom = true
+      const match = /^([>\s]*)(?:[-+*] |\d+[.)] )?/.exec(prefix)!
+      const indent = match[1].padEnd(match[0].length)
+      const next = state.lineBreak + indent
+      if (range.empty) return { changes: { from, insert: char + next + char.repeat(3) }, range: EditorSelection.cursor(from + 1) }
+      const left = char + (from === line.to ? "" : next)
+      const right = (to === state.doc.lineAt(to).from ? "" : next) + char
+      const shift = state.toText(left).length
+      return { changes: [{ from, insert: left }, { from: to, insert: right }],
+        range: EditorSelection.range(range.anchor + shift, range.head + shift) }
+    }
+    if (!range.empty && (wrapOnly || multiline)) {
+      custom = true
+      if (!wrapOnly && char !== "`") {
+        const close = ")]}"[["(", "[", "{"].indexOf(char)] ?? char
+        return { changes: { from, to, insert: char + close }, range: EditorSelection.cursor(from + 1) }
       }
+      return { changes: [{ from, insert: char }, { from: to, insert: char }],
+        range: EditorSelection.range(range.anchor + 1, range.head + 1) }
     }
-    const literal = () => ({ changes: { from, insert: char }, range: EditorSelection.cursor(from + 1) })
-    if (before.endsWith("\\")) {
-      let start = from - 1
-      while (start > 0 && doc.sliceString(start - 1, start) === "\\") start--
-      if ((from - start) % 2) return literal()
-    }
-    const second = before.endsWith(char) && !before.endsWith(char + char)
-    if (after.startsWith(char)) {
-      // Only step over delimiters that close an existing Markdown span.
-      const node = syntaxTree(state).resolveInner(from, 1)
-      if (["EmphasisMark", "CodeMark", "StrikethroughMark", "HighlightMark"].includes(node.name) &&
-          node.parent?.lastChild?.from === node.from) return { range: EditorSelection.cursor(from + 1) }
-      if (node.name === "InlineComment" && from >= node.to - 2) return { range: EditorSelection.cursor(from + 1) }
-    }
-    for (let node = syntaxTree(state).resolveInner(from, -1); node.parent; node = node.parent) {
-      if (node.name === "FencedCode" || node.name === "CodeBlock" ||
-          (node.name === "InlineCode" && from < node.to)) return literal()
-    }
-    const startsWord = !/[\p{L}\p{N}]/u.test(before.slice(-1))
-    const canClose = !after || /^[\s.,;:!?)\]}]/.test(after) || (second && after.startsWith(char))
-    if ((!second && (doubled || !startsWord)) || !canClose) return literal()
-    return { changes: { from, insert: char + pair }, range: EditorSelection.cursor(from + 1) }
+    // Markdown punctuation next to a word, an escape or another mark stays
+    // literal. Let closeBrackets handle previously inserted matching closers.
+    const next = line.text[from - line.from]
+    if (range.empty && !["(", "[", "{"].includes(char) && next !== char &&
+        (/\S$/.test(prefix) || (next && /\S/.test(next)))) custom = true
+    return literal()
   })
+  if (!custom) return false
   view.dispatch(changes, { userEvent: "input.type", scrollIntoView: true })
-  const pair = doubled ? char + char : char
-  if (main.empty && state.selection.ranges.length === 1 &&
-      view.state.doc.length === doc.length + 1 + pair.length &&
-      view.state.doc.sliceString(from + 1 - pair.length, from + 1 + pair.length) === pair + pair) {
-    freshPair.set(view.state, pair)
-  }
-  return true
-})
-
-// Do not leave an extra asterisk when the user starts a bulleted list.
-const startBullet = EditorView.inputHandler.of((view, from, to, text) => {
-  const { state } = view
-  if (text !== " " || freshPair.get(state) !== "*" || from !== to ||
-      state.readOnly || view.compositionStarted || from !== state.doc.lineAt(from).to - 1 ||
-      !/^\s*\*\*$/.test(state.doc.lineAt(from).text)) return false
-  view.dispatch({ changes: { from, to: from + 1, insert: " " }, selection: { anchor: from + 1 }, userEvent: "input.type" })
   return true
 })
 
@@ -251,7 +232,7 @@ export function editorOptions(options: EditorOptions = {}): Extension {
     rectangularSelection({ eventFilter: e => e.button === 1 || e.altKey && e.shiftKey }),
     keymap.of([{ key: "Escape", run: simplifySelection }]),
   )
-  if (options.autoPair !== false) extensions.push(startBullet, markdownPairs, closeBrackets(), keymap.of([{ key: "Backspace", run: deleteFreshPair }, ...closeBracketsKeymap]))
+  if (options.autoPair !== false) extensions.push(autoPair, markdownPairs, closeBrackets(), keymap.of([{ key: "Backspace", run: deleteFreshPair }, ...closeBracketsKeymap]))
   if (options.shortcuts !== false) extensions.push(history(), keymap.of([
     { key: "Mod-b", run: toggleEmphasis("**") },
     { key: "Mod-i", run: toggleEmphasis("*") },

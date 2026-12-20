@@ -44,7 +44,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     const start = /^<([a-z][\w-]*)\b/i.exec(raw)
     if (!start || !tags.includes(start[1].toLowerCase()) ||
         !new RegExp("</" + start[1] + ">\\s*$", "i").test(raw) || !allow(raw)) return
-    ranges.push(Decoration.replace({ widget: new HtmlBlock(raw), block: true }).range(node.from, node.to))
+    ranges.push(Decoration.replace({ widget: new HtmlBlock(raw), renderedLine: true, block: true }).range(node.from, node.to))
   })
 }
 

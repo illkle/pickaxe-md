@@ -1,9 +1,10 @@
-import { syntaxTree } from "@codemirror/language"
-import type { ChangeSpec, EditorState, Line } from "@codemirror/state"
+import { inside, linePrefix } from "./list-editing.js"
+import type { EditorState, Line } from "@codemirror/state"
 import type { Command, KeyBinding } from "@codemirror/view"
-import { countColumn } from "@codemirror/state"
+import { countColumn, EditorSelection } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import type { PreviewFeature } from "./index.js"
+import { previewMode, type PreviewFeature } from "./index.js"
+import { renderedLine } from "./markers.js"
 
 class Bullet extends WidgetType {
   toDOM(view: EditorView) {
@@ -20,18 +21,18 @@ class Bullet extends WidgetType {
 
 const bullet = Decoration.replace({ widget: new Bullet() })
 const number = Decoration.mark({ class: "cm-lp-number" })
-const hidden = Decoration.replace({})
+const hidden = Decoration.replace({ previewPrefix: true })
 
 export const lists: PreviewFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
     ".cm-lp-bullet, .cm-lp-number": { color: "var(--cm-lp-muted, #888)" },
-    ".cm-lp-bullet": { display: "inline-block", width: "1em", textAlign: "end", textIndent: "0", fontSize: "1.18em", lineHeight: "1" },
+    ".cm-lp-list-mark, .cm-lp-bullet, .cm-lp-number": { marginInlineStart: ".75em", fontVariantNumeric: "tabular-nums" },
+    ".cm-lp-bullet": { display: "inline-block", width: ".45em", textAlign: "center", textIndent: "0", lineHeight: "1" },
     ".cm-lp-list-line": { paddingBlock: "1px" },
     ".cm-line.cm-lp-hanging:not(.cm-lp-quote-row)": {
       paddingInlineStart: "calc(6px + var(--cm-lp-hang))", textIndent: "calc(-1 * var(--cm-lp-hang))",
     },
-    ".cm-lp-number": { fontVariantNumeric: "tabular-nums" },
   }),
   decorate(ref, state, ranges) {
     if (ref.name !== "ListMark") return
@@ -45,15 +46,20 @@ export const lists: PreviewFeature = {
     const next = marker.nextSibling
     const task = next?.name === "Task" && next.from <= line.to
     const end = task ? next.firstChild?.to ?? ref.to : ref.to
-    if (state.selection.ranges.some(r => r.from <= end && r.to >= ref.from)) return
+    const active = state.selection.ranges.some(r => r.from <= end && r.to >= ref.from)
     const ordered = marker.parent?.parent?.name === "OrderedList"
     if (!prefix.trim()) {
       const indent = countColumn(prefix, state.tabSize)
-      const width = ordered ? (ref.to - ref.from - 1) + "ch + .55em" : task ? "1.95em" : "1.45em"
+      const markerWidth = ordered ? (ref.to - ref.from - 1) + "ch + 1.28em" : task && !active ? "0px" : "1.46em"
+      const width = markerWidth + (task ? active ? " + 2.07em" : " + 1.93em" : "")
       ranges.push(Decoration.line({ attributes: {
         class: "cm-lp-hanging",
         style: `--cm-lp-hang:calc(${indent} * var(--cm-lp-space, 1ch) + ${width})`,
       } }).range(line.from))
+    }
+    if (active) {
+      ranges.push(Decoration.mark({ class: "cm-lp-list-mark cm-lp-mark" }).range(ref.from, ref.to))
+      return
     }
     if (ordered) {
       ranges.push(number.range(ref.from, ref.to))
@@ -68,92 +74,106 @@ export const lists: PreviewFeature = {
   },
 }
 
-function listPrefix(state: EditorState, line: Line) {
-  const match = /^([ \t]*)(?:(\d+)([.)])|[-*+])(?=\s|$)/.exec(line.text)
-  if (!match || syntaxTree(state).resolve(line.from + match[1].length, 1).name !== "ListMark") return
-  return { indent: match[1], number: Number(match[2]), delimiter: match[3], size: match[2]?.length ?? 0 }
+export { listKeys } from "./list-editing.js"
+
+function prefix(state: EditorState, line: Line) {
+  const match = linePrefix(line.text)
+  const item = !!match.marker && !inside(state, line, false)
+  return { item, pos: line.from + (item ? match.size : match.lead.length) }
 }
 
-// Only renumber adjacent, consecutive siblings of an item that changed levels.
-function indentItems(out: boolean): Command {
+// Preserve the horizontal offset from the label across changes in indentation,
+// list numbering and checkbox width. Let CodeMirror handle wrapped lines.
+function vertical(down: boolean, extend: boolean): Command {
   return view => {
     const { state } = view
-    if (state.readOnly || view.composing || state.selection.ranges.length !== 1) return false
-    const { from, to } = state.selection.main
-    const first = state.doc.lineAt(from).number
-    const last = state.doc.lineAt(Math.max(from, to - 1)).number
-    const changes: ChangeSpec[] = []
-    const width = (indent: string) => countColumn(indent, state.tabSize)
-    const item = listPrefix(state, state.doc.line(first))
-    if (!item || (out && !item.indent)) return false
-    const depth = width(item.indent)
-    const shift = (indent: string) => out ? indent.replace(new RegExp("([ ]{1," + state.tabSize + "}|\\t)$"), "") : "\t" + indent
-    const target = width(shift(item.indent))
-    let next = 1
-    if (item.number) {
-      for (let i = first - 1; i > 0; i--) {
-        const prev = listPrefix(state, state.doc.line(i))
-        if (!prev || width(prev.indent) < target) break
-        if (width(prev.indent) === target) {
-          if (prev.delimiter === item.delimiter) next = prev.number + 1
-          break
+    if (view.composing) return false
+    let adjusted = false
+    const ranges = state.selection.ranges.map(range => {
+      if (!extend && !range.empty) return EditorSelection.cursor(down ? range.to : range.from)
+      const current = state.doc.lineAt(range.head)
+      const number = current.number + (down ? 1 : -1)
+      if (number >= 1 && number <= state.doc.lines && previewMode(state) === "live") {
+        const row = state.doc.line(number)
+        if (state.facet(renderedLine).some(test => test(state, row)) &&
+            view.moveToLineBoundary(range, down, true).head === (down ? current.to : current.from)) {
+          adjusted = true
+          const pos = row.from + Math.min(range.head - current.from, row.length)
+          return extend ? EditorSelection.range(range.anchor, pos) : EditorSelection.cursor(pos)
         }
       }
-    }
-    let old = item.number, sibling = item.number, descendants = true
-    for (let i = first; i <= state.doc.lines; i++) {
-      const line = state.doc.line(i)
-      const current = listPrefix(state, line)
-      if (!current) {
-        if (i <= last) return false
-        break
-      }
-      const level = width(current.indent)
-      if (i > last && level <= depth) descendants = false
-      const moved = i <= last || descendants
-      if (!moved && level > depth) continue
-      let number = current.number
-      if (moved) {
-        const insert = shift(current.indent)
-        changes.push({ from: line.from, to: line.from + current.indent.length, insert })
-        if (level === depth && item.number && current.delimiter === item.delimiter) {
-          old = number + 1
-          number = next++
+      let next = view.moveVertically(range, down)
+      const target = state.doc.lineAt(next.head)
+      if (current.number !== target.number && next.goalColumn != null) {
+        const a = prefix(state, current), b = prefix(state, target)
+        if (a.item || b.item) {
+          const start = view.coordsAtPos(a.pos), end = view.coordsAtPos(b.pos)
+          if (start && end) {
+            const origin = view.contentDOM.getBoundingClientRect().left
+            const distance = next.goalColumn + origin - start.left
+            const reverse = view.textDirectionAt(current.from) !== view.textDirectionAt(target.from)
+            const x = end.left - origin + (reverse ? -distance : distance)
+            const corrected = view.moveVertically(EditorSelection.cursor(range.head, range.assoc, undefined, x), down)
+            if (state.doc.lineAt(corrected.head).number === target.number) {
+              next = corrected
+              adjusted = true
+            }
+          }
         }
-      } else {
-        if (!item.number || current.delimiter !== item.delimiter) break
-        if (level === depth && number === old) {
-          old++
-          number = sibling++
-        } else if (out && level === target && number === next - 1) number = next++
-        else break
       }
-      if (current.size && number !== current.number) {
-        const pos = line.from + current.indent.length
-        changes.push({ from: pos, to: pos + current.size, insert: String(number) })
-      }
-    }
-    view.dispatch({ changes, userEvent: "input.indent", scrollIntoView: true })
+      if (next.head === range.head) next = view.moveToLineBoundary(range, down)
+      return extend ? EditorSelection.range(range.anchor, next.head, next.goalColumn) : next
+    })
+    if (!adjusted) return false
+    view.dispatch({ selection: EditorSelection.create(ranges, state.selection.mainIndex), userEvent: "select", scrollIntoView: true })
     return true
   }
 }
 
-const continueTask: Command = view => {
-  const { state } = view
-  const { main, ranges } = state.selection
-  if (state.readOnly || view.composing || ranges.length !== 1 || !main.empty) return false
-  const line = state.doc.lineAt(main.head)
-  const match = /^([ \t]*[-+*]\s+)\[.\]\s+/u.exec(line.text)
-  if (!match || !listPrefix(state, line) || main.head < line.from + match[0].length) return false
-  const empty = !line.text.slice(match[0].length).trim()
-  const from = empty ? line.from : main.head
-  const insert = empty ? "" : state.lineBreak + match[1] + "[ ] "
-  view.dispatch({ changes: { from, to: empty ? line.to : main.head, insert },
-    selection: { anchor: from + state.toText(insert).length }, userEvent: "input", scrollIntoView: true })
-  return true
+function home(extend: boolean): Command {
+  return view => {
+    const { state } = view
+    let adjusted = false
+    const ranges = state.selection.ranges.map(range => {
+      const line = state.doc.lineAt(range.head)
+      const textStart = line.from + linePrefix(line.text).size
+      const start = view.moveToLineBoundary(range, false, true).head
+      let head = start
+      if (textStart > line.from && start <= textStart) {
+        head = range.head > textStart ? textStart : line.from
+        adjusted = true
+      }
+      return extend ? EditorSelection.range(range.anchor, head) : EditorSelection.cursor(head)
+    })
+    if (!adjusted) return false
+    view.dispatch({ selection: EditorSelection.create(ranges, state.selection.mainIndex), userEvent: "select", scrollIntoView: true })
+    return true
+  }
 }
 
-export const listKeys: readonly KeyBinding[] = [
-  { key: "Enter", run: continueTask },
-  { key: "Tab", run: indentItems(false), shift: indentItems(true) },
+// Option-Up/Down targets the near edge of a logical line, crossing into
+// the neighboring block only on a second press at the edge.
+function blockEdge(down: boolean, extend: boolean): Command {
+  return view => {
+    if (view.composing) return false
+    const { state } = view
+    const edge = (pos: number) => down ? view.lineBlockAt(pos).to : view.lineBlockAt(pos).from
+    const ranges = state.selection.ranges.map(r => {
+      const current = edge(r.head)
+      const adjacent = Math.min(state.doc.length, Math.max(0, current + (down ? 1 : -1)))
+      const head = current === r.head ? edge(adjacent) : current
+      return extend ? EditorSelection.range(r.anchor, head) : EditorSelection.cursor(head)
+    })
+    view.dispatch({ selection: EditorSelection.create(ranges, state.selection.mainIndex), userEvent: "select", scrollIntoView: true })
+    return true
+  }
+}
+
+export const listMovement: readonly KeyBinding[] = [
+  { mac: "Alt-ArrowUp", run: blockEdge(false, false), shift: blockEdge(false, true) },
+  { mac: "Alt-ArrowDown", run: blockEdge(true, false), shift: blockEdge(true, true) },
+  { key: "ArrowUp", run: vertical(false, false), shift: vertical(false, true) },
+  { key: "ArrowDown", run: vertical(true, false), shift: vertical(true, true) },
+  { key: "Home", run: home(false), shift: home(true) },
+  { mac: "Cmd-ArrowLeft", run: home(false), shift: home(true) },
 ]

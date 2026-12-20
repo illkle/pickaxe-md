@@ -22,7 +22,7 @@ function sections(state: EditorState) {
   const result = new Map<number, Section>()
   const stack: Section[] = []
   tree.iterate({ enter(n) {
-    if (n.name === "Document" || n.name === "BulletList" || n.name === "OrderedList") return
+    if (n.name === "Document" || n.name === "BlockComment" || n.name === "BulletList" || n.name === "OrderedList") return
     const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
     if (heading ? n.node.parent?.name !== "Document" : n.name !== "ListItem") return false
     const line = state.doc.lineAt(n.from)

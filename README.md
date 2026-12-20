@@ -78,6 +78,8 @@ Pass these options directly to `core()`. Except for `appearance`, the display an
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
 | `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. CodeMirror handles clipboard events. |
 
+Enter continues a list or quote. Shift-Enter adds a continuation aligned with the label. Tab and Shift-Tab indent and outdent lines, moving nested items with their parent. Numbered siblings update in the same undo step. Home moves to the start of a list label and then to the line start. On macOS, Option-Up and Option-Down move to line boundaries. Hold Shift to extend a selection.
+
 Use `core({ onOpenLink, onTagClick })` for host actions. Ctrl/Cmd-click a previewed HTTP(S) or mailto link, bare web address, or email address to call `onOpenLink(url, view)`. The same gesture on a tag calls `onTagClick(tag, view)` with the original spelling, excluding the hash. Ordinary clicks edit the source. The host validates destinations and decides whether to open or search. The core preset never initiates a request.
 
 ## Add optional modules

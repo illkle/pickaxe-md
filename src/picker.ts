@@ -1,54 +1,61 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
+import { highlightColor, palette } from "./colors.js"
+import { touchesInline } from "./markers.js"
+import { closePopup, menuTheme, popup } from "./menu.js"
 
-const palette = ["", "🔴", "🟠", "🟡", "🟢", "🔵", "🟣"]
-const names = ["Default", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"]
+const cleanup = new WeakMap<HTMLElement, () => void>()
 class Swatch extends WidgetType {
-  constructor(readonly color: string) { super() }
-  eq(other: Swatch) { return this.color === other.color }
+  constructor(readonly prefix: string) { super() }
+  eq(other: Swatch) { return this.prefix === other.prefix }
   toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument
-    const select = doc.createElement("select")
-    select.className = "cm-lp-swatch"
-    select.setAttribute("aria-label", "Highlight color")
-    for (const [index, color] of palette.entries()) {
-      const option = doc.createElement("option")
-      option.value = color
-      option.textContent = names[index]
-      select.append(option)
+    const button = view.dom.ownerDocument.createElement("button")
+    const selected = highlightColor(this.prefix)
+    button.type = "button"
+    button.className = "cm-lp-swatch" + (this.prefix ? "" : " cm-lp-default")
+    button.setAttribute("aria-label", "Highlight color")
+    button.setAttribute("aria-haspopup", "menu")
+    button.title = "Highlight color"
+    button.style.backgroundColor = selected.color
+    button.onmousedown = e => e.preventDefault()
+    button.onclick = event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !view.state.selection.main.empty) return
+      closePopup(view)
+      const items = palette.map(item => ({
+        id: item.label.toLowerCase(), label: item.label, checked: selected === item,
+        swatch: item.symbol ? item.color : undefined,
+        run: () => {
+          if (!button.isConnected || view.state.readOnly || item.symbol === this.prefix) return
+          const from = view.posAtDOM(button)
+          view.dispatch({ changes: { from, to: from + this.prefix.length, insert: item.symbol }, userEvent: "input.color" })
+          view.focus()
+        },
+      }))
+      const close = popup(view, items, event, button, "Highlight color", !event.detail, () => view.focus())
+      if (close) cleanup.set(button, close)
     }
-    select.value = this.color
-    if (!this.color) select.classList.add("cm-lp-default")
-    select.style.background = ["#f3d16b","#f44336","#ff9800","#ffdb00","#4caf50","#2196f3","#ab47bc"][palette.indexOf(this.color)]
-    select.onchange = () => {
-      if (view.state.readOnly) return
-      const from = view.posAtDOM(select)
-      const insert = select.value
-      select.value = this.color
-      view.dispatch({ changes: { from, to: from + this.color.length, insert }, userEvent: "input.color" })
-      view.focus()
-    }
-    return select
+    return button
   }
+  destroy(dom: HTMLElement) { cleanup.get(dom)?.() }
 }
 
 export const highlightPicker: CoreFeature = {
   inline: true,
   reveal: "never",
-  theme: EditorView.baseTheme({
-    "select.cm-lp-swatch": { appearance: "none", borderRadius: "50%", width: "1em", height: "1em",
-      fontSize: ".8em", color: "transparent", cursor: "pointer", border: "none", marginInline: ".2em" },
-    ".cm-lp-swatch.cm-lp-default": { marginInlineStart: "-1.2em" },
+  theme: [menuTheme, EditorView.baseTheme({
+    "button.cm-lp-swatch": { appearance: "none", borderRadius: "50%", width: ".9em", height: ".9em",
+      fontSize: "inherit", cursor: "pointer", margin: "0", padding: "0", verticalAlign: "-.1em", border: ".1em solid transparent",
+      boxSizing: "border-box", boxShadow: "inset 0 0 0 1px #8883", backgroundClip: "padding-box" },
+    ".cm-lp-swatch.cm-lp-default": { marginInlineStart: "-.9em" },
     ".cm-lp-swatch.cm-lp-default:not(:hover):not(:focus)": { opacity: "0" },
-    ".cm-lp-swatch option": { color: "CanvasText", background: "Canvas" },
-  }),
+  })],
   decorate(node, state, ranges) {
-    if (node.name !== "Highlight" || state.readOnly || !state.selection.ranges.some(r => r.head >= node.from && r.head <= node.to)) return
+    if (node.name !== "Highlight" || state.readOnly || !touchesInline(node, state)) return
     const from = node.from + 2
-    const prefix = state.doc.sliceString(from, from + 2)
-    const color = palette.includes(prefix) ? prefix : ""
-    const widget = new Swatch(color)
-    ranges.push(color ? Decoration.replace({ widget }).range(from, from + color.length)
-                      : Decoration.widget({ widget, side: -1 }).range(from))
+    const text = state.doc.sliceString(from, from + 2)
+    const prefix = highlightColor(text).symbol ? text : ""
+    const widget = new Swatch(prefix)
+    ranges.push(prefix ? Decoration.replace({ widget }).range(from, from + prefix.length)
+      : Decoration.widget({ widget, side: -1 }).range(from))
   },
 }

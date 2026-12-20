@@ -129,6 +129,78 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  await t.test("smart editing keeps Markdown and the exact caret offset from each keystroke", async () => {
+    // ¦ marks the caret in the document before and after the key.
+    for (const [before, press, after] of [
+      ["- a¦ word", "Enter", "- a\n- ¦word"],
+      ["- [ ] ¦todo", "Enter", "- [ ] \n- [ ] ¦todo"],
+      ["1. [x] done¦", "Enter", "1. [x] done\n2. [ ] ¦"],
+      ["> - [!] note¦", "Enter", "> - [!] note\n> - [ ] ¦"],
+      ["> > ¦", "Enter", "> \n> ¦"],
+      ["- text¦\n    + [x] sub", "Enter", "- text\n    + [ ] ¦\n    + [x] sub"],
+      ["- text\n\t- ¦", "Enter", "- text\n- ¦"],
+      ["\t¦- ", "Enter", "\n\t¦- "],
+      ["- [ ]¦ task", "Enter", "- [ ]\n¦task"],
+      ["1. one\n2. two¦\n3. three", "Shift+Enter", "1. one\n2. two\n   ¦\n3. three"],
+      ["> - [ ] test¦ more", "Shift+Enter", "> - [ ] test\n>       ¦ more"],
+      ["- [ ] ¦", "Backspace", "- [ ]¦"],
+      ["1. ¦one", "Backspace", "1.¦one"],
+      ["1. a¦\n2. b\n3. c", "Delete", "1. a¦2. b\n2. c"],
+      ["¦1. a\n2. b\n3. c", "Delete", "¦. a\n1. b\n2. c"],
+      ["    - item¦", "Home", "    - ¦item"],
+      ["    - ¦item", "Home", "¦    - item"],
+      ["abc¦ def", "Tab", "\tabc¦ def"],
+      ["> quoted¦", "Tab", "> \tquoted¦"],
+      ["   plain¦", "Shift+Tab", "plain¦"],
+      ["- first¦", "Tab", "- first¦"],
+      ["- first\n- second¦\n    - child", "Tab", "- first\n\t- second¦\n\t    - child"],
+      ["1. a\n\t1. b¦\n2. c", "Shift+Tab", "1. a\n2. b¦\n3. c"],
+      ["1. a\n2. b¦\n3. c\n\n# X\n\n9. d", "Tab", "1. a\n\t1. b¦\n2. c\n\n# X\n\n9. d"],
+      ["```\n- a¦\n```", "Enter", "```\n- a\n  ¦\n```"],
+      ["```\n1. a¦\n9. b\n```", "Enter", "```\n1. a\n   ¦\n9. b\n```"],
+      ...(process.platform !== "darwin" ? [] : [
+        ["abc\nd¦ef\nghi", "Alt+ArrowUp", "abc\n¦def\nghi"],
+        ["abc\ndef¦\nghi", "Alt+ArrowDown", "abc\ndef\nghi¦"],
+      ]),
+    ]) {
+      const doc = before.replace("¦", "")
+      await mount(doc)
+      await cursor(before.indexOf("¦"))
+      await key.press(press)
+      const actual = await read(), at = await head()
+      assert.equal(actual.slice(0, at) + "¦" + actual.slice(at), after, before + " " + press)
+      if (doc !== actual) {
+        assert.ok(await run("undo"))
+        assert.equal(await read(), doc, "undo " + press)
+      }
+    }
+  })
+
+  await t.test("vertical selection follows labels and crosses whole rendered blocks one source line at a time", async () => {
+    for (const [text, direction, heads] of [
+      ["- foo\n    - b\n    - c\n- d", "Down", [2, 5, 15, 23, 27]],
+      ["1. one\n2. two", "Down", [2, 6, 13]],
+      ["- [ ] foo\n- [x] **done**", "Down", [2, 9, 13]],
+      ["> [!info]- Title\n> body", "Up", [27, 20, 3, 2, 0]],
+      ["---", "Up", [7, 3, 2, 0]],
+      ["# A **bold** and _em_", "Up", [25, 3, 2, 0]],
+      ["`inline code` and `` `literal` ``", "Up", [37, 3, 2, 0]],
+    ]) {
+      const doc = "x\n\n" + text + "\n\ny"
+      const anchor = direction === "Up" ? doc.length : 0
+      await mount(doc)
+      await cursor(anchor)
+      for (const expected of heads) {
+        await key.press("Shift+Arrow" + direction)
+        assert.deepEqual(await page.evaluate(() => {
+          const { anchor, head } = view.state.selection.main
+          return [anchor, head]
+        }), [anchor, expected], text)
+      }
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("folding nested lists and headings, including switching to Source", async () => {
     const doc = "# A\n\n- top\n    - child\n\n## B\n\ntext\n\n# C\n\nend"
     await mount(doc)
@@ -351,12 +423,16 @@ test("Extended Live Preview in Chrome", async t => {
   await t.test("picker edits only the color prefix and undo restores it", async () => {
     await mount("==old== and ==🔵blue==")
     await cursor(3)
-    assert.deepEqual(await get(".cm-lp-swatch option").allTextContents(),
+    await get(".cm-lp-swatch").click()
+    assert.deepEqual(await get(".cm-lp-picker-menu button").allTextContents(),
       ["Default", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"])
-    await get(".cm-lp-swatch").selectOption("🟢")
+    await get(".cm-lp-picker-menu [data-action=green]").click()
     assert.equal(await read(), "==🟢old== and ==🔵blue==")
     await cursor((await read()).indexOf("blue"))
-    await get(".cm-lp-swatch").selectOption("")
+    await get(".cm-lp-swatch").focus()
+    await key.press("Enter")
+    assert.equal(await get(".cm-lp-picker-menu [aria-checked=true]").textContent(), "Blue")
+    await key.press("Enter")
     assert.equal(await read(), "==🟢old== and ==blue==")
     await run("undo")
     assert.equal(await read(), "==🟢old== and ==🔵blue==")

@@ -3,6 +3,7 @@ import { StateField, type EditorState, type Range } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView } from "@codemirror/view"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import { previewMode } from "./index.js"
+import { renderedLine } from "./markers.js"
 
 // Multi-line replacements must be direct decorations so CM can compute its viewport.
 export function previewBlocks(type: string, render: (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[]) => void) {
@@ -34,6 +35,15 @@ export function previewBlocks(type: string, render: (node: SyntaxNode, state: Ed
     provide: field => [
       EditorView.decorations.from(field, value => value.decorations),
       EditorView.blockWrappers.from(field, value => value.wrappers),
+      renderedLine.of((state, row) => {
+        const { wrappers, decorations } = state.field(field)
+        let visible = false
+        wrappers.between(row.from, row.to, (a, b) => { if (a <= row.from && b >= row.to) visible = true })
+        decorations.between(row.from, row.to, (a, b, d) => {
+          if (d.spec.renderedLine && a <= row.from && b >= row.to) visible = true
+        })
+        return visible
+      }),
     ],
   })
 }

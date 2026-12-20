@@ -41,7 +41,7 @@ function lines(view) {
 test("all ATX levels, closing hashes and nested emphasis, including at the end of the document", t => {
   const titles = Array.from({ length: 6 }, (_, i) => "#".repeat(i + 1) + "\t***title*** ###")
   const view = editor(t, ["", ...titles].join("\n"))
-  assert.deepEqual(lines(view), ["", ...titles.map(() => "title")])
+  assert.deepEqual(lines(view), ["", ...titles.map(() => "title ")])
   for (let i = 1; i <= 6; i++) {
     const title = view.contentDOM.querySelector(".cm-lp-h" + i)
     assert.equal(title.textContent, "title")
@@ -213,7 +213,7 @@ test("inline reveal is scoped to the span at each cursor and preserves its forma
   const doc = "\n**bold** and *italic* then ~~strike~~ and ==🔵color==."
   const view = preset(t, doc)
   assert.equal(lines(view)[1], "bold and italic then strike and color.")
-  assert.equal(view.contentDOM.querySelector(".cm-lp-highlight").style.getPropertyValue("--cm-lp-color"), "#2196f366")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-highlight").style.getPropertyValue("--cm-lp-color"), "light-dark(#086ddd4d,#027aff4d)")
   view.dispatch({ selection: EditorSelection.create(["bold", "color"].map(word =>
     EditorSelection.cursor(doc.indexOf(word) + 1))) })
   assert.equal(lines(view)[1], "**bold** and italic then strike and ==🔵color==.")
@@ -249,7 +249,7 @@ test("escaping, code and unfinished spans protect literal text", t => {
   assert.equal(lines(view)[1], "*raw* ==literal== #skip ==open")
   assert.equal(view.contentDOM.querySelector(".cm-lp-tag,.cm-lp-highlight,.cm-lp-comment,.cm-lp-strike"), null)
   view.dispatch({ selection: { anchor: 2 } })
-  assert.ok(lines(view)[1].startsWith("\\*raw*"))
+  assert.ok(lines(view)[1].startsWith("\\*raw\\*"))
   assert.equal(view.state.sliceDoc(), doc)
 })
 
@@ -259,7 +259,8 @@ test("nested quotes, lazy continuation and dividers stay distinct from lists and
   assert.equal(view.contentDOM.querySelectorAll(".cm-lp-rule").length, 2)
   assert.equal(view.contentDOM.querySelectorAll(".cm-lp-bullet").length, 1)
   const quotes = view.contentDOM.querySelectorAll(".cm-lp-quote-row")
-  assert.deepEqual([...quotes].map(q => q.textContent), ["text", "inner", "continued"])
+  assert.deepEqual([...quotes].map(q => q.textContent), ["> text", "> > inner", "continued"])
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-quote-hidden").length, 3)
   assert.deepEqual([...quotes].map(q => q.style.getPropertyValue("--cm-lp-inset")), ["0.875em", "1.75em", "1.75em"])
   assert.ok([...view.contentDOM.querySelectorAll(".cm-lp-quote")].some(n => n.textContent.includes("continued")))
   view.dispatch({ selection: { anchor: doc.indexOf("inner") } })
@@ -275,13 +276,13 @@ test("nested quotes, lazy continuation and dividers stay distinct from lists and
   assert.equal(view.state.sliceDoc(), doc)
 })
 
-test("arbitrary status symbols only change inside a task and undo restores the exact marker", t => {
-  const doc = "\n- [?] first\n- [-] second\n- [🙂] third\n- [abc] skip\n- [ ]\n\n[?] paragraph"
+test("a task requires one status unit and a separator, and undo restores the exact marker", t => {
+  const doc = "\n- [?] first\n- [-] second\n- [⚑] third\n- [abc] skip\n- [🙂] skip\n- [ ]\n- [ ] \n\n[?] paragraph"
   const view = preset(t, doc)
   const boxes = () => [...view.contentDOM.querySelectorAll("input")]
   assert.deepEqual(boxes().map(b => b.checked), [true, true, true, false])
   boxes()[2].click()
-  assert.equal(view.state.sliceDoc(), doc.replace("🙂", " "))
+  assert.equal(view.state.sliceDoc(), doc.replace("⚑", " "))
   assert.ok(undo(view))
   assert.equal(view.state.sliceDoc(), doc)
   boxes()[0].click()

@@ -5,6 +5,7 @@ import { Decoration, EditorView, hoverTooltip, keymap } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
+import { conceal, touchesInline } from "./markers.js"
 
 export interface Reference {
   path: string
@@ -162,7 +163,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
         ".cm-lp-choice .cm-completionIcon": { display: "none" },
         ".cm-lp-choice .cm-completionDetail": { float: "right", opacity: ".7", fontStyle: "normal" },
         ".cm-lp-internal": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", cursor: "pointer" },
-        ".cm-lp-id": { fontSize: ".8em", verticalAlign: "super", opacity: ".8" },
+        ".cm-lp-id": { fontSize: ".8em", verticalAlign: "text-top", color: "var(--cm-lp-muted,#888)" },
         ".cm-lp-preview": { maxWidth: "28em", padding: "1em", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
       }),
       EditorView.domEventHandlers({
@@ -208,10 +209,11 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       if (ref.name !== "WikiLink" && ref.name !== "Link") return
       const link = destination(ref.node, state)
       if (!link || link.from >= link.to) return
-      const active = state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)
-      const marker = active ? Decoration.mark({ class: "cm-lp-mark" }) : Decoration.replace({})
-      ranges.push(marker.range(ref.from, link.from), marker.range(link.to, ref.to),
-        Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target } }).range(link.from, link.to))
+      if (touchesInline(ref, state)) {
+        const marker = Decoration.mark({ class: "cm-lp-mark" })
+        ranges.push(marker.range(ref.from, link.from), marker.range(link.to, ref.to))
+      } else conceal(ranges, ref.from, link.from, link.to, ref.to)
+      ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target } }).range(link.from, link.to))
     },
   }
 }

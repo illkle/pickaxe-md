@@ -38,7 +38,7 @@ export const tasks: PreviewFeature = {
   theme: EditorView.baseTheme({
     "input.cm-lp-task": {
       appearance: "none", display: "inline-block", position: "relative",
-      width: "1em", height: "1em", fontSize: "inherit", margin: "0 .25em 0 .45em",
+      width: "1em", height: "1em", fontSize: "inherit", margin: "0 .25em 0 .4167em",
       verticalAlign: "-.16em", borderRadius: "4px", border: "1px solid var(--cm-lp-muted, #888)",
       cursor: "pointer", backgroundColor: "transparent",
     },
@@ -51,6 +51,7 @@ export const tasks: PreviewFeature = {
       transform: "rotate(-45deg)", direction: "ltr",
     },
     "input.cm-lp-task:disabled": { cursor: "default" },
+    ".cm-lp-task-mark": { fontFamily: "ui-monospace, monospace" },
     ".cm-lp-complete": { color: "var(--cm-lp-muted, #888)", textDecoration: "line-through" },
   }),
   decorate(ref, state, ranges) {
@@ -61,7 +62,10 @@ export const tasks: PreviewFeature = {
       ranges.push(Decoration.mark({ class: "cm-lp-complete" }).range(ref.to, line.to))
     }
     const start = Math.max(line.from, ref.node.parent?.parent?.from ?? ref.from)
-    if (state.selection.ranges.some(r => r.from <= ref.to && r.to >= start)) return
+    if (state.selection.ranges.some(r => r.from <= ref.to && r.to >= start)) {
+      ranges.push(Decoration.mark({ class: "cm-lp-task-mark cm-lp-mark" }).range(ref.from, ref.to))
+      return
+    }
     const checked = symbol !== " "
     const widget = new Checkbox(checked, state.readOnly, ref.to - ref.from - 2)
     ranges.push(Decoration.replace({ widget }).range(ref.from, ref.to))

@@ -1,6 +1,6 @@
 import { syntaxTree } from "@codemirror/language"
-import { StateEffect, StateField, type EditorState, type Extension, type Line, type Range } from "@codemirror/state"
-import { Decoration, ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view"
+import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type Line, type Range, type SelectionRange } from "@codemirror/state"
+import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view"
 import type { SyntaxNodeRef, Tree } from "@lezer/common"
 
 export type PreviewMode = "live" | "source"
@@ -73,16 +73,51 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
   return Decoration.set(ranges, true)
 }
 
+// Keyboard navigation is calculated against the preceding visual layout.
+// Snap endpoints before exposing the new line, while we still know which
+// delimiters had zero width. Programmatic selections retain their offsets.
+function visualRange(state: EditorState, marks: DecorationSet, range: SelectionRange) {
+  const line = state.doc.lineAt(range.from)
+  let { from, to } = range
+  const whole = range.empty || line.to < to
+  const pending = new Set([range.from, range.to])
+  for (const point of pending) {
+    marks.between(point, point, (left, right, { spec }) => {
+      if (spec.previewHeading && range.empty) return
+      if (spec.previewPrefix || spec.previewHeading) {
+        if (from >= left && from <= right) from = left
+        if (to >= left && to <= right) to = left
+        return
+      }
+      const pair = spec.previewPair
+      if (!pair) return
+      const includesText = whole || (from <= pair.start && to >= pair.end)
+      if (from >= pair.from && from <= pair.start) from = includesText ? pair.from : pair.start
+      else if (from >= pair.end && from <= pair.to) from = pair.to
+      if (to >= pair.end && to <= pair.to) to = includesText ? pair.to : pair.end
+      else if (to >= pair.from && to <= pair.start) to = pair.from
+    })
+    // Consecutive pairs such as ***bold*** share one visible boundary.
+    // Revisit each new endpoint at most once.
+    pending.add(from)
+    pending.add(to)
+  }
+  if (from > to || (from === range.from && to === range.to)) return range
+  return range.anchor > range.head ? EditorSelection.range(to, from) : EditorSelection.range(from, to)
+}
+
 /** Install once alongside a Markdown language extension. */
 export function livePreview(options: {
   features: readonly PreviewFeature[]
   mode?: PreviewMode
 }): Extension {
   const { features } = options
+  const visible = new WeakMap<EditorState, DecorationSet>()
   const plugin = ViewPlugin.fromClass(class {
     decorations
     constructor(view: EditorView) {
       this.decorations = render(view, features)
+      visible.set(view.state, this.decorations)
     }
     update(update: ViewUpdate) {
       const { state, startState } = update
@@ -92,11 +127,21 @@ export function livePreview(options: {
           state.readOnly !== startState.readOnly) {
         this.decorations = render(update.view, features)
       }
+      visible.set(state, this.decorations)
     }
   }, { decorations: value => value.decorations })
 
   return [
     mode.init(() => options.mode ?? "live"),
+    EditorState.transactionFilter.of(tr => {
+      if (!tr.selection || tr.docChanged || !tr.isUserEvent("select") || tr.isUserEvent("select.pointer")) return tr
+      const marks = visible.get(tr.startState)
+      if (!marks?.size) return tr
+      const { selection } = tr
+      const ranges = selection.ranges.map(r => visualRange(tr.startState, marks, r))
+      if (ranges.every((r, i) => r === selection.ranges[i])) return tr
+      return [tr, { selection: EditorSelection.create(ranges, selection.mainIndex) }]
+    }),
     features.map(feature => feature.theme ?? []),
     plugin,
   ]
