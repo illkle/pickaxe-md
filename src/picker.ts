@@ -1,5 +1,5 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import type { PreviewFeature } from "./index.js"
+import type { CoreFeature } from "./core.js"
 
 const palette = ["", "🔴", "🟠", "🟡", "🟢", "🔵", "🟣"]
 const names = ["Default", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"]
@@ -32,7 +32,8 @@ class Swatch extends WidgetType {
   }
 }
 
-export const highlightPicker: PreviewFeature = {
+export const highlightPicker: CoreFeature = {
+  inline: true,
   reveal: "never",
   theme: EditorView.baseTheme({
     "select.cm-lp-swatch": { appearance: "none", borderRadius: "50%", width: "1em", height: "1em",

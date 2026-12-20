@@ -92,7 +92,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.js",
     "prepack": "npm run build",
-    "test:browser": "npm run build && node --test test/browser.mjs test/extended.mjs",
+    "test:browser": "npm run build && node --test test/browser.mjs test/extended.mjs test/tables.mjs",
     "demo": "npm run build && node demo/serve.mjs"
   },
   "peerDependencies": {

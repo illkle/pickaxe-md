@@ -8,6 +8,7 @@ import { editorOptions, type EditorOptions } from "./editor.js"
 import { headings } from "./headings.js"
 import { livePreview, type PreviewMode, type PreviewFeature } from "./index.js"
 import { inline } from "./inline.js"
+import { inlineEditor } from "./inline-editor.js"
 import { links, type LinkOptions } from "./links.js"
 import { lists, listKeys } from "./lists.js"
 import { coreSyntax } from "./syntax.js"
@@ -21,6 +22,8 @@ export const coreFeatures = [...formatting, links()] as const
 
 export interface CoreFeature extends PreviewFeature {
   syntax?: MarkdownExtension
+  /** Safe to reuse in an inline-only subeditor. */
+  inline?: boolean
 }
 
 export interface CoreOptions extends EditorOptions, LinkOptions {
@@ -34,12 +37,20 @@ export interface CoreOptions extends EditorOptions, LinkOptions {
 export function core(options: CoreOptions = {}): Extension {
   const extra = options.features ?? []
   const syntax = extra.map(feature => feature.syntax ?? [])
+  const parser = markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: options.shortcuts !== false })
+  const externalLinks = links(options)
+  let nested: Extension | undefined
   return [
     options.shortcuts === false ? [] : Prec.high(keymap.of([
       ...listKeys, { key: "Enter", run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
     ])),
-    markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: options.shortcuts !== false }),
-    livePreview({ features: [...formatting, links(options), ...extra], mode: options.mode }),
+    parser,
+    livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode }),
+    inlineEditor.of(() => nested ??= [
+      parser.language,
+      livePreview({ features: [inline, externalLinks, ...extra.filter(f => f.inline)] }),
+      editorOptions({ ...options, indentationGuides: false, lineNumbers: false, readableLineLength: 0 }),
+    ]),
     options.appearance === false ? [] : appearance(options.appearance ?? "auto"),
     editorOptions({ readableLineLength: options.appearance === false ? undefined : 80, ...options }),
   ]

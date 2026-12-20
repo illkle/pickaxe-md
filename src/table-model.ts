@@ -1,5 +1,16 @@
-export type TableAction = "addRow" | "removeRow" | "up" | "down" | "addColumn" | "removeColumn" |
-  "columnsAscending" | "columnsDescending" | "left" | "right" | "alignLeft" | "alignCenter" | "alignRight" | "ascending" | "descending"
+export type TableAction = "addRowAbove" | "addRow" | "duplicateRow" | "removeRow" | "up" | "down" |
+  "addColumnBefore" | "addColumn" | "duplicateColumn" | "removeColumn" | "left" | "right" |
+  "columnsAscending" | "columnsDescending" | "alignLeft" | "alignCenter" | "alignRight" | "ascending" | "descending"
+
+export interface Cell { row: number, col: number }
+export interface TableSelection { top: number, bottom: number, left: number, right: number }
+export type Alignment = "left" | "center" | "right" | null
+export interface TableData { rows: string[][], alignment: Alignment[] }
+
+export function bounds(a: Cell, b = a): TableSelection {
+  return { top: Math.min(a.row, b.row), bottom: Math.max(a.row, b.row),
+    left: Math.min(a.col, b.col), right: Math.max(a.col, b.col) }
+}
 
 // Retain padding and optional outer pipes. Never split an escaped pipe, including
 // the separator in a wiki alias. Work with the table's own slice, not the document.
@@ -18,80 +29,176 @@ function split(line: string) {
   return { before, values, after }
 }
 
-function escapePipes(value: string) {
-  return value.replace(/\\.|\|/g, match => match === "|" ? "\\|" : match).replace(/(\\+)$/, end => end.length % 2 ? end + "\\" : end)
+type Row = ReturnType<typeof split>
+const stringify = (line: Row) => line.before + line.values.join("|") + line.after
+
+export function escapeCell(text: string) {
+  return text.replace(/\r\n?|\n/g, "<br>").replace(/\\.|\|/g, match => match === "|" ? "\\|" : match)
+    .replace(/(\\+)$/, end => end.length % 2 ? end + "\\" : end)
+}
+
+export function cellText(raw: string) {
+  return raw.trim().replace(/\\\|/g, "|").replace(/<br\s*\/?>/gi, "\n")
+}
+
+function delimiter(align: Alignment) {
+  return align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---"
+}
+
+// If an edit made an outer cell empty its separator would otherwise be parsed
+// as an optional outer pipe on the next pass.
+function protectEdges(line: Row) {
+  if (line.values.length === 1 || !line.values[0]?.trim()) line.before ||= "|"
+  if (line.values.length === 1 || !line.values.at(-1)?.trim()) line.after ||= "|"
 }
 
 export function tableModel(raw: string) {
-  const lines = raw.split("\n").map(split)
-  const [header, separator, ...body] = lines
+  const [header, separator, ...body] = raw.split("\n").map(split)
   const rows = [header, ...body]
-  const width = header.values.length
-  // Input events supply the entire cell. Reuse its original padding on each
-  // keystroke so a space typed between words does not accumulate on the right.
-  const originalCells = rows.map(row => row.values.slice())
-  const alignment = (index: number) => {
+  const lines = () => [rows[0], separator, ...rows.slice(1)]
+  const width = () => separator.values.length
+  const getAlignment = (index: number): Alignment => {
     const cell = separator.values[index]?.trim() ?? ""
-    return cell.endsWith(":") ? cell.startsWith(":") ? "center" : "right" : "left"
+    return cell.endsWith(":") ? cell.startsWith(":") ? "center" : "right" : cell.startsWith(":") ? "left" : null
   }
-  function fill(row: ReturnType<typeof split>) {
-    while (row.values.length < width) row.values.push("  ")
+  function fill(row: Row, count = width()) {
+    while (row.values.length < count) row.values.push("  ")
   }
-  function write(row: number, col: number, text: string) {
-    const line = rows[row]
-    fill(line)
-    const original = originalCells[row][col] ?? ""
-    const value = escapePipes(text)
-    line.values[col] = original.trim() ? original.replace(/\S.*\S|\S/, () => value) : " " + value + " "
+  // An input supplies the entire value on each change. Keep the original
+  // padding separately, so a space typed at the end never accumulates.
+  const original = new WeakMap<Row, Map<number, string>>()
+  function write(r: number, c: number, text: string) {
+    const line = rows[r]
+    fill(line, c + 1)
+    let cells = original.get(line)
+    if (!cells) original.set(line, cells = new Map())
+    if (!cells.has(c)) cells.set(c, line.values[c])
+    const cell = cells.get(c)!
+    const value = escapeCell(text)
+    line.values[c] = cell.trim() ? cell.replace(/\S.*\S|\S/, () => value) : " " + value + " "
+    protectEdges(line)
   }
-  function edit(action: TableAction, r: number, c: number) {
-    let row = r, col = c
-    if (action === "addRow") {
-      lines.splice(r + 2, 0, split("|" + "  |".repeat(width)))
-      row++
-    } else if (action === "removeRow" && r > 0) {
-      lines.splice(r + 1, 1)
-      row = Math.min(row, rows.length - 2)
-    } else if (action === "up" || action === "down") {
-      const dest = r + (action === "up" ? -1 : 1)
-      if (r > 0 && dest > 0 && dest < rows.length) {
-        lines.splice(dest + 1, 0, ...lines.splice(r + 1, 1))
-        row = dest
+  function setAlignment(c: number, align: Alignment) {
+    separator.values[c] = separator.values[c].replace(/:?-+:?/, delimiter(align))
+  }
+  function insertRow(index: number, copy?: Row) {
+    rows.splice(index, 0, copy ? { ...copy, values: copy.values.slice() } : split("|" + "  |".repeat(width())))
+  }
+  function insertColumn(index: number, src: number, copy: boolean) {
+    const count = width()
+    for (const line of lines()) {
+      fill(line, count)
+      line.values.splice(index, 0, copy || line === separator ? line.values[src] : "  ")
+      protectEdges(line)
+    }
+  }
+  function move(axis: "row" | "column", src: number, dest: number) {
+    if (src === dest || dest < 0 || dest >= (axis === "row" ? rows.length : width())) return
+    if (axis === "row") {
+      rows.splice(dest, 0, ...rows.splice(src, 1))
+      fill(rows[0])
+      protectEdges(rows[0])
+    } else for (const line of lines()) {
+      fill(line)
+      line.values.splice(dest, 0, ...line.values.splice(src, 1))
+      protectEdges(line)
+    }
+  }
+  function remove(area: TableSelection, clearOnly = false) {
+    const { top, bottom, left, right } = area
+    if (!clearOnly && left === 0 && right === width() - 1) {
+      rows.splice(top, bottom - top + 1)
+      if (rows.length) { fill(rows[0]); protectEdges(rows[0]) }
+    } else if (!clearOnly && top === 0 && bottom === rows.length - 1) {
+      const count = width()
+      for (const line of lines()) {
+        fill(line, count)
+        line.values.splice(left, right - left + 1)
+        protectEdges(line)
       }
+    } else {
+      for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) write(r, c, "")
+    }
+  }
+  function edit(action: TableAction, r: number, c: number, display?: (r: number, c: number) => string) {
+    let row = r, col = c
+    const key = (i: number, j: number) => display?.(i,j) ?? rows[i].values[j]?.trim() ?? ""
+    if (action === "addRow" || action === "addRowAbove" || action === "duplicateRow") {
+      row = action === "addRowAbove" ? r : r + 1
+      insertRow(row, action === "duplicateRow" ? rows[r] : undefined)
+    } else if (action === "removeRow") {
+      remove({ top: r, bottom: r, left: 0, right: width() - 1 })
+      row = Math.max(0, r - 1)
+    } else if (action === "up" || action === "down") {
+      row = Math.max(0, Math.min(rows.length - 1, r + (action === "up" ? -1 : 1)))
+      move("row", r, row)
     } else if (action === "columnsAscending" || action === "columnsDescending") {
       const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
-      const order = Array.from({ length: width }, (_, index) => index)
-      const key = (i: number) => rows[r].values[i]?.trim() ?? ""
-      order.sort((a, b) => compare.compare(key(a), key(b)) * (action === "columnsAscending" ? 1 : -1))
-      for (const line of lines) line.values = order.map(i => line.values[i] ?? "  ")
+      const order = Array.from({ length: width() }, (_, index) => index)
+      order.sort((a, b) => compare.compare(key(r, a), key(r, b)) * (action === "columnsAscending" ? 1 : -1))
+      for (const line of lines()) {
+        line.values = order.map(i => line.values[i] ?? "  ")
+        protectEdges(line)
+      }
       col = order.indexOf(c)
     } else if (action === "ascending" || action === "descending") {
       const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
-      body.sort((a,b) => compare.compare(a.values[c]?.trim() ?? "", b.values[c]?.trim() ?? "") * (action === "ascending" ? 1 : -1))
-      lines.splice(2, body.length, ...body)
-      row = body.indexOf(rows[r]) + 1
+      const order = rows.map((_, i) => i).slice(1)
+      order.sort((a, b) => compare.compare(key(a, c), key(b, c)) * (action === "ascending" ? 1 : -1))
+      const sorted = order.map(i => rows[i])
+      sorted.forEach((value,i) => { rows[i + 1] = value })
+      row = order.indexOf(r) + 1
     } else if (action.startsWith("align")) {
-      separator.values[c] = separator.values[c].replace(/:?-+:?/, action === "alignCenter" ? ":---:" : action === "alignRight" ? "---:" : ":---")
-    } else if (action === "addColumn" || (action === "removeColumn" && width > 1)) {
-      for (const line of lines) {
-        fill(line)
-        if (action === "addColumn") line.values.splice(c + 1, 0, line === separator ? " --- " : "  ")
-        else line.values.splice(c, 1)
-        if (line.values.length === 1) { line.before ||= "|"; line.after ||= "|" }
-      }
-      col = action === "addColumn" ? c + 1 : Math.min(c, width - 2)
+      setAlignment(c, action === "alignCenter" ? "center" : action === "alignRight" ? "right" : "left")
+    } else if (action === "addColumn" || action === "addColumnBefore" || action === "duplicateColumn") {
+      col = action === "addColumnBefore" ? c : c + 1
+      insertColumn(col, c, action === "duplicateColumn")
+    } else if (action === "removeColumn") {
+      remove({ top: 0, bottom: rows.length - 1, left: c, right: c })
+      col = Math.max(0, c - 1)
     } else if (action === "left" || action === "right") {
-      const dest = c + (action === "left" ? -1 : 1)
-      if (dest >= 0 && dest < width) {
-        for (const line of lines) {
-          fill(line)
-          line.values.splice(dest, 0, ...line.values.splice(c, 1))
-        }
-        col = dest
-      }
+      col = Math.max(0, Math.min(width() - 1, c + (action === "left" ? -1 : 1)))
+      move("column", c, col)
     }
     return { row, col }
   }
-  const serialize = () => lines.map(l => l.before + l.values.join("|") + l.after).join("\n")
-  return { rows, width, alignment, write, edit, serialize }
+  function read({ top, bottom, left, right }: TableSelection): TableData {
+    const columns = Array.from({ length: right - left + 1 }, (_, i) => left + i)
+    return { rows: rows.slice(top, bottom + 1).map(row => columns.map(c => row.values[c]?.trim() ?? "")),
+      alignment: columns.map(getAlignment) }
+  }
+  function paste({ row, col }: Cell, data: TableData) {
+    const oldWidth = width()
+    const right = col + data.alignment.length - 1, bottom = row + data.rows.length - 1
+    while (width() <= right) insertColumn(width(), width() - 1, false)
+    while (rows.length <= bottom) insertRow(rows.length)
+    for (let c = col; c <= right; c++) {
+      if (!row || c >= oldWidth) setAlignment(c, data.alignment[c - col])
+      for (let r = row; r <= bottom; r++) write(r, c, data.rows[r - row][c - col])
+    }
+    return { row: bottom, col: right }
+  }
+  // Map the cell editor's UTF-16 offsets to Markdown, including escaped pipes
+  // and explicit line breaks. CodeMirror counts one position per line break.
+  function offset({ row, col }: Cell, at: number) {
+    const line = rows[row]
+    let start = line.before.length
+    if (row) start += stringify(separator).length + 1
+    for (let r = 0; r < row; r++) start += stringify(rows[r]).length + 1
+    for (let c = 0; c < col && c < line.values.length; c++) start += line.values[c].length + 1
+    const raw = line.values[col] ?? ""
+    const padding = raw.trim() ? raw.length - raw.trimStart().length : Math.min(1, raw.length)
+    const text = raw.slice(padding)
+    let i = 0
+    while (at-- > 0 && i < text.length) {
+      if (text.startsWith("\\|", i)) i += 2
+      else if (text[i] === "<") i += /^<br\s*\/?>/i.exec(text.slice(i))?.[0].length ?? 1
+      else i++
+    }
+    return start + padding + i
+  }
+  function serialize() { return rows.length && width() ? lines().map(stringify).join("\n") : "" }
+  return { rows, get width() { return width() }, alignment: (c: number) => getAlignment(c) ?? "left",
+    write, edit, move, remove, read, paste, offset, serialize }
 }
+export type TableModel = ReturnType<typeof tableModel>

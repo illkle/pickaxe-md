@@ -126,6 +126,7 @@ function destination(node: SyntaxNode, state: EditorState) {
 export function internalLinks(options: InternalOptions = {}): CoreFeature {
   const source = options.suggest && completion(options.suggest, options.format)
   return {
+    inline: true,
     syntax: {
       defineNodes: ["WikiLink", "BlockId"],
       parseInline: [{

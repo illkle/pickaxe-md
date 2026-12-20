@@ -74,7 +74,7 @@ Pass these options directly to `core()`. Except for `appearance`, the display an
 | `lineNumbers` | Off | Show the line number gutter. |
 | `direction`, `spellcheck`, `tabSize` | CodeMirror defaults | Set `"ltr"` or `"rtl"`, browser spellcheck, and tab width in columns. |
 | `indentationGuides` | On | Draw vertical guides at parent list markers, including wrapped lines. |
-| `multipleCursors` | On | Alt/Option-click to add a cursor, Shift-Alt-drag for a rectangle, Escape to simplify the selection. |
+| `multipleCursors` | On | Alt/Option-click to add a cursor, Shift-Alt-drag for a rectangle, Escape to simplify the selection. The browser paints the primary range and a CodeMirror layer paints additional ranges. Omit a separate `drawSelection()` extension to keep native highlighting. |
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
 | `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. CodeMirror handles clipboard events. |
 
@@ -141,6 +141,33 @@ export const extensions = core({
 The demo indexes headings and block IDs in the local drafts. In the extended example, type `[[co`, press Tab, type `#`, then press Enter on a heading. Ctrl/Cmd-click the link to open that heading in the other note. The sample SVG is bundled locally.
 
 Tables support top-level pipe tables. Each row occupies one Markdown line. The grid displays escaped pipes as ordinary pipes while editing. Embedded files in cells show a label. Rich paste supports conventional HTML formatting and does not preserve arbitrary styles. Inline HTML and incomplete HTML blocks stay editable as text.
+
+### Table selection and context menus
+
+Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click a row or column grip to select it, or drag the grip to reorder. Copy and cut include Markdown, HTML and structured cell data. Pasting a rectangle can grow the grid. **Clear selection** keeps the grid dimensions. **Delete selection** removes whole rows or columns when fully selected. A document selection that covers a table keeps the grid visible.
+
+Use `tables` for the defaults. To customize right-click and Shift+F10, use `createTables(options)` in its place. The factory and all table types are exported by `pickaxe-md/tables`. The built-in menu accepts nested commands, disabled items and separators.
+
+```ts
+import { core } from "pickaxe-md/core"
+import { createTables } from "pickaxe-md/tables"
+
+const grid = createTables({
+  menuItems(items, context) {
+    if (context.selection) return items
+    return [
+      { id: "inspect", label: "Inspect cell", run: () => console.log(context.text) },
+      ...items.filter(item => item.id !== "descending"),
+      { id: "source", label: "Edit Markdown", separatorBefore: true, run: () => context.run("source") },
+    ]
+  },
+})
+export const extensions = core({ features: [grid] })
+```
+
+For a host-rendered menu, supply `onContextMenu(event, context, items)`. The callback receives the final items after `menuItems` runs. Render `children` recursively and call the chosen item's `run?.()`. You can also call `context.run("duplicateRow")` directly. Built-in commands ignore stale requests after the document changes or the grid unmounts. Set `contextMenu: false` to leave the browser menu untouched.
+
+Rows and columns are zero-based, including the header at row 0. The context includes the parent `view`, target `cell` element, `row`, `column`, `rowCount`, `columnCount`, cell Markdown in `text`, and an inclusive `selection` with `top`, `bottom`, `left` and `right` or `null`. Nested cell editors reuse the preset's inline features. Custom features can opt in with `inline: true`. Changes use the parent editor's history. Focusing a cell leaves table alignment and whitespace intact.
 
 ## Choose individual features
 

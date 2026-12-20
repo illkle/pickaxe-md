@@ -19,7 +19,7 @@ for (const feature of [null, ...modules, "core"]) {
       format: "esm", bundle: true, write: false, metafile: true, external,
     })
     const expected = ["dist/index.js", "<stdin>"]
-    if (feature === "core") expected.push("dist/appearance.js", ...modules.map(m => `dist/${m}.js`))
+    if (feature === "core") expected.push("dist/appearance.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (feature) expected.push(`dist/${feature}.js`)
     assert.deepEqual(Object.keys(result.metafile.inputs).sort(), expected.sort())
   })
@@ -34,7 +34,10 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     })
     const allowed = new Set(["<stdin>", "dist/index.js", "dist/" + name + ".js"])
     if (["html","callouts","tables"].includes(name)) allowed.add("dist/preview-blocks.js")
-    if (name === "tables") allowed.add("dist/table-model.js")
+    if (name === "tables") {
+      for (const helper of ["inline-editor", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])
+        allowed.add("dist/" + helper + ".js")
+    }
     const modules = Object.keys(result.metafile.inputs)
     assert.ok(modules.includes("dist/" + name + ".js"))
     assert.deepEqual(modules.filter(m => !allowed.has(m)), [])

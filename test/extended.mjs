@@ -16,6 +16,11 @@ test("Extended Live Preview in Chrome", async t => {
       import { insertTable } from "pickaxe-md/tables"
       import { undo, redo } from "@codemirror/commands"
       window.mode = value => view.dispatch({effects:setPreviewMode.of(value)})
+      window.cellState = () => {
+        const editor = EditorView.findFromDOM(document.querySelector(".cm-lp-cell-editor"))
+        const { anchor, head } = editor.state.selection.main
+        return [editor.state.sliceDoc(), anchor, head]
+      }
       window.selectRanges = (...ranges) => view.dispatch({
         selection: EditorSelection.create(ranges.map(([a, b]) => EditorSelection.range(a, b)))
       })
@@ -457,14 +462,13 @@ test("Extended Live Preview in Chrome", async t => {
     await mount(example, {readOnly: true})
     await paste("paste")
     assert.equal(await read(), example)
-    assert.equal(await get(".cm-lp-table select,.cm-lp-table textarea,.cm-lp-swatch").count(), 0)
+    assert.equal(await get(".cm-lp-table select,.cm-lp-cell-editor,.cm-lp-swatch").count(), 0)
     assert.equal(await run("insertTable"), false)
   })
 
   await t.test("table pointer, Tab, Enter, arrows, escaped aliases and soft breaks", async () => {
     await mount(example)
-    const field = get(".cm-lp-table textarea")
-    const selection = () => field.evaluate(el => [el.value, el.selectionStart, el.selectionEnd])
+    const selection = () => page.evaluate(() => cellState())
     const cell = get(".cm-lp-table td").first()
     const width = (await cell.boundingBox()).width
     await cell.locator("b").click()
@@ -496,7 +500,7 @@ test("Extended Live Preview in Chrome", async t => {
     assert.deepEqual(await selection(), ["\nx10", 2, 2])
     assert.equal(await read(), example.replace(" 10 ", " <br>x10 "))
     await key.press("Tab")
-    assert.equal(await get(".cm-lp-table td br").count(), 1)
+    assert.equal(await get(".cm-lp-table td > br").count(), 1)
     await key.press("Enter")
     assert.deepEqual(await selection(), ["", 0, 0])
     assert.equal(await get(".cm-lp-table td").count(), 9)
@@ -517,10 +521,10 @@ test("Extended Live Preview in Chrome", async t => {
     await key.press("ControlOrMeta+a")
     await key.type("C d|D")
     await key.press("Tab")
-    assert.equal(await table.locator("textarea").inputValue(), "2")
+    assert.equal(await page.evaluate(() => cellState()[0]), "2")
     assert.equal(await read(), example.replace("**B**", "C d\\|D"))
     await key.press("Escape")
-    assert.equal(await table.locator("textarea:focus").count(), 1)
+    assert.equal(await table.locator(".cm-lp-cell-editor .cm-content:focus").count(), 1)
     assert.equal(await first.textContent(), "C d|D")
     for (const action of ["addRow", "removeRow", "up", "down", "left", "right", "alignCenter", "alignLeft",
       "alignRight", "ascending", "descending", "columnsAscending", "columnsDescending", "removeColumn", "addColumn"]) {

@@ -52,7 +52,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 4 | [Table display][advanced] | ✅ Done | Render top-level pipe tables with alignment, empty cells, inline formatting and escaped pipes in wiki links and embed labels. Reveal Markdown on demand. |
 | 5 | [Embedded notes and fragments][embeds] | ⚪ Not planned | Show live content from another note, heading, list, or block. Refresh on changes and guard against recursive embeds. |
 | 5 | [Typed property editing][properties] | ⚪ Not planned | Edit text, lists, numbers, checkboxes, dates, date-times, and tags with keyboard navigation and localized YAML edits. |
-| 5 | [Visual table editing][advanced] | ✅ Done | Insert a grid, navigate cells with arrows, Tab and Enter, insert `<br>` with Shift-Enter, align columns, and add, move, remove and sort rows or columns. Follow the selected cell and support undo and redo. |
+| 5 | [Visual table editing][advanced] | ✅ Done | Edit inline Markdown in a cell, navigate with arrows, Tab and Enter, insert `<br>` with Shift-Enter, and select rectangles. Copy, cut, paste, clear and delete selections. Align, insert, duplicate, drag, remove and sort rows or columns. Customize or replace the context menu. Share the parent history. |
 
 ## Integration boundaries
 
@@ -84,7 +84,7 @@ The [extended fixture](test/fixtures/Extended.md) uses [a local image](test/fixt
 | Chrome, layout and interaction regressions | Check five heading offsets against the folding fixture, nested list disclosures, caret restoration, edits at fold boundaries and exact Source. At 16 px the nested example measures 162 px closed and 218 px open. Check its insets, code block corners in both states, and positions of the table and HTML below. |
 | Chrome, automated | Replayed the ordered list and table keys with cursor offsets. Tested folding and Source, task continuation, color changes, link completion, navigation, hover cancellation, footnotes, nested toggles, image sizing and zoom, fence reveal and copy, HTML sanitization, paste and drop, read-only mode, table editing and undo. |
 
-Backspace at the end of a fold in Obsidian removed part of the hidden text during a manual test. In pickaxe-md the first Backspace or Delete toward a fold opens it without changing the source. The editor keeps existing table padding on focus and edits only the affected text. Obsidian realigned the entire sample table. The table action menu and color selector use browser controls. The demo indexes its three drafts. Embedded files in cells appear as labels. Complex mixed list indentation, composed input and very large tables need more testing.
+Backspace at the end of a fold in Obsidian removed part of the hidden text during a manual test. In pickaxe-md the first Backspace or Delete toward a fold opens it without changing the source. The editor keeps existing table padding on focus and edits only the affected text. Obsidian realigned the entire sample table. The demo indexes its three drafts. Embedded files in cells appear as labels. Complex mixed list indentation, composed input and very large tables need more testing.
 
 Exact font rendering varies across platforms. The light palette, keyboard edge cases, and wrapped layouts still need direct comparison with Obsidian. The host chooses how to handle links and tags. Done tracks the behavior in the table. It does not imply a pixel-for-pixel match or identical behavior on every keyboard layout.
 

@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { tableModel } from "../dist/table-model.js"
+import { bounds, cellText, tableModel } from "../dist/table-model.js"
+import { markdown, parseCells, parseText } from "../dist/table-clipboard.js"
 
 test("cell edits retain outer pipes, whitespace, unknown markup and escaped separators", () => {
   const raw = " A | B | C  \n :- | :-: | -: \n a | [[n\\|label]] | ![[asset.png\\|100]] \n| b || {{unknown}} |"
@@ -26,4 +27,88 @@ test("removing a column from a borderless table leaves valid delimiters", () => 
   const model = tableModel("A|B\n---|---\n1|2")
   model.edit("removeColumn", 1, 0)
   assert.equal(model.serialize(), "|B|\n|---|\n|2|")
+})
+
+const source = "| Name | Qty | Ref |\n| :--- | ---: | :---: |\n| **B** | 2 | [[Compare\\|Link]] |\n| A | 10 | |"
+const full = { top: 0, bottom: 2, left: 0, right: 2 }
+
+test("header moves and duplicates keep one separator and leave unrelated source intact", () => {
+  for (const [command, row, col, reverse, target] of [
+    ["addRowAbove", 0, 0, "removeRow", { row: 0, col: 0 }],
+    ["addColumnBefore", 0, 0, "removeColumn", { row: 0, col: 0 }],
+    ["duplicateRow", 0, 1, "removeRow", { row: 1, col: 1 }],
+    ["duplicateColumn", 1, 2, "removeColumn", { row: 1, col: 3 }],
+    ["up", 1, 1, "down", { row: 0, col: 1 }],
+    ["right", 2, 1, "left", { row: 2, col: 2 }],
+  ]) {
+    const model = tableModel(source)
+    assert.deepEqual(model.edit(command, row, col), target)
+    const result = model.serialize()
+    assert.notEqual(result, source)
+    assert.match(result.split("\n")[1], /^[:\s|-]+$/)
+    const next = tableModel(result)
+    next.edit(reverse, target.row, target.col)
+    assert.equal(next.serialize(), source, command)
+  }
+  const last = tableModel("| A |\n| --- |\n| B |")
+  last.edit("removeColumn", 0, 0)
+  assert.equal(last.serialize(), "")
+})
+
+test("select, clear or remove rectangular rows and columns, including the header", () => {
+  const model = tableModel(source)
+  model.remove(bounds({row: 2, col: 1}, {row: 1, col: 0}))
+  assert.equal(model.serialize(), "| Name | Qty | Ref |\n| :--- | ---: | :---: |\n|  |  | [[Compare\\|Link]] |\n|  |  | |")
+  const columns = tableModel(source)
+  columns.remove({ ...full, right: 1 })
+  assert.equal(columns.serialize(), "| Ref |\n| :---: |\n| [[Compare\\|Link]] |\n| |")
+  const rows = tableModel(source)
+  rows.remove({ ...full, bottom: 0 })
+  assert.match(rows.serialize(), /^\| \*\*B\*\* \| 2 \| \[\[Compare\\\|Link\]\] \|\n\| :--- /)
+  const clear = tableModel(source)
+  clear.remove(full, true)
+  assert.equal(clear.rows.length, 3)
+  assert.equal(clear.width, 3)
+  clear.remove(full)
+  assert.equal(clear.serialize(), "")
+})
+
+test("Markdown, tab-separated values and native table data round-trip safely", () => {
+  const model = tableModel(source)
+  const data = model.read(full)
+  assert.equal(markdown(data), "| Name  | Qty |        Ref        |\n| :---- | --: | :---------------: |\n| **B** |   2 | [[Compare\\|Link]] |\n| A     |  10 |                   |")
+  assert.deepEqual(parseText(markdown(data)), data)
+  const structured = value => parseCells({ getData: type => type === "obsidian/table" ? value : "" })
+  assert.deepEqual(structured(JSON.stringify(data)), data)
+  for (const invalid of ["{", "null", "{}", '{"rows":[[]],"alignment":[]}', '{"rows":[[1]],"alignment":[null]}',
+    '{"rows":[["a"]],"alignment":["bad"]}', '{"rows":[["a","b"]],"alignment":[null]}']) {
+    assert.equal(structured(invalid), undefined)
+  }
+  assert.equal(parseText("just text"), undefined)
+  assert.equal(parseText("x\ty\nz"), undefined)
+  const tab = parseText("a|b\tc\r\nd\te\r\n")
+  assert.deepEqual(tab, { rows: [["a\\|b", "c"], ["d", "e"]], alignment: [null, null] })
+  assert.deepEqual(model.paste({ row: 2, col: 2 }, tab), { row: 3, col: 3 })
+  const reparsed = tableModel(model.serialize())
+  assert.equal(reparsed.rows.length, 4)
+  assert.equal(reparsed.width, 4)
+  assert.equal(reparsed.read({ top: 2, bottom: 3, left: 2, right: 3 }).rows[0][0], "a\\|b")
+  assert.equal(reparsed.alignment(2), "center")
+})
+
+test("cell offsets map across pipes, soft breaks, Unicode and repeated typing", () => {
+  const model = tableModel(source)
+  const cell = { row: 1, col: 2 }
+  const text = "[[Compare|Link]]\n🙂"
+  model.write(1, 2, text)
+  const raw = model.serialize()
+  assert.equal(cellText(model.rows[1].values[2]), text)
+  const from = model.offset(cell, 0)
+  assert.equal(raw.slice(from, model.offset(cell, text.length)), "[[Compare\\|Link]]<br>🙂")
+  assert.equal(raw[model.offset(cell, 10)], "L")
+  assert.equal(model.offset(cell, text.length), raw.indexOf("🙂") + 2)
+  const plain = tableModel("A|B\n---|---\n1|2")
+  plain.write(1, 0, "")
+  plain.write(1, 1, "")
+  assert.deepEqual(tableModel(plain.serialize()).rows.map(r => r.values.length), [2,2])
 })

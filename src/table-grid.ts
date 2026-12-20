@@ -1,0 +1,542 @@
+import { isolateHistory, redo, undo } from "@codemirror/commands"
+import { EditorSelection, Text } from "@codemirror/state"
+import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
+import { caretAt, paint, place, startEditing, type Placement } from "./table-cell.js"
+import { copyCells, markdown, parseCells, parseText } from "./table-clipboard.js"
+import { labels, showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
+import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
+
+export const grids = new WeakMap<HTMLElement, TableGrid>()
+
+function same(a: Cell | undefined, b: Cell) { return a?.row === b.row && a.col === b.col }
+function inside({ top, bottom, left, right }: TableSelection, { row, col }: Cell) {
+  return row >= top && row <= bottom && col >= left && col <= right
+}
+
+export function visibleGrids(view: EditorView) {
+  return Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-lp-table"), el => grids.get(el)!)
+}
+
+export class TableGrid {
+  readonly box: HTMLElement
+  readonly table: HTMLTableElement
+  readonly model
+  private current = { row: 0, col: 0 }
+  private editing?: { pos: Cell, editor: EditorView }
+  private area?: { anchor: Cell, head: Cell, bounds: TableSelection }
+  private cancelDrag?: () => void
+  private closeMenu?: () => void
+  private ignoreClick = false
+  private refreshTools?: (pos: Cell) => void
+  private readonly lifetime: AbortController
+  constructor(readonly view: EditorView, public raw: string, readonly options: TableOptions,
+    private readonly reveal: (from: number, to: number) => void) {
+    const doc = view.dom.ownerDocument
+    this.lifetime = new doc.defaultView!.AbortController()
+    const box = this.box = doc.createElement("div")
+    grids.set(box, this)
+    this.model = tableModel(raw)
+    box.className = "cm-lp-table"
+    box.dataset.readonly = String(view.state.readOnly)
+    const table = this.table = doc.createElement("table")
+    table.setAttribute("aria-label", "Markdown table")
+    box.append(table)
+    this.model.rows.forEach((line, row) => {
+      const tr = table.insertRow()
+      for (let col = 0; col < this.model.width; col++) {
+        const cell = doc.createElement(row ? "td" : "th")
+        cell.style.textAlign = this.model.alignment(col)
+        tr.append(cell)
+        paint(cell, line.values[col] ?? "")
+        if (!view.state.readOnly) this.bind(cell, { row, col })
+      }
+    })
+    if (view.state.readOnly) return
+    this.tools()
+    for (const type of ["copy", "cut", "paste"] as const) {
+      box.addEventListener(type, event => this.clipboard(event), true)
+    }
+    box.addEventListener("focusout", () => queueMicrotask(() => {
+      if (!box.isConnected || box.matches(":focus-within") || view.dom.querySelector(".cm-lp-table-menu")) return
+      this.deselect()
+      this.stopEditing()
+    }))
+  }
+  get from() { return this.view.posAtDOM(this.box) }
+  get to() { return this.from + this.raw.length }
+  private cell({ row, col }: Cell) { return this.table.rows[row]?.cells[col] }
+  private text({ row, col }: Cell) { return this.model.rows[row].values[col]?.trim() ?? "" }
+  private live() {
+    return this.box.isConnected && !this.view.state.readOnly &&
+      this.view.state.doc.sliceString(this.from, this.to) === this.raw
+  }
+  destroy() {
+    this.lifetime.abort()
+    this.closeMenu?.()
+    this.cancelDrag?.()
+    this.editing?.editor.destroy()
+    this.editing = undefined
+    grids.delete(this.box)
+  }
+
+  private stopEditing() {
+    const active = this.editing
+    if (!active) return
+    this.editing = undefined
+    active.editor.destroy()
+    paint(this.cell(active.pos), this.text(active.pos))
+  }
+
+  enter(pos: Cell, placement: Placement = "all") {
+    const cell = this.cell(pos)
+    if (!cell || !this.live()) return
+    this.deselect()
+    if (!same(this.editing?.pos, pos)) {
+      this.stopEditing()
+      this.current = pos
+      this.editing = { pos, editor: startEditing(this.view, cell, pos, cellText(this.text(pos)),
+        (e, editor) => this.key(e, pos, editor), update => this.sync(pos, update)) }
+    }
+    this.refreshTools?.(pos)
+    place(this.editing!.editor, placement)
+    cell.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }
+
+  private sync(pos: Cell, update: ViewUpdate) {
+    if ((!update.docChanged && !update.selectionSet) || this.editing?.editor !== update.view || !this.live()) return
+    const { state } = update
+    if (update.docChanged) this.model.write(pos.row, pos.col, state.doc.toString())
+    const offset = (at: number) => this.from + this.model.offset(pos, at)
+    const selection = EditorSelection.create(state.selection.ranges.map(r =>
+      EditorSelection.range(offset(r.anchor), offset(r.head))), state.selection.mainIndex)
+    this.commit(update.docChanged ? this.model.serialize() : this.raw, selection, true)
+  }
+
+  // Send only the changed slice to the outer editor. Typing keeps the active
+  // child mounted (including an in-progress composition) and shares undo history.
+  private commit(next: string, selection: EditorSelection, typing: boolean) {
+    const raw = this.raw
+    if (raw === next) {
+      if (!selection.eq(this.view.state.selection)) this.view.dispatch({ selection })
+      return
+    }
+    let left = 0, right = 0
+    while (left < raw.length && raw[left] === next[left]) left++
+    while (right < Math.min(next.length, raw.length) - left && raw[raw.length-1-right] === next[next.length-1-right]) right++
+    const from = this.from + left, to = this.to - right
+    if (typing) this.raw = next
+    this.view.dispatch({ changes: { from, to, insert: Text.of(next.slice(left, next.length - right).split("\n")) },
+      selection, annotations: typing ? [] : isolateHistory.of("full"), userEvent: typing ? "input.type" : "input.table" })
+  }
+
+  private change(model: ReturnType<typeof tableModel>, target: Cell, placement: Placement = "all") {
+    if (!this.live()) return
+    const start = this.from, next = model.serialize()
+    const row = Math.max(0, Math.min(target.row, model.rows.length - 1))
+    const col = Math.max(0, Math.min(target.col, model.width - 1))
+    const pos = { row, col }
+    const anchor = start + (next ? model.offset(pos, 0) : 0)
+    this.deselect()
+    this.stopEditing()
+    this.commit(next, EditorSelection.single(anchor), false)
+    const active = next && visibleGrids(this.view).find(g => g.from === start)
+    if (active) active.enter(pos, placement)
+    else this.view.focus()
+  }
+
+  private action(command: TableCommand, pos: Cell, selection?: TableSelection) {
+    if (!this.live()) return
+    if (command === "source") return this.reveal(this.from, this.to)
+    const model = tableModel(this.raw)
+    const { row, col } = pos
+    if (command === "copy" || command === "cut" || command === "paste") {
+      this.clipboardCommand(command, selection ?? bounds(pos))
+      return
+    }
+    if (command === "clear" || command === "delete") return this.remove(selection ?? bounds(pos), command === "clear")
+    if (selection && command.startsWith("align")) {
+      for (let c = selection.left; c <= selection.right; c++) model.edit(command, row, c)
+      return this.change(model, { row: selection.top, col: selection.left })
+    }
+    this.stopEditing()
+    const target = model.edit(command, row, col, (r, c) => this.cell({ row: r, col: c }).textContent ?? "")
+    this.change(model, target)
+  }
+
+  private remove(area: TableSelection, clear: boolean, backwards = true) {
+    const model = tableModel(this.raw)
+    model.remove(area, clear)
+    this.change(model, backwards ? { row: area.top, col: area.left } : { row: area.bottom, col: area.right },
+      backwards ? 0 : Infinity)
+  }
+
+  private paste(pos: Cell, data: TableData) {
+    const model = tableModel(this.raw)
+    this.change(model, model.paste(pos, data))
+  }
+
+  private clipboard(event: ClipboardEvent) {
+    const data = event.clipboardData
+    if (!data || !this.live()) return
+    const area = this.area?.bounds
+    if (event.type === "paste") {
+      const block = parseCells(data)
+      const pos = area ? { row: area.top, col: area.left } : this.current
+      if (block) this.paste(pos, block)
+      else if (area && data.getData("text/plain")) {
+        this.paste(pos, { rows: [[data.getData("text/plain")]], alignment: [null] })
+      } else return
+    } else {
+      if (!area) return
+      copyCells(data, this.model.read(area), this.box.ownerDocument)
+      if (event.type === "cut") this.remove(area, false)
+    }
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  private async clipboardCommand(command: "cut" | "copy" | "paste", area: TableSelection) {
+    const doc = this.box.ownerDocument
+    const clipboard = doc.defaultView?.navigator.clipboard
+    const before = this.view.state.doc
+    try {
+      if (command === "paste") {
+        const text = await clipboard?.readText()
+        if (text && this.live() && before === this.view.state.doc) this.paste({ row: area.top, col: area.left },
+          parseText(text) ?? { rows: [[text]], alignment: [null] })
+      } else {
+        // A copy event can transfer all four formats, including obsidian/table.
+        if (this.area && doc.execCommand?.("copy")) {
+          if (command === "cut") this.remove(area, false)
+        } else if (clipboard) {
+          await clipboard.writeText(markdown(this.model.read(area)))
+          if (command === "cut" && before === this.view.state.doc && this.live()) this.remove(area, false)
+        }
+      }
+    } catch { /* Clipboard permission denied. Leave the source untouched. */ }
+  }
+
+  private deselect() {
+    if (!this.area) return
+    for (const el of Array.from(this.table.querySelectorAll("[aria-selected=true]"))) {
+      el.removeAttribute("aria-selected")
+      el.removeAttribute("data-edges")
+    }
+    this.area = undefined
+    this.table.classList.remove("cm-lp-has-selection")
+  }
+  private select(anchor: Cell, head: Cell, force = false) {
+    if (!this.cell(head)) return
+    this.deselect()
+    if (same(anchor, head) && !force) return
+    const area = bounds(anchor, head)
+    this.area = { anchor, head, bounds: area }
+    this.table.classList.add("cm-lp-has-selection")
+    for (let row = area.top; row <= area.bottom; row++) for (let col = area.left; col <= area.right; col++) {
+      const cell = this.cell({ row, col })
+      cell.setAttribute("aria-selected", "true")
+      cell.dataset.edges = [row === area.top && "top", row === area.bottom && "bottom",
+        col === area.left && "left", col === area.right && "right"].filter(Boolean).join(" ")
+    }
+  }
+
+  private menu(event: MouseEvent, pos: Cell, keyboard = false) {
+    if (!this.live() || this.options.contextMenu === false) return
+    if (this.area && !inside(this.area.bounds, pos)) this.deselect()
+    const before = this.view.state.doc
+    const area = this.area?.bounds
+    const context: TableContext = {
+      view: this.view, cell: this.cell(pos), row: pos.row, column: pos.col, rowCount: this.model.rows.length,
+      columnCount: this.model.width, text: this.text(pos), selection: area ? { ...area } : null,
+      run: command => {
+        if (before === this.view.state.doc && this.live()) this.action(command, pos, area)
+      },
+    }
+    this.closeMenu = showMenu(event, context, this.options, keyboard) ?? undefined
+  }
+
+  private leave(before: boolean) {
+    const { state } = this.view
+    const number = state.doc.lineAt(before ? this.from : this.to).number + (before ? -1 : 1)
+    // Keep motion non-mutating at a document boundary.
+    const anchor = number < 1 ? 0 : number > state.doc.lines ? state.doc.length : state.doc.line(number).from
+    this.deselect()
+    this.stopEditing()
+    this.view.dispatch({ selection: { anchor }, scrollIntoView: true })
+    this.view.focus()
+  }
+
+  private key(event: KeyboardEvent, pos: Cell, editor?: EditorView): boolean {
+    if (event.isComposing || editor?.composing || event.defaultPrevented || !this.live()) return false
+    const { key, shiftKey: shift, altKey: alt, metaKey: meta, ctrlKey: ctrl } = event
+    const mod = ctrl || meta
+    const { row, col } = pos, { width, rows } = this.model
+    if ((key === "ContextMenu" || (key === "F10" && shift)) && this.options.contextMenu !== false) {
+      this.menu(new this.box.ownerDocument.defaultView!.MouseEvent("contextmenu", { cancelable: true }), pos, true)
+      return true
+    }
+    if (mod && !alt && /^(z|y)$/i.test(key)) {
+      const start = this.from
+      const changed = (shift || key.toLowerCase() === "y" ? redo : undo)(this.view)
+      if (changed) {
+        const grid = visibleGrids(this.view).find(g => g.from === start)
+        if (!grid?.followSelection()) this.view.focus()
+      }
+      return true
+    }
+    if (key === "Escape") {
+      this.deselect()
+      if (editor) editor.dispatch({ selection: { anchor: editor.state.selection.main.head } })
+      else this.enter(pos, 0)
+      return true
+    }
+    if (this.area && (key === "Backspace" || key === "Delete")) {
+      this.remove(this.area.bounds, false, key === "Backspace")
+      return true
+    }
+    if (key.startsWith("Arrow") && !alt && (!mod || key === "ArrowLeft" || key === "ArrowRight")) {
+      const range = editor?.state.selection.main
+      const horizontal = key === "ArrowLeft" || key === "ArrowRight"
+      const rtl = editor && range ? editor.textDirectionAt(range.head) === Direction.RTL : this.table.dir === "rtl"
+      const backward = horizontal ? (key === "ArrowLeft") !== rtl : key === "ArrowUp"
+      const step = backward ? -1 : 1
+      if (this.area && !shift) {
+        const { top, bottom, left, right } = this.area.bounds
+        this.enter(backward ? { row: top, col: left } : { row: bottom, col: right }, backward ? 0 : Infinity)
+        return true
+      }
+      if (!this.area && editor && range) {
+        if (editor.state.selection.ranges.length > 1 || (!shift && !range.empty)) return false
+        const edge = backward ? 0 : editor.state.doc.length
+        if (horizontal ? range.head !== edge : editor.moveToLineBoundary(range, !backward, true).head !== edge) return false
+      }
+      if (shift) {
+        const origin = this.area?.head ?? pos
+        const target = { row: origin.row + (horizontal ? 0 : step), col: origin.col + (horizontal ? step : 0) }
+        if (this.cell(target)) {
+          this.select(this.area?.anchor ?? pos, target)
+          this.cell(target).scrollIntoView({ block: "nearest", inline: "nearest" })
+        }
+        return true
+      }
+      const index = row * width + col + step * (horizontal ? 1 : width)
+      const next = { row: Math.floor(index / width), col: index % width }
+      if (this.cell(next)) this.enter(next, backward ? (horizontal ? Infinity : "lastLine") : 0)
+      else this.leave(backward)
+      return true
+    }
+    if (alt || mod) return false
+    if (key === "Enter" && shift && editor) {
+      editor.dispatch(editor.state.replaceSelection("\n"), { userEvent: "input.type", scrollIntoView: true })
+      return true
+    }
+    if (key === "Enter" && !editor && !this.area) {
+      this.enter(pos)
+      return true
+    }
+    if (key === "Tab" || key === "Enter") {
+      const index = row * width + col + (key === "Enter" ? width : shift ? -1 : 1)
+      if (index >= 0 && index < rows.length * width) this.enter({ row: Math.floor(index / width), col: index % width })
+      else {
+        const model = tableModel(this.raw)
+        this.change(model, model.edit(index < 0 ? "addRowAbove" : "addRow", row, index < 0 ? width - 1 : index % width))
+      }
+      return true
+    }
+    if (this.area && key.length === 1) {
+      const { top, left } = this.area.bounds
+      const model = tableModel(this.raw)
+      model.remove(this.area.bounds, true)
+      model.write(top, left, key)
+      this.change(model, { row: top, col: left }, Infinity)
+      return true
+    }
+    return false
+  }
+
+  // Restore a parent selection after a history step, a search or a mode switch.
+  followSelection() {
+    const sel = this.view.state.selection.main
+    if (!this.live() || sel.from < this.from || sel.to > this.to || this.view.state.selection.ranges.length !== 1) return false
+    const first = this.view.state.doc.lineAt(this.from).number
+    const line = this.view.state.doc.lineAt(sel.head).number - first
+    const row = Math.max(0, line - 1)
+    if (!this.model.rows[row]) return false
+    for (let col = 0; col < this.model.width; col++) {
+      const cell = { row, col }
+      const start = this.from + this.model.offset(cell, 0)
+      const text = cellText(this.text(cell))
+      if (sel.from < start || sel.to > this.from + this.model.offset(cell, text.length)) continue
+      const offset = (target: number) => {
+        let low = 0, high = text.length
+        while (low < high) {
+          const mid = (low + high) >> 1
+          if (this.from + this.model.offset(cell, mid) < target) low = mid + 1
+          else high = mid
+        }
+        return low
+      }
+      const anchor = offset(sel.anchor), head = offset(sel.head)
+      this.enter(cell, anchor)
+      if (anchor !== head) this.editing?.editor.dispatch({ selection: { anchor, head } })
+      return true
+    }
+    return false
+  }
+
+  private bind(cell: HTMLTableCellElement, pos: Cell) {
+    cell.tabIndex = -1
+    cell.onfocus = () => { this.current = pos; this.refreshTools?.(pos) }
+    cell.onpointerenter = () => this.refreshTools?.(pos)
+    cell.onkeydown = event => {
+      if (event.target === cell && this.key(event, pos)) event.preventDefault()
+    }
+    cell.oncontextmenu = event => this.menu(event, pos)
+    cell.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary || event.defaultPrevented) return
+      this.ignoreClick = false
+      const extend = event.shiftKey && (this.editing || this.area) && !same(this.editing?.pos, pos)
+      const origin = extend ? this.area?.anchor ?? this.current : pos
+      if (!same(this.editing?.pos, pos)) event.preventDefault()
+      if (extend) {
+        this.select(origin, pos)
+        this.ignoreClick = true
+      } else this.deselect()
+      if (event.pointerType === "touch") return
+      this.drag(event, next => {
+        if (same(pos, next) && !this.ignoreClick) return
+        this.ignoreClick = true
+        if (!this.editing) this.cell(origin).focus({ preventScroll: true })
+        this.select(origin, next)
+      })
+    }
+    cell.onclick = event => {
+      if (event.detail === 4) {
+        this.select({ row: 0, col: 0 }, { row: this.model.rows.length - 1, col: this.model.width - 1 }, true)
+        return
+      }
+      if ((event.detail && this.ignoreClick) || (event.target as Element).closest(".cm-lp-cell-editor")) return
+      this.enter(pos, event.detail ? caretAt(cell, event) : "all")
+    }
+  }
+
+  private drag(event: PointerEvent, move: (next: Cell) => void, finish?: () => void) {
+    this.cancelDrag?.()
+    const doc = this.box.ownerDocument, win = doc.defaultView!
+    const drag = new win.AbortController()
+    const options = { signal: drag.signal, capture: true }
+    this.cancelDrag = () => drag.abort()
+    doc.addEventListener("pointermove", e => {
+      if (e.pointerId !== event.pointerId) return
+      const rect = this.table.getBoundingClientRect()
+      const target = (this.view.root.elementFromPoint(
+        Math.min(rect.right - 2, Math.max(rect.left + 2, e.clientX)),
+        Math.min(rect.bottom - 2, Math.max(rect.top + 2, e.clientY))) as Element | null)?.closest<HTMLTableCellElement>("td,th")
+      if (!target || !this.table.contains(target)) return
+      move({ row: (target.parentElement as HTMLTableRowElement).rowIndex, col: target.cellIndex })
+    }, options)
+    doc.addEventListener("pointerup", e => {
+      if (e.pointerId !== event.pointerId) return
+      drag.abort()
+      finish?.()
+    }, options)
+    doc.addEventListener("pointercancel", this.cancelDrag, options)
+    win.addEventListener("blur", this.cancelDrag, { signal: drag.signal })
+  }
+
+  private tools() {
+    const doc = this.box.ownerDocument
+    const wrap = doc.createElement("div")
+    wrap.className = "cm-lp-table-body"
+    this.box.append(wrap)
+    wrap.append(this.table)
+    const tools = doc.createElement("div")
+    tools.className = "cm-lp-table-tools"
+    wrap.append(tools)
+
+    // The compact launcher keeps source access and the additional sort
+    // commands available to touch and keyboard users.
+    const select = doc.createElement("select")
+    select.setAttribute("aria-label", "Table actions")
+    for (const [value, label] of Object.entries({ "": "⋯", ...labels })) {
+      if (["cut","copy","paste","clear","delete"].includes(value)) continue
+      const option = doc.createElement("option")
+      option.value = value
+      option.textContent = label
+      select.append(option)
+    }
+    select.onchange = () => {
+      const action = select.value as TableCommand
+      select.value = ""
+      if (action) this.action(action, this.current)
+    }
+    tools.append(select)
+    function button(name: string, label: string, text: string) {
+      const el = doc.createElement("button")
+      el.type = "button"
+      el.setAttribute("aria-label", label)
+      el.title = label
+      el.textContent = text
+      el.className = "cm-lp-" + name
+      el.onmousedown = e => e.preventDefault()
+      tools.append(el)
+      return el
+    }
+    const lastRow = this.model.rows.length - 1, lastCol = this.model.width - 1
+    button("addColumn", labels.addColumn, "+").onclick = () => this.action("addColumn", { row: this.current.row, col: lastCol })
+    button("addRow", labels.addRow, "+").onclick = () => this.action("addRow", { row: lastRow, col: this.current.col })
+
+    let hover = this.current
+    const grip = (axis: "row" | "column") => {
+      const byRow = axis === "row"
+      const handle = button(axis + "-handle", byRow ? "Select or move row" : "Select or move column", "⠿")
+      const choose = (pos: Cell) => {
+        const first = byRow ? { row: pos.row, col: 0 } : { row: 0, col: pos.col }
+        this.cell(first).focus({ preventScroll: true })
+        this.select(first, byRow ? { row: pos.row, col: lastCol } : { row: lastRow, col: pos.col }, true)
+      }
+      handle.onpointerdown = event => {
+        if (event.button !== 0 || !event.isPrimary) return
+        event.preventDefault()
+        const src = hover
+        const index = (cell: Cell) => byRow ? cell.row : cell.col
+        let dest = index(src)
+        choose(src)
+        this.drag(event, next => {
+          dest = index(next)
+          this.table.querySelector("[data-drop]")?.removeAttribute("data-drop")
+          if (dest !== index(src)) {
+            const target = byRow ? this.table.rows[dest] : this.table.rows[0].cells[dest]
+            target.dataset.drop = byRow ? dest < src.row ? "above" : "below" : dest < src.col ? "before" : "after"
+          }
+        }, () => {
+          this.table.querySelector("[data-drop]")?.removeAttribute("data-drop")
+          if (dest === index(src)) return
+          const model = tableModel(this.raw)
+          model.move(axis, index(src), dest)
+          this.change(model, byRow ? { row: dest, col: src.col } : { row: src.row, col: dest })
+        })
+      }
+      handle.onclick = event => { if (!event.detail) choose(hover) }
+      handle.oncontextmenu = event => this.menu(event, hover)
+      return handle
+    }
+    const row = grip("row"), column = grip("column")
+    this.refreshTools = pos => {
+      hover = pos
+      const cell = this.cell(pos)
+      row.style.top = cell.offsetTop + "px"
+      row.style.height = cell.offsetHeight + "px"
+      column.style.left = cell.offsetLeft + "px"
+      column.style.width = cell.offsetWidth + "px"
+    }
+    this.table.onpointerleave = e => {
+      if (!wrap.contains(e.relatedTarget as Node | null)) this.refreshTools?.(this.current)
+    }
+    if (doc.defaultView?.ResizeObserver) {
+      const observer = new doc.defaultView.ResizeObserver(() => this.refreshTools?.(hover))
+      observer.observe(this.table)
+      this.lifetime.signal.addEventListener("abort", () => observer.disconnect())
+    }
+  }
+}

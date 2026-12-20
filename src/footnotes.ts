@@ -4,6 +4,7 @@ import type { CoreFeature } from "./core.js"
 
 const definition = /^\[\^([^\]\s]+)\]:[ \t]*/
 export const footnotes: CoreFeature = {
+  inline: true,
   syntax: {
     defineNodes: ["NoteRef", "InlineNote", { name: "NoteDefinition", block: true }, "NoteLabel"],
     parseBlock: [{

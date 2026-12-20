@@ -1,0 +1,308 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { build } from "esbuild"
+import { chromium } from "playwright-core"
+
+const original = "Before\n\n| Name | Qty | Ref |\n| :--- | ---: | :---: |\n| **B** | 2 | [[Compare\\|Link]] |\n| A | 10 | |\n\nAfter {{unchanged}}"
+
+test("Table interactions in Chrome", async t => {
+  const bundle = await build({
+    stdin: { resolveDir: process.cwd(), contents: `
+      import { EditorView } from "@codemirror/view"
+      import { EditorState } from "@codemirror/state"
+      import { core, setPreviewMode } from "pickaxe-md/core"
+      import { createTables } from "pickaxe-md/tables"
+      import { internalLinks } from "pickaxe-md/internal"
+      import { undo, redo } from "@codemirror/commands"
+      window.mount = (doc, kind) => {
+        window.view?.destroy()
+        window.events = []
+        const options = kind === "native" ? {contextMenu:false} : kind === "custom" ? {
+          menuItems(items, ctx) {
+            return [
+              {id:"host", label:"<img> " + ctx.text, run: () => events.push([ctx.row,ctx.column,ctx.text])},
+              {id:"other", label:"Unavailable", disabled:true},
+              {...items[0],label:"Change row",children:items[0].children.filter(item => item.id === "addRowAbove")},
+            ]
+          },
+        } : kind === "render" ? {
+          onContextMenu(event, ctx, items) {
+            events.push([event.defaultPrevented, ctx.row, ctx.column, ctx.rowCount, ctx.columnCount,
+              ctx.selection, ctx.text, items.map(item => item.id)])
+            window.invoke = ctx.run
+          },
+        } : {}
+        window.view = new EditorView({ parent: document.body, doc,
+          extensions: [core({appearance:"dark", features:[createTables(options),internalLinks()]}),
+            EditorState.readOnly.of(kind === "readOnly")] })
+        view.focus()
+      }
+      window.read = () => view.state.sliceDoc()
+      window.parentSelection = () => view.state.selection.main
+      window.select = (anchor, head=anchor) => {view.focus();view.dispatch({selection:{anchor,head}})}
+      window.mode = value => view.dispatch({effects:setPreviewMode.of(value)})
+      window.undo = () => undo(view)
+      window.redo = () => redo(view)
+      window.cell = () => {
+        const node = document.querySelector(".cm-lp-cell-editor")
+        if (!node) return null
+        const editor = EditorView.findFromDOM(node)
+        const { anchor, head } = editor.state.selection.main
+        const target = node.closest("td,th")
+        return [target.parentElement.rowIndex,target.cellIndex,editor.state.sliceDoc(),anchor,head,editor.hasFocus]
+      }
+      window.clip = (type, data={}) => {
+        const transfer = new DataTransfer()
+        for (const [mime, value] of Object.entries(data)) transfer.setData(mime,value)
+        const event = new ClipboardEvent(type,{bubbles:true,cancelable:true,clipboardData:transfer})
+        document.activeElement.dispatchEvent(event)
+        return Object.fromEntries(transfer.types.map(mime => [mime,transfer.getData(mime)]))
+      }
+    ` }, bundle: true, write: false,
+  })
+  const browser = await chromium.launch({ channel: "chrome", headless: true })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 720, height: 660 } })
+  const errors = []
+  page.on("pageerror", e => errors.push(e.stack))
+  page.on("console", e => { if (e.type() === "error") errors.push(e.text()) })
+  page.setDefaultTimeout(2000)
+  await page.setContent("<!doctype html><body></body>")
+  await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  const mount = (kind = "", doc = original) => page.evaluate(([doc, kind]) => mount(doc, kind), [doc, kind])
+  const read = () => page.evaluate(() => read())
+  const current = () => page.evaluate(() => cell())
+  const select = (a,b) => page.evaluate(([a,b]) => select(a,b), [a,b])
+  const press = async keys => { for (const key of keys.split(" ")) await page.keyboard.press(key) }
+  const get = selector => page.locator(selector)
+  const cell = (row, column) => get("tr").nth(row).locator("td, th").nth(column)
+  const action = id => get('[data-action="' + id + '"]')
+  const count = () => get("td[aria-selected=true], th[aria-selected=true]").count()
+  const right = { button: "right" }
+  const checkUndo = async () => {
+    const changed = await read()
+    assert.notEqual(changed, original)
+    assert.ok(changed.endsWith("After {{unchanged}}"))
+    assert.equal(await page.evaluate(() => undo()), true)
+    assert.equal(await read(), original)
+    assert.equal(await page.evaluate(() => redo()), true)
+    assert.equal(await read(), changed)
+  }
+  const drag = async (from, to) => {
+    async function point(loc) {
+      const r = await loc.boundingBox()
+      return [r.x + r.width / 2, r.y + r.height / 2]
+    }
+    await page.mouse.move(...await point(from))
+    await page.mouse.down()
+    await page.mouse.move(...await point(to), { steps: 8 })
+    await page.mouse.up()
+  }
+
+  await t.test("row, column and sort menus target the clicked cell and share one history", async () => {
+    for (const [group, id, row, col, check] of [
+      ["row", "duplicateRow",1,1, text => text.match(/\*\*B\*\*/g).length === 2],
+      ["row", "addRowAbove",0,0, text => text.includes("|  |  |  |\n| :--- |")],
+      ["column", "duplicateColumn",1,2, text => text.includes("Ref | Ref |")],
+      ["column", "addColumnBefore",1,1, text => text.includes("Name |  | Qty")],
+      ["column", "alignCenter",1,1, text => text.includes(":--- | :---: |")],
+      [null, "ascending",1,0, text => text.indexOf("| A |") < text.indexOf("**B**")],
+    ]) {
+      await mount()
+      await cell(row,col).click(right)
+      assert.equal(await get('[role="menu"]').count(), 1)
+      if (group) await action(group).hover()
+      await action(id).click()
+      assert.equal(await get('[role="menu"]').count(), 0)
+      assert.ok(check(await read()), id)
+      await checkUndo()
+    }
+  })
+
+  await t.test("keyboard submenus, Escape restores the cell editor, outside press and teardown", async () => {
+    await mount()
+    await cell(1,1).click()
+    await press("Shift+F10 ArrowRight")
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "addRowAbove")
+    await press("End")
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "removeRow")
+    await press("ArrowLeft ArrowDown ArrowRight")
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "addColumnBefore")
+    await press("Escape Escape")
+    assert.equal((await current()).at(-1), true)
+    await get(".cm-lp-cell-editor").click(right)
+    await get(".cm-line").first().click()
+    assert.equal(await get('[role="menu"]').count(), 0)
+    await cell(0,0).click(right)
+    await page.evaluate(() => mode("source"))
+    assert.equal(await get('[role="menu"]').count(), 0)
+    assert.equal(await read(), original)
+  })
+
+  await t.test("the host can relabel, filter, extend or completely replace the menu", async () => {
+    await mount("custom")
+    await cell(1,2).click(right)
+    assert.equal(await action("host").innerText(), "<img> [[Compare\\|Link]]")
+    assert.equal(await get(".cm-lp-table-menu img").count(), 0)
+    assert.equal(await action("other").isDisabled(), true)
+    assert.equal(await action("row").innerText(), "Change row")
+    await action("row").hover()
+    assert.equal(await action("removeRow").count(), 0)
+    await action("host").click()
+    assert.deepEqual(await page.evaluate(() => events), [[1,2,"[[Compare\\|Link]]"]])
+    assert.equal(await read(), original)
+    await mount("render")
+    await cell(1,1).click(right)
+    assert.equal(await get('[role="menu"]').count(), 0)
+    assert.deepEqual(await page.evaluate(() => events), [[true,1,1,3,3,null,"2",["row","column","ascending","descending"]]])
+    await page.evaluate(() => invoke("duplicateRow"))
+    assert.equal(await get("tr").count(), 4)
+    await page.evaluate(() => invoke("removeRow"))
+    assert.equal(await get("tr").count(), 4)
+    await mount("render")
+    await drag(cell(1,0),cell(2,1))
+    await cell(1,1).click(right)
+    assert.deepEqual(await page.evaluate(() => events[0][5]), { top:1, bottom:2, left:0, right:1 })
+    await page.evaluate(() => {mode("source");invoke("delete")})
+    assert.equal(await read(), original)
+    for (const kind of ["native","readOnly"]) {
+      await mount(kind)
+      const allowed = await cell(1,0).evaluate(el => el.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true,cancelable:true})))
+      assert.equal(allowed, true)
+      assert.equal(await get('[role="menu"]').count(), 0)
+    }
+  })
+
+  await t.test("arrows inside and across the grid, reverse Tab insertion, exact soft-break offsets", async () => {
+    await mount()
+    await select(7)
+    for (const [key, expected] of [
+      ["ArrowDown", [0,0,"Name",0,0]],
+      ["ArrowDown", [1,0,"**B**",0,0]],
+      ["ArrowLeft", [0,2,"Ref",3,3]],
+      ["ArrowRight", [1,0,"**B**",0,0]],
+      ["Tab", [1,1,"2",0,1]],
+      ["ArrowRight", [1,1,"2",1,1]],
+      ["ArrowDown", [2,1,"10",0,0]],
+      ["ArrowUp", [1,1,"2",0,0]],
+      ["Enter", [2,1,"10",0,2]],
+      ["ArrowDown", [2,1,"10",2,2]],
+    ]) {
+      await press(key)
+      assert.deepEqual(await current(), [...expected,true], key)
+    }
+    await press("ArrowDown")
+    assert.equal(await current(), null)
+    assert.equal(await page.evaluate(() => parentSelection().head), original.indexOf("\n\nAfter") + 1)
+    await press("ArrowUp")
+    assert.deepEqual(await current(), [2,0,"A",0,0,true])
+    assert.equal(await read(), original)
+    await press("ArrowUp ArrowUp Shift+Tab")
+    assert.deepEqual(await current(), [0,2,"",0,0,true])
+    assert.equal(await get("tr").count(), 4)
+    await checkUndo()
+
+    await mount()
+    await cell(1,1).click()
+    await press("Tab ArrowRight Shift+Enter")
+    await page.keyboard.type("abc")
+    assert.deepEqual(await current(), [1,2,"[[Compare|Link]]\nabc",20,20,true])
+    assert.equal(await read(), original.replace("Link]]", "Link]]<br>abc"))
+    assert.equal(await page.evaluate(() => parentSelection().head), (await read()).indexOf("abc") + 3)
+    await press("ArrowDown ArrowUp")
+    assert.deepEqual(await current(), [1,2,"[[Compare|Link]]\nabc",17,17,true])
+  })
+
+  await t.test("Shift arrows grow and shrink the rectangle, ordinary arrows resume text entry", async () => {
+    await mount()
+    await select(7)
+    await press("ArrowDown Shift+ArrowRight")
+    assert.deepEqual(await current(), [0,0,"Name",0,1,true])
+    assert.equal(await count(), 0)
+    for (const [key,n] of [["Down",2],["Right",4],["Down",6],["Down",6],["Left",3],["Up",2],["Up",0]]) {
+      await press("Shift+Arrow" + key)
+      assert.equal(await count(), n, key)
+    }
+    await press("Shift+ArrowDown Shift+ArrowRight ArrowRight")
+    assert.deepEqual(await current(), [1,1,"2",1,1,true])
+    await press("Shift+ArrowRight")
+    assert.equal(await count(), 2)
+    await press("ArrowLeft")
+    assert.deepEqual(await current(), [1,1,"2",0,0,true])
+    assert.equal(await read(), original)
+    await cell(2,2).click({ modifiers: ["Shift"] })
+    assert.equal(await count(), 4)
+    await cell(1,2).click(right)
+    await action("clear").click()
+    assert.equal(await read(), original.replace("2 | [[Compare\\|Link]]", " | ").replace("10 | |", " |  |"))
+    await checkUndo()
+  })
+
+  await t.test("pointer selection, clipboard formats, expanding paste and delete", async () => {
+    await mount()
+    await drag(cell(1,2),cell(0,0))
+    assert.equal(await count(), 6)
+    const copied = await page.evaluate(() => clip("copy"))
+    assert.equal(copied["text/plain"], copied["text/markdown"])
+    assert.match(copied["text/html"], /<table>/)
+    assert.deepEqual(JSON.parse(copied["obsidian/table"]), {
+      rows:[["Name","Qty","Ref"],["**B**","2","[[Compare\\|Link]]"]],
+      alignment:["left","right","center"],
+    })
+    await cell(2,1).click()
+    await page.evaluate(data => clip("paste", data), copied)
+    assert.equal(await get("tr").count(), 4)
+    assert.equal(await get("th").count(), 4)
+    assert.equal((await read()).match(/Compare\\\|Link/g).length, 2)
+    await checkUndo()
+    await mount()
+    await drag(cell(1,0),cell(2,2))
+    assert.equal(await count(), 6)
+    await page.evaluate(() => clip("cut"))
+    assert.equal(await get("tr").count(), 1)
+    await checkUndo()
+    await mount()
+    await drag(cell(0,0),cell(2,2))
+    await press("Backspace")
+    assert.equal(await read(), "Before\n\n\n\nAfter {{unchanged}}")
+    await checkUndo()
+  })
+
+  await t.test("grips select and reorder complete rows and columns", async () => {
+    await mount()
+    await cell(1,1).hover()
+    await get(".cm-lp-row-handle").click()
+    assert.equal(await count(), 3)
+    await press("Escape")
+    await cell(1,1).hover()
+    await drag(get(".cm-lp-row-handle"), cell(2,0))
+    assert.ok((await read()).indexOf("| A |") < (await read()).indexOf("**B**"))
+    await checkUndo()
+    await mount()
+    await cell(0,1).hover()
+    await drag(get(".cm-lp-column-handle"), cell(0,0))
+    assert.match(await read(), /\| Qty \| Name \| Ref \|\n\| ---: \| :--- \| :---: \|/)
+    await checkUndo()
+  })
+
+  await t.test("inline editing shares parent history, leaves unknown text untouched and restores Source offsets", async () => {
+    await mount()
+    await cell(1,1).click()
+    await press("ControlOrMeta+a ControlOrMeta+b")
+    assert.equal(await read(), original.replace(" 2 ", " **2** "))
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), original)
+    await press("ControlOrMeta+Shift+z")
+    assert.equal(await read(), original.replace(" 2 ", " **2** "))
+    await cell(2,1).click()
+    await press("ControlOrMeta+a")
+    await page.keyboard.type("[[Other|Alias]]")
+    const expected = original.replace(" 2 ", " **2** ").replace(" 10 ", " [[Other\\|Alias]] ")
+    assert.equal(await read(), expected)
+    await page.evaluate(() => mode("source"))
+    assert.equal(await get(".cm-lp-table").count(), 0)
+    assert.equal(await page.evaluate(() => parentSelection().head), expected.indexOf("Alias]]") + 7)
+    assert.equal(await read(), expected)
+  })
+  assert.deepEqual(errors, [])
+})
