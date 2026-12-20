@@ -20,7 +20,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 1 | [Editor display options][settings] | ✅ Done | Configure line numbers, readable width in characters, tab width, direction, and spellcheck. |
 | 1 | [Source mode][modes] | ✅ Done | Show raw Markdown with typography and syntax colors while preserving the document, selection and folds. |
 | 2 | [Live Preview reveal][modes] | ✅ Done | Reveal markers for the selected inline spans and lines, including incomplete spans. Delay marker reveal until a drag finishes. Select complete pairs on double-click and lines on triple-click. Keep adjacent formatting and task labels in preview. |
-| 2 | [Multiple cursors][cursors] | ✅ Done | Alt/Option-click to add cursors, Shift-Alt-drag for a rectangle, and Escape to simplify the selection. |
+| 2 | [Multiple cursors][cursors] | ✅ Done | Alt/Option-click to add cursors, Shift-Alt-drag or middle-button drag for a rectangle, and Escape to simplify the selection. |
 | 2 | [Bulleted, numbered, and nested lists][syntax] | ✅ Done | Preview bullets and explicit numbers, keeping the original nesting. Editing commands are tracked separately. |
 | 2 | [Task list checkboxes][syntax] | ✅ Done | Recognize a single UTF-16 code unit between brackets followed by whitespace. Space is unchecked. Non-space symbols are checked. Only `x` and `X` cross out the label. Undo restores the original marker. |
 | 2 | [Highlights][syntax] | ✅ Done | Render `==text==` with a default color or a red, orange, yellow, green, blue, or purple circle or square prefix. |
@@ -104,6 +104,8 @@ Additional cell navigation checks covered 144 page and document jumps, including
 For the text menu, 20 pointer actions on a reverse selection matched in both editors. A separate set of 2,022 command calls compared Markdown, anchor and head across links, paragraphs, callouts, tables, code blocks, horizontal rules and footnotes. There were 12 differences. Eleven were numbers inside new fenced blocks, which this library intentionally preserves. One involved the parent counter after wrapping an indented list item in a callout. Footnote checks used a simulated index of numeric definitions. A paired pointer run compared 308 cases around inline syntax, including delayed selection of HTML source.
 
 A further comparison covered 392 pointer drags across rendered and editable spans, callouts, tables and code. Of these, 379 matched the selection, focus and document length directly. In 12 cases Obsidian padded the table when entering a cell. The selected cell text matched, but the parent Markdown offsets changed. This editor preserves the original padding. For one reverse drag across a short inline HTML element, repeated reference runs gave different bounds. This editor keeps the entire HTML fragment selected in either direction when dragging between its edges.
+
+For rectangular selections and modifier clicks, 396 gestures matched every selection range, main index and the result of Escape. Left-button drags hold the pre-drag layout. A middle-button drag reveals markup as the pointer moves.
 
 For headings, all 10,037 key steps matched across the six levels, including titles with bold, code, tags and trailing hashes. An additional 7,306 steps matched on titles with unusual spacing and mixed inline markup.
 

@@ -188,7 +188,7 @@ export function editorOptions(options: EditorOptions = {}): Extension {
   if (options.multipleCursors !== false) extensions.push(
     EditorState.allowMultipleSelections.of(true),
     EditorView.clickAddsSelectionRange.of(event => event.altKey && !event.ctrlKey && !event.metaKey),
-    rectangularSelection({ eventFilter: e => e.button === 1 || e.altKey && e.shiftKey }),
+    rectangularSelection({ eventFilter: e => e.button === 1 || e.button === 0 && e.altKey && e.shiftKey }),
     keymap.of([{ key: "Escape", run: simplifySelection }]),
   )
   if (options.autoPair !== false) extensions.push(autoPair, markdownPairs, closeBrackets(), keymap.of(closeBracketsKeymap))

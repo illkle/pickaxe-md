@@ -36,10 +36,12 @@ export function previewMode(state: EditorState): PreviewMode {
 // Keep geometry stable under the pointer. The real selection continues
 // to update synchronously for copying, typing, undo and host callbacks.
 const finishGesture = StateEffect.define<null>()
-const held = StateField.define<EditorSelection | null>({
+const beginMiddleDrag = StateEffect.define<null>()
+const held = StateField.define<EditorSelection | "middle" | null>({
   create: () => null,
   update(value, tr) {
     if (tr.docChanged || tr.reconfigured || tr.effects.some(e => e.is(finishGesture) || e.is(setPreviewMode))) return null
+    if (tr.effects.some(e => e.is(beginMiddleDrag))) return "middle"
     if (!tr.selection) return value
     return tr.isUserEvent("select.pointer") ? value ?? tr.startState.selection : null
   },
@@ -47,7 +49,8 @@ const held = StateField.define<EditorSelection | null>({
 
 /** Selection to use for preview visibility during a mouse gesture. */
 export function previewSelection(state: EditorState) {
-  return state.field(held, false) ?? state.selection
+  const selection = state.field(held, false)
+  return selection && selection !== "middle" ? selection : state.selection
 }
 
 const gestures = ViewPlugin.fromClass(class {
@@ -57,14 +60,18 @@ const gestures = ViewPlugin.fromClass(class {
   constructor(readonly view: EditorView) {
     this.win = view.dom.ownerDocument.defaultView!
   }
-  start() {
+  start(button: number) {
     this.destroy()
+    // Middle-button column selection tracks the revealed Markdown on
+    // every pointer move. A left drag freezes the original layout.
+    if (button === 1) this.view.dispatch({ effects: beginMiddleDrag.of(null) })
     const listeners = this.listeners = new this.win.AbortController()
     const options = { signal: listeners.signal, capture: true }
     const end = () => {
       listeners.abort()
       this.listeners = undefined
-      this.schedule()
+      if (this.view.state.field(held) === "middle") this.view.dispatch({ effects: finishGesture.of(null) })
+      else this.schedule()
     }
     for (const event of ["mouseup", "dragend", "pointercancel"]) this.win.addEventListener(event, end, options)
     this.win.addEventListener("blur", end, { signal: listeners.signal })
@@ -83,7 +90,7 @@ const gestures = ViewPlugin.fromClass(class {
     this.listeners?.abort()
     this.win.clearTimeout(this.timer)
   }
-}, { eventHandlers: { mousedown(event) { if (event.button === 0) this.start() } } })
+}, { eventHandlers: { mousedown(event) { if (event.button <= 1) this.start(event.button) } } })
 
 const selectLines = EditorView.mouseSelectionStyle.of((view, event) => {
   if (event.detail !== 3 || event.button) return null
@@ -161,7 +168,7 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
 // Keyboard navigation is calculated against the preceding visual layout.
 // Snap endpoints before exposing the new line, while we still know which
 // delimiters had zero width. Programmatic selections retain their offsets.
-function visualRange(state: EditorState, marks: DecorationSet, range: SelectionRange, wrap: boolean) {
+function visualRange(state: EditorState, marks: DecorationSet, range: SelectionRange, wrap: boolean, columns: boolean) {
   const line = state.doc.lineAt(range.from)
   let { from, to } = range
   let sharedEnd = false
@@ -170,7 +177,9 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
   for (const point of pending) {
     marks.between(point, point, (left, right, { spec }) => {
       if (spec.previewHeading && range.empty && !(spec.trailing && range.goalColumn != null)) return
-      if (spec.previewHeading && !spec.trailing && range.from === right && range.to <= line.to) return
+      // Rectangles use Markdown columns even if one of them falls inside
+      // the hidden hashes on a different row.
+      if (spec.previewHeading && !spec.trailing && (columns || range.from === right) && range.to <= line.to) return
       if (spec.trailing && !range.empty && range.to === right) return
       if (spec.previewPrefix || spec.previewSuffix || spec.previewHeading) {
         const edge = spec.previewSuffix ? right : left
@@ -239,11 +248,14 @@ export function livePreview(options: {
     EditorState.transactionFilter.of(tr => {
       if (tr.docChanged) return tr
       const release = tr.effects.some(e => e.is(finishGesture))
-      if (!release && (!tr.selection || !tr.isUserEvent("select") || tr.isUserEvent("select.pointer"))) return tr
+      const middle = tr.startState.field(held) === "middle"
+      if (release && middle) return tr
+      if (!release && (!tr.selection || !tr.isUserEvent("select") || tr.isUserEvent("select.pointer") && !middle)) return tr
       const marks = visible.get(tr.startState)
       if (!marks?.size) return tr
       const selection = tr.newSelection
-      const ranges = selection.ranges.map(r => visualRange(tr.startState, marks, r, tr.isUserEvent("select.wrap")))
+      const columns = (release || middle) && selection.ranges.length > 1
+      const ranges = selection.ranges.map(r => visualRange(tr.startState, marks, r, tr.isUserEvent("select.wrap"), columns))
       if (ranges.every((r, i) => r === selection.ranges[i])) return tr
       return [tr, { selection: EditorSelection.create(ranges, selection.mainIndex) }]
     }),

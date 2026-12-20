@@ -76,6 +76,42 @@ test("Extended Live Preview in Chrome", async t => {
   const example = await readFile(new URL("./fixtures/Extended.md", import.meta.url), "utf8")
   const modifier = { modifiers: ["ControlOrMeta"] }
 
+  await t.test("column drags across different heading levels track the correct Markdown columns", async () => {
+    const doc = "x\n\n# one here\n## middle level\n### last again\n\ny"
+    for (const button of ["left", "middle"]) {
+      await mount(doc)
+      const point = (level, word, fraction) => get(".cm-lp-h" + level).evaluate((span, [word, fraction]) => {
+        const range = document.createRange()
+        range.setStart(span.firstChild, 0)
+        range.setEnd(span.firstChild, word.length)
+        const box = range.getBoundingClientRect()
+        return [box.x + box.width * fraction, box.y + box.height / 2]
+      }, [word, fraction])
+      const a = await point(1, "one", .25), b = await point(3, "last", .87)
+      if (button === "left") { await key.down("Shift"); await key.down("Alt") }
+      await page.mouse.move(...a)
+      await page.mouse.down({ button })
+      try {
+        assert.equal((await get(".cm-lp-h1").textContent()).startsWith("#"), button === "middle")
+        await page.mouse.move(...b, {steps: 5})
+      } finally {
+        await page.mouse.up({ button })
+        if (button === "left") { await key.up("Alt"); await key.up("Shift") }
+      }
+      await page.waitForFunction(() => document.querySelector(".cm-lp-h3")?.textContent.startsWith("###"))
+      const ranges = await page.evaluate(() => view.state.selection.ranges.map(r => [r.anchor, r.head]))
+      if (button === "left") {
+        assert.deepEqual(ranges, [[0,0],[6,10],[17,21],[33,37]])
+      } else {
+        assert.equal(ranges.length, 3)
+        assert.deepEqual(ranges.map(([a,b]) => [a - ranges[0][0], b - ranges[0][1]]), [[0,0],[11,11],[27,27]])
+      }
+      await key.press("Escape")
+      assert.equal(await page.evaluate(() => view.state.selection.ranges.length), 1)
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("native primary selection crosses blank lines, a callout, a fence and a live table", async () => {
     await mount(example)
     const from = example.indexOf("\n\n> [!info]"), table = example.indexOf("| Name")
