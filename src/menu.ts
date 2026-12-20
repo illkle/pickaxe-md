@@ -1,3 +1,4 @@
+import { Facet } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 
 export interface MenuItem {
@@ -13,9 +14,29 @@ export interface MenuItem {
   readonly run?: () => void
 }
 
+// Optional block renderers can provide their own actions. The document
+// menu never has to import the renderer or re-parse its Markdown.
+export interface BlockMenuTarget {
+  readonly kind: "callout"
+  readonly from: number
+  readonly to: number
+  readonly value: string
+}
+export const blockMenus = Facet.define<(view: EditorView, element: Element) =>
+  { target: BlockMenuTarget, items: MenuItem[] } | undefined>()
+
 const open = new WeakMap<EditorView, () => void>()
 
-export function closePopup(view: EditorView) { open.get(view)?.() }
+export function closePopup(view: EditorView) {
+  const close = open.get(view)
+  open.delete(view)
+  close?.()
+}
+
+export function trackPopup(view: EditorView, close: () => void) {
+  closePopup(view)
+  open.set(view, close)
+}
 
 export function popup(view: EditorView, items: readonly MenuItem[], event: MouseEvent,
   trigger: HTMLElement, kind: "table" | "picker" | "editor", label: string, keyboard: boolean, restoreFocus: () => void) {
@@ -35,7 +56,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     open.delete(view)
     if (restore && trigger.isConnected) restoreFocus()
   }
-  open.set(view, close)
+  trackPopup(view, close)
   const outside = (e: Event) => {
     if (!panels.some(panel => e.composedPath().includes(panel))) close()
   }
@@ -173,7 +194,7 @@ export const menuTheme = EditorView.baseTheme({
   ".cm-lp-menu button[aria-haspopup]::after": { content: "''", marginInlineStart: "auto", marginInlineEnd: "5px", opacity: ".7", width: "5px",
     height: "5px", border: "solid currentColor", borderWidth: "0 1.5px 1.5px 0", transform: "rotate(-45deg)" },
   ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)": { justifyContent: "flex-start", gap: "10px" },
-  ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)::before": { content: "''", width: "12px", height: "12px", borderRadius: "50%",
+  ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice):not(:has(.cm-lp-menu-icon))::before": { content: "''", width: "12px", height: "12px", borderRadius: "50%",
     backgroundColor: "var(--cm-lp-swatch,transparent)", boxShadow: "inset 0 0 0 1px #8883" },
   ".cm-lp-menu [aria-checked=true]::after": { content: "'✓'", marginInlineStart: "auto" },
   ".cm-lp-menu button:disabled": { opacity: ".45", cursor: "default" },

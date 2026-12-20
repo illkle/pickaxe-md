@@ -8,6 +8,9 @@ const az = "M8 6L10 2L12 6 M9 5H11 M8 10H12L8 14H12"
 const box = "M2 2H14V14H2Z "
 const heading = "M2 3V13 M9 3V13 M2 8H9 "
 const paths: Record<string, string> = {
+  edit: "M3 10L11 2L14 5L6 13L2 14Z M9 4L12 7",
+  calloutType: "M2 3H14V11H7L3 14V11H2Z M5 7H11 M8 5V9",
+  other: "M3 8H3.5 M7.75 8H8.25 M12.5 8H13", none: "M3 3L13 13 M13 3L3 13",
   heading1: heading + "M12 9L14 8V14", heading2: heading + "M11 9Q14 7 14 10L11 14H15",
   heading3: heading + "M11 8H14L12 11Q16 10 14 14H11", heading4: heading + "M13 8L11 12H15 M14 10V14",
   heading5: heading + "M14 8H11V11Q15 10 14 13Q13 15 11 14", heading6: heading + "M14 8Q10 10 11 13Q14 16 14 12Q14 10 11 11",

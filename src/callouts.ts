@@ -3,6 +3,7 @@ import { EditorSelection, EditorState, Text, StateEffect, StateField, type Chang
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewBlocks } from "./preview-blocks.js"
+import { calloutIcon, calloutMenu } from "./callout-menu.js"
 
 // Paths use the same 24-unit view box so title metrics do not depend on symbol fonts.
 const kinds: Record<string, [string, string]> = {
@@ -45,13 +46,7 @@ class Title extends WidgetType {
   toDOM(view: EditorView) {
     const dom = view.dom.ownerDocument.createElement(this.open == null ? "span" : "button")
     dom.className = "cm-lp-callout-icon"
-    const svg = dom.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "svg")
-    svg.setAttribute("viewBox", "0 0 24 24")
-    svg.setAttribute("aria-hidden", "true")
-    const path = dom.ownerDocument.createElementNS(svg.namespaceURI, "path")
-    path.setAttribute("d", this.icon)
-    svg.append(path)
-    dom.append(svg, this.label)
+    dom.append(calloutIcon(dom.ownerDocument, this.icon), this.label)
     if (this.open != null) {
       dom.setAttribute("type", "button")
       dom.setAttribute("aria-expanded", String(this.open))
@@ -63,10 +58,11 @@ class Title extends WidgetType {
     }
     return dom
   }
-  ignoreEvent() { return this.open != null }
+  ignoreEvent(event: Event) { return this.open != null && event.type !== "contextmenu" }
 }
 
 class TitleEnd extends WidgetType {
+  ignoreEvent(event: Event) { return event.type !== "contextmenu" }
   constructor(readonly from: number, readonly to: number, readonly outer: boolean, readonly open?: boolean) { super() }
   eq(other: TitleEnd) { return this.from === other.from && this.to === other.to && this.outer === other.outer && this.open === other.open }
   toDOM(view: EditorView) {
@@ -94,15 +90,16 @@ class TitleEnd extends WidgetType {
 
 function header(node: SyntaxNode, state: EditorState) {
   const line = state.doc.lineAt(node.from)
-  const match = /^>\s*\[!([\w-]+)\]([+-]?)[ \t]*/.exec(line.text.slice(node.from - line.from))
+  const match = /^> ?\[!([^\]\n]+)\]([+-]?)(?:[ \t]+|$)/.exec(line.text.slice(node.from - line.from))
   if (!match) return
   const start = node.from + match[0].indexOf("[")
   const end = node.from + match[0].length
-  const type = match[1].toLowerCase()
+  const [name, ...meta] = match[1].split("|")
+  const type = name.trim().toLowerCase().replace(/\s+/g, "-")
   const [icon, color] = Object.hasOwn(kinds, type) ? kinds[type] : kinds.note
-  const label = end === line.to ? type[0].toUpperCase() + type.slice(1) : ""
+  const label = end === line.to ? (type.charAt(0).toUpperCase() + type.slice(1)).replace(/-/g, " ") : ""
   const open = match[2] ? state.field(expanded).get(start) ?? (match[2] === "+") : undefined
-  return { line, start, end, icon, color, label, open }
+  return { line, start, end, icon, color, label, open, type, metadata: meta.join("|") }
 }
 
 const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
@@ -135,6 +132,7 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
   }
   wrappers.push(BlockWrapper.create({ tagName: "div", rank: Math.max(0, 100 - depth), attributes: {
     class: "cm-lp-callout-box", style: "--lp-tint:" + color,
+    "data-callout": info.type, "data-callout-metadata": info.metadata,
     ...(depth === 1 ? { contenteditable: "false", tabindex: "-1",
       "data-from": String(outer.from), "data-to": String(outer.to) } : {}),
   } }).range(line.from, hidden ? line.to : node.to))
@@ -212,7 +210,7 @@ const gestures = ViewPlugin.fromClass(class {
   }
 })
 
-export const callouts = [expanded, display, gestures, blockEdges, EditorView.baseTheme({
+export const callouts = [expanded, display, gestures, blockEdges, calloutMenu(kinds), EditorView.baseTheme({
   ".cm-content > .cm-lp-callout-box": { marginInline: "6px 2px" },
   ".cm-content > .cm-lp-callout-box:hover": { outline: "1px solid var(--cm-lp-border,#8885)" },
   ".cm-lp-callout-box": {

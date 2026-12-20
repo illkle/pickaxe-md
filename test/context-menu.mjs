@@ -61,6 +61,67 @@ test("Document context menu in Chrome", async t => {
     await page.mouse.click(left + 1, (top + bottom) / 2, { button: "right" })
   }
 
+  await t.test("a callout context click changes the outer type without losing metadata, content or selection", async () => {
+    const doc = "x\n\n> [!info|a b]+ Title\n> Body\n> > [!tip]- Nested\n> > inner\n\ny"
+    const box = page.locator(".cm-lp-callout-box")
+    const open = async () => {
+      await box.last().getByText("Nested", { exact: false }).first().click({ button: "right" })
+      await item("calloutType").hover()
+    }
+    await mount(doc)
+    assert.equal(await box.first().getAttribute("data-callout-metadata"), "a b")
+    await open()
+    await item("callout-warning").click()
+    assert.deepEqual(await read(), [doc.replace("!info", "!warning"), [0,0]])
+    assert.equal(await run("undo"), true)
+    assert.deepEqual(await read(), [doc, [0,0]])
+    await open()
+    await item("none").click()
+    assert.deepEqual(await read(), ["x\n\nBody\n> [!tip]- Nested\n> inner\n\ny", [0,0]])
+    assert.equal(await run("undo"), true)
+    assert.deepEqual(await read(), [doc, [0,0]])
+    await box.first().getByText("Body").click({ button: "right" })
+    await item("edit").click()
+    assert.deepEqual(await read(), [doc,[doc.indexOf("\n\ny"),3]])
+  })
+
+  await t.test("callout type suggestions support keyboard, custom types, dismissal and stale edits", async () => {
+    const doc = "x\n\n> [!info] Title\n> Body"
+    const box = page.locator(".cm-lp-callout-box")
+    const prompt = page.locator(".cm-lp-type-prompt input")
+    const open = async () => {
+      await box.getByText("Title", {exact:false}).first().click({button:"right"})
+      await item("calloutType").hover()
+      assert.equal(await item("callout-info").getAttribute("aria-checked"), "true")
+      await item("other").click()
+      await prompt.waitFor()
+    }
+    await mount(doc)
+    await open()
+    await key.press("Escape")
+    assert.equal(await prompt.count(), 0)
+    await open()
+    await key.type("warn")
+    await key.press("Enter")
+    assert.deepEqual(await read(), [doc.replace("!info", "!warning"),[0,0]])
+    await run("undo")
+    await open()
+    await prompt.fill("My Custom")
+    await key.press("Enter")
+    assert.equal(await box.getAttribute("data-callout"), "my-custom")
+    assert.deepEqual(await read(), [doc.replace("!info", "!My Custom"),[0,0]])
+    await run("undo")
+    await open()
+    await page.evaluate(() => view.dispatch({changes:{from:0,insert:"!"}}))
+    assert.equal(await prompt.count(), 0)
+    assert.equal((await read())[0], "!" + doc)
+    await mount("x\n\n> [!Мой Блок]-\n> body")
+    assert.equal(await box.getAttribute("data-callout"), "мой-блок")
+    assert.equal(await box.locator(".cm-lp-callout-icon").innerText(), "Мой блок")
+    await mount("x\n\n> [!note]Title\n> body")
+    assert.equal(await box.count(), 0)
+  })
+
   await t.test("right click retains a reversed range and formats it with nested items", async () => {
     await mount("one word end")
     await select([8, 4])

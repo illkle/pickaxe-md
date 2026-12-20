@@ -1,6 +1,6 @@
 import type { EditorSelection, Extension } from "@codemirror/state"
 import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from "@codemirror/view"
-import { closePopup, menuTheme, popup, type MenuItem } from "./menu.js"
+import { blockMenus, closePopup, menuTheme, popup, type BlockMenuTarget, type MenuItem } from "./menu.js"
 import { insertCodeBlock, insertHorizontalRule, paragraph, paragraphLabels, type ParagraphCommand } from "./paragraph.js"
 import { isTextCommand, runTextCommand, textLabels, textMenu, withIcons } from "./text-menu.js"
 
@@ -17,6 +17,8 @@ export interface EditorContext {
   readonly view: EditorView
   readonly kind: "editor"
   readonly trigger: "keyboard" | "pointer"
+  /** Rendered block under the pointer, if a renderer provided its menu. */
+  readonly target: BlockMenuTarget | null
   /** The original ranges, including direction and secondary selections. */
   readonly selection: EditorSelection
   /** Selected Markdown in the main range. */
@@ -57,17 +59,20 @@ function defaults(ctx: EditorContext, insert: EditorInsertCommands = {}) {
 /** Optional document context menu. Nested editors own their own menus. */
 export function editorMenu(options: EditorMenuOptions = {}): Extension {
   return [menuTheme, ViewPlugin.fromClass(class {
-    private close?: () => void
-
     constructor(readonly view: EditorView) {}
 
     update(update: ViewUpdate) { if (update.docChanged) this.destroy() }
-    destroy() { this.close?.(); this.close = undefined }
+    destroy() { closePopup(this.view) }
 
     show(event: MouseEvent, keyboard: boolean) {
       const { view } = this
       if (event.defaultPrevented || view.state.readOnly || view.composing) return false
-      if (!keyboard) {
+      let block
+      if (!keyboard) for (const resolve of view.state.facet(blockMenus)) {
+        block = resolve(view, event.target as Element)
+        if (block) break
+      }
+      if (!keyboard && !block) {
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
         if (pos == null) return false
         if (!view.state.selection.ranges.some(r => r.from <= pos && pos <= r.to))
@@ -77,6 +82,7 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
       const { from, to } = selection.main
       const ctx: EditorContext = {
         view, selection, text: view.state.sliceDoc(from, to), kind: "editor", trigger: keyboard ? "keyboard" : "pointer",
+        target: block?.target ?? null,
         run(command) {
           if (!view.dom.isConnected || view.state.doc !== doc || view.state.readOnly || view.composing) return false
           view.focus()
@@ -84,12 +90,12 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
           return runEditorCommand(view, command, options.insert)
         },
       }
-      const base = defaults(ctx, options.insert)
+      const base = block ? block.items.map(withIcons) : defaults(ctx, options.insert)
       const items = options.menuItems?.(base, ctx) ?? base
       closePopup(view)
       event.preventDefault()
       if (options.onContextMenu) options.onContextMenu(event, ctx, items)
-      else this.close = popup(view, items, event, view.contentDOM, "editor", "Editor", keyboard, () => view.focus())
+      else popup(view, items, event, view.contentDOM, "editor", "Editor", keyboard, () => view.focus())
       return true
     }
   }, {
