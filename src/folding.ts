@@ -2,7 +2,6 @@ import { countColumn, EditorSelection, EditorState, Prec, type Range, type State
 import { codeFolding, foldedRanges, foldEffect, foldService, syntaxTree, unfoldAll, unfoldEffect } from "@codemirror/language"
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import type { Tree } from "@lezer/common"
-import { previewMode, setPreviewMode } from "./index.js"
 export { unfoldAll }
 
 interface Section {
@@ -56,7 +55,7 @@ function closed(state: EditorState, section: Section) {
 const returnTo = new WeakMap<EditorSelection, { section: Section, pos: number }>()
 
 function change(view: EditorView, targets: Section[], open: boolean) {
-  if (!targets.length || previewMode(view.state) === "source") return false
+  if (!targets.length) return false
   const { selection } = view.state
   const effects = targets.map(section => (open ? unfoldEffect : foldEffect).of(section))
   const previous = returnTo.get(selection)
@@ -118,7 +117,6 @@ class Arrow extends WidgetType {
 
 function arrows(view: EditorView) {
   const { state } = view
-  if (previewMode(state) === "source") return Decoration.none
   const index = sections(state)
   const ranges: Range<Decoration>[] = []
   for (const { from, to } of view.visibleRanges) {
@@ -178,13 +176,12 @@ export const folding = [
   } }),
   Prec.high(foldService.of((state, from) => sections(state).get(from) ?? null)),
   EditorState.transactionExtender.of(tr => {
-    const source = tr.effects.some(effect => effect.is(setPreviewMode) && effect.value === "source")
-    if ((!source && !tr.docChanged) || !foldedRanges(tr.startState).size) return null
+    if (!tr.docChanged || !foldedRanges(tr.startState).size) return null
     const effects: StateEffect<unknown>[] = []
-    const index = source ? null : sections(tr.state)
+    const index = sections(tr.state)
     foldedRanges(tr.startState).between(0, tr.startState.doc.length, (from, to) => {
       const a = tr.changes.mapPos(from, 1), b = tr.changes.mapPos(to, -1)
-      const section = index?.get(tr.newDoc.lineAt(a).from)
+      const section = index.get(tr.newDoc.lineAt(a).from)
       if (!section || section.from !== a || section.to !== b) effects.push(unfoldEffect.of({ from: a, to: b }))
     })
     return { effects }
@@ -194,7 +191,7 @@ export const folding = [
     update(update) {
       const { state, startState } = update
       if (update.viewportChanged || update.docChanged || foldedRanges(state) !== foldedRanges(startState) ||
-          syntaxTree(state) !== syntaxTree(startState) || previewMode(state) !== previewMode(startState))
+          syntaxTree(state) !== syntaxTree(startState))
         this.decorations = arrows(update.view)
     },
   }), { decorations: value => value.decorations }),

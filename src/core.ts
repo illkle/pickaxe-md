@@ -15,6 +15,7 @@ import { inlineEditor } from "./inline-editor.js"
 import { links, type LinkOptions } from "./links.js"
 import { lists, listKeys, listMovement } from "./lists.js"
 import { coreSyntax } from "./syntax.js"
+import { sourceText } from "./source.js"
 import { tasks } from "./tasks.js"
 
 export { previewMode, setPreviewMode, type PreviewMode } from "./index.js"
@@ -27,6 +28,8 @@ export interface CoreFeature extends PreviewFeature {
   syntax?: MarkdownExtension
   /** Safe to reuse in an inline-only subeditor. */
   inline?: boolean
+  /** Run the decorators in Source too. They must keep all text visible in this mode. */
+  source?: boolean
 }
 
 export interface CoreOptions extends EditorOptions, LinkOptions {
@@ -46,7 +49,8 @@ export function core(options: CoreOptions = {}): Extension {
   return [
     options.shortcuts === false ? [] : [Prec.high(keymap.of(listKeys)), indentUnit.of("\t"), orderedLists],
     parser, pasteSupport, listPaste.of(pasteList),
-    livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode }),
+    livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode,
+      sourceFeatures: [headings, sourceText, ...extra.filter(f => f.source)] }),
     inlineEditor.of(() => nested ??= [
       parser.language,
       livePreview({ features: [inline, externalLinks, ...extra.filter(f => f.inline)] }),

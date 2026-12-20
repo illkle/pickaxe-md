@@ -108,7 +108,7 @@ const selectLines = EditorView.mouseSelectionStyle.of((view, event) => {
 
 function render(view: EditorView, features: readonly PreviewFeature[]) {
   const { state } = view
-  if (previewMode(state) === "source") return Decoration.none
+  if (!features.length) return Decoration.none
 
   const selection = previewSelection(state)
   const active = selection.ranges.map(range => ({
@@ -203,14 +203,17 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
 /** Install once alongside a Markdown language extension. */
 export function livePreview(options: {
   features: readonly PreviewFeature[]
+  /** Optional styling rules for raw Markdown. Never hide source in these rules. */
+  sourceFeatures?: readonly PreviewFeature[]
   mode?: PreviewMode
 }): Extension {
-  const { features } = options
+  const { features, sourceFeatures = [] } = options
+  const rules = (state: EditorState) => previewMode(state) === "source" ? sourceFeatures : features
   const visible = new WeakMap<EditorState, DecorationSet>()
   const plugin = ViewPlugin.fromClass(class {
     decorations
     constructor(view: EditorView) {
-      this.decorations = render(view, features)
+      this.decorations = render(view, rules(view.state))
       visible.set(view.state, this.decorations)
     }
     update(update: ViewUpdate) {
@@ -219,7 +222,7 @@ export function livePreview(options: {
           syntaxTree(state) !== syntaxTree(startState) ||
           previewMode(state) !== previewMode(startState) ||
           state.readOnly !== startState.readOnly) {
-        this.decorations = render(update.view, features)
+        this.decorations = render(update.view, rules(state))
       }
       visible.set(state, this.decorations)
     }
@@ -239,7 +242,7 @@ export function livePreview(options: {
       if (ranges.every((r, i) => r === selection.ranges[i])) return tr
       return [tr, { selection: EditorSelection.create(ranges, selection.mainIndex) }]
     }),
-    features.map(feature => feature.theme ?? []),
+    Array.from(new Set([...features, ...sourceFeatures]), feature => feature.theme ?? []),
     plugin,
   ]
 }

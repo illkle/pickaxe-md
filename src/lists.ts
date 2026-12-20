@@ -88,13 +88,13 @@ function prefix(state: EditorState, line: Line) {
 function vertical(down: boolean, extend: boolean): Command {
   return view => {
     const { state } = view
-    if (view.composing) return false
+    if (view.composing || previewMode(state) === "source") return false
     let adjusted = false
     const ranges = state.selection.ranges.map(range => {
       if (!extend && !range.empty) return EditorSelection.cursor(down ? range.to : range.from)
       const current = state.doc.lineAt(range.head)
       const number = current.number + (down ? 1 : -1)
-      if (number >= 1 && number <= state.doc.lines && previewMode(state) === "live") {
+      if (number >= 1 && number <= state.doc.lines) {
         const row = state.doc.line(number)
         if (state.facet(renderedLine).some(test => test(state, row)) &&
             view.moveToLineBoundary(range, down, true).head === (down ? current.to : current.from)) {

@@ -4,7 +4,7 @@ import type { SyntaxNode } from "@lezer/common"
 import { Table } from "@lezer/markdown"
 import type { CoreFeature } from "./core.js"
 import { previewBlocks } from "./preview-blocks.js"
-import { setPreviewMode } from "./index.js"
+import { previewMode, setPreviewMode } from "./index.js"
 import { tableModel } from "./table-model.js"
 import { TableGrid, grids, visibleGrids } from "./table-grid.js"
 import type { TableOptions } from "./table-menu.js"
@@ -113,6 +113,7 @@ const theme = EditorView.baseTheme({
   ".cm-lp-table [aria-selected=true] .cm-lp-cell-text": { userSelect: "none" },
   ".cm-lp-cell-text:empty::before": { content: "'\u00a0'" },
   ".cm-lp-table u": { color: "var(--cm-lp-accent,#9870ea)" },
+  ".cm-lp-table-source": { fontFamily: "ui-monospace, monospace", fontSize: ".875em" },
   ".cm-lp-table table:focus, .cm-lp-table :is(td,th):focus": { outline: "none" },
   ".cm-lp-table table:not(.cm-lp-has-selection) :is(td,th):focus-within": {
     outline: "2px solid var(--cm-lp-interactive,#9870ea)", outlineOffset: "-1px", zIndex: "1",
@@ -157,8 +158,17 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const selected = state.selection.ranges.some(r => r.from <= node.from && r.to >= node.to)
     ranges.push(Decoration.replace({ widget: new Grid(raw, state.readOnly, selected, options), block: true }).range(node.from, node.to))
   })
-  return { syntax: Table, theme: [sourceTable, display, navigation, theme, cellTheme, menuTheme,
-    EditorView.contentAttributes.of({ class: "cm-lp-tables" })], decorate() {} }
+  return { syntax: Table, source: true, theme: [sourceTable, display, navigation, theme, cellTheme, menuTheme,
+    EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
+    decorate(node, state, ranges) {
+      if (previewMode(state) !== "source") return
+      if (node.name === "TableHeader" || node.name === "TableRow" ||
+          node.name === "TableDelimiter" && node.node.parent?.name === "Table")
+        ranges.push(Decoration.line({ class: "cm-lp-table-source" }).range(state.doc.lineAt(node.from).from))
+      if (node.name === "TableDelimiter" && node.from < node.to)
+        ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(node.from, node.to))
+    },
+  }
 }
 
 export const tables = createTables()

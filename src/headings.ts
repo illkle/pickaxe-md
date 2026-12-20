@@ -1,5 +1,5 @@
 import { Decoration, EditorView } from "@codemirror/view"
-import { previewSelection, type PreviewFeature } from "./index.js"
+import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 
 const hidden = Decoration.replace({ previewHeading: true })
 const trailing = Decoration.replace({ previewHeading: true, trailing: true })
@@ -21,7 +21,7 @@ export const headings: PreviewFeature = {
     const match = /^(ATX|Setext)Heading([1-6])$/.exec(ref.name)
     if (!match) return
     const line = state.doc.lineAt(ref.from)
-    const active = previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
+    const active = previewMode(state) === "source" || previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
     if (line.number > 1) ranges.push(Decoration.line({ class: "cm-lp-heading-line" }).range(line.from))
     const opening = ref.node.getChild("HeaderMark")
     if (!opening) return

@@ -23,7 +23,7 @@ export function appearance(mode: Appearance) {
         fontSize: "16px", lineHeight: "1.5", letterSpacing: "normal",
       },
       ".cm-content": {
-        caretColor: "currentColor",
+        caretColor: "currentColor", paddingBlock: "0",
       },
       ".cm-cursor, .cm-dropCursor": { borderLeftColor: "currentColor" },
       ".cm-content::selection, .cm-content ::selection, .cm-selectionBackground, &.cm-focused .cm-selectionBackground": {

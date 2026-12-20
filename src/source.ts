@@ -1,0 +1,53 @@
+import { Decoration, EditorView } from "@codemirror/view"
+import { highlightColor } from "./colors.js"
+import type { PreviewFeature } from "./index.js"
+
+const styles: Record<string, string> = {
+  StrongEmphasis: "strong", OpenStrong: "strong", Emphasis: "em", OpenItalic: "em",
+  OpenBoth: "strong cm-lp-em", InlineCode: "code cm-lp-raw-code", OpenCode: "code cm-lp-raw-code",
+  Strikethrough: "strike", OpenStrike: "strike", Hashtag: "tag",
+  InlineComment: "mark", BlockComment: "mark", QuoteMark: "mark", ListMark: "mark",
+  Link: "raw-link", Image: "raw-link", Autolink: "raw-link", LinkMark: "mark",
+  URL: "raw-url", HorizontalRule: "raw-muted", TaskMarker: "raw-muted",
+  HTMLTag: "mark", HTMLBlock: "mark",
+}
+const punctuation = Decoration.mark({ class: "cm-lp-mark" })
+
+// Source keeps every character visible, including the delimiters. There are
+// no replacements, widgets or selection-dependent changes in these styles.
+export const sourceText: PreviewFeature = {
+  reveal: "never",
+  theme: EditorView.baseTheme({
+    ".cm-lp-raw-link, .cm-lp-raw-url": { color: "var(--cm-lp-accent,#9870ea)" },
+    ".cm-lp-raw-url": { textDecoration: "underline" },
+    ".cm-lp-raw-muted": { lineHeight: "1", fontFamily: "ui-monospace, monospace", color: "var(--cm-lp-muted,#888)" },
+    ".cm-lp-code.cm-lp-raw-code": { paddingInline: "0" },
+    ".cm-line.cm-lp-raw-item": { paddingBlock: ".075em", paddingInlineStart: "calc(6px + var(--cm-lp-indent))",
+      textIndent: "calc(-1 * var(--cm-lp-indent))" },
+  }),
+  decorate(node, state, ranges) {
+    const { name, from, to } = node
+    if (from >= to) return
+    const style = styles[name]
+    if (style) ranges.push(Decoration.mark({ class: "cm-lp-" + style }).range(from, to))
+    if (name === "ListMark") {
+      const row = state.doc.lineAt(from)
+      ranges.push(Decoration.line({ class: "cm-lp-raw-item" }).range(row.from))
+      const indent = state.tabSize * (node.node.nextSibling?.name === "Task" ? 1 : 0)
+      const columns = from - row.from + to - from + 1 + indent
+      ranges.push(Decoration.line({ attributes: { style: "--cm-lp-indent:" + columns + "ch" } }).range(row.from))
+    }
+    if (name === "Highlight" || name === "OpenHighlight") {
+      const color = highlightColor(state.doc.sliceString(from + 2, from + 4))
+      ranges.push(Decoration.mark({ class: "cm-lp-highlight",
+        attributes: { style: "--cm-lp-color:" + color.background } }).range(from, to))
+    }
+    if (name === "WikiLink" || name === "ImageEmbed") {
+      const start = from + (name === "ImageEmbed" ? 3 : 2)
+      const pipe = state.doc.sliceString(start, to - 2).indexOf("|")
+      ranges.push(Decoration.mark({ class: "cm-lp-raw-link" }).range(from, to),
+        punctuation.range(from, start), punctuation.range(to - 2, to))
+      if (pipe >= 0) ranges.push(punctuation.range(start + pipe, start + pipe + 1))
+    }
+  },
+}
