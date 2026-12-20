@@ -1,0 +1,84 @@
+import { syntaxTree } from "@codemirror/language"
+import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state"
+import { Decoration, ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view"
+import type { SyntaxNodeRef } from "@lezer/common"
+
+export type PreviewMode = "live" | "source"
+
+/** Rules may add inline decorations only. The core skips nodes being edited. */
+export interface PreviewFeature {
+  readonly theme?: Extension
+  decorate(node: SyntaxNodeRef, state: EditorState, ranges: Range<Decoration>[]): void
+}
+
+export const setPreviewMode = StateEffect.define<PreviewMode>()
+
+const mode = StateField.define<PreviewMode>({
+  create: () => "live",
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setPreviewMode)) value = effect.value
+    }
+    return value
+  },
+})
+
+export function previewMode(state: EditorState): PreviewMode {
+  return state.field(mode)
+}
+
+function render(view: EditorView, features: readonly PreviewFeature[]) {
+  const { state } = view
+  if (previewMode(state) === "source") return Decoration.none
+
+  const active = state.selection.ranges.map(range => ({
+    from: state.doc.lineAt(range.from).from,
+    to: state.doc.lineAt(range.to).to,
+  }))
+  const ranges: Range<Decoration>[] = []
+  const tree = syntaxTree(state)
+  let previousEnd = -1
+  for (const { from, to } of view.visibleRanges) {
+    tree.iterate({
+      from, to,
+      enter(node) {
+        if (node.name === "FencedCode" || node.name === "CodeBlock") return false
+        // A node spanning multiple visible fragments needs only one decoration.
+        if (node.from <= previousEnd) return
+        if (active.some(line => line.from < node.to && node.from <= line.to)) return
+        for (const feature of features) feature.decorate(node, state, ranges)
+      },
+    })
+    previousEnd = to
+  }
+  return Decoration.set(ranges, true)
+}
+
+/** Install once alongside a Markdown language extension. */
+export function livePreview(options: {
+  features: readonly PreviewFeature[]
+  mode?: PreviewMode
+}): Extension {
+  const { features } = options
+  const plugin = ViewPlugin.fromClass(class {
+    decorations
+    constructor(view: EditorView) {
+      this.decorations = render(view, features)
+    }
+    update(update: ViewUpdate) {
+      const { state, startState } = update
+      if (update.docChanged || update.viewportChanged || update.selectionSet ||
+          syntaxTree(state) !== syntaxTree(startState) ||
+          previewMode(state) !== previewMode(startState) ||
+          state.readOnly !== startState.readOnly) {
+        this.decorations = render(update.view, features)
+      }
+    }
+  }, { decorations: value => value.decorations })
+
+  return [
+    mode.init(() => options.mode ?? "live"),
+    features.map(feature => feature.theme ?? []),
+    plugin,
+  ]
+}
