@@ -15,7 +15,7 @@ function traces(fixture, mode, size, wrapped) {
     ...fixture.source,
     ...fixture[mode],
   }
-  for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"]) {
+  for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Control+ArrowLeft", "Control+ArrowRight"]) {
     if (paths[key]) paths["Shift+" + key] ??= paths[key]
   }
   return paths

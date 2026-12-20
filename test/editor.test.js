@@ -39,7 +39,7 @@ function lines(view) {
 }
 
 test("all ATX levels, closing hashes and nested emphasis, including at the end of the document", t => {
-  const titles = Array.from({ length: 6 }, (_, i) => "#".repeat(i + 1) + "\t***title*** ###")
+  const titles = Array.from({ length: 6 }, (_, i) => "#".repeat(i + 1) + " ***title*** ###")
   const view = editor(t, ["", ...titles].join("\n"))
   assert.deepEqual(lines(view), ["", ...titles.map(() => "title ")])
   for (let i = 1; i <= 6; i++) {
@@ -396,11 +396,56 @@ test("temporary Markdown spans stop at real paragraph boundaries without adding 
 })
 
 test("a reference link resolves its destination without hiding unrelated brackets", t => {
-  const doc = "x\n\n[alias][Ref] [brackets] [unfinished](ur\n\n[ref]: https://example.org"
+  const doc = "x\n\n[alias][Ref] [brackets] and [unfinished](ur\n\n[ref]: https://example.org"
   const view = preset(t, doc)
-  assert.equal(lines(view)[2], "alias [brackets] unfinished(ur")
+  assert.equal(lines(view)[2], "alias [brackets] and unfinished(ur")
   assert.equal(view.contentDOM.querySelector("[data-lp-url]").dataset.lpUrl, "https://example.org")
   view.dispatch({ selection: { anchor: doc.indexOf("alias") } })
-  assert.equal(lines(view)[2], "[alias][Ref] [brackets] unfinished(ur")
+  assert.equal(lines(view)[2], "[alias][Ref] [brackets] and unfinished(ur")
   assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("reference labels, URLs and their titles reveal independently and round-trip in Source", t => {
+  const doc = 'x\n\n[alias][Ref] [id][]\n\n[ref]: https://example.org "Title"\n[id]: <https://example.net>\n[unfinished]: more text'
+  const view = preset(t, doc)
+  const rendered = lines(view)
+  assert.deepEqual(rendered.slice(2), ["alias id", "", 'ref https://example.org "Title"', "id https://example.net", "unfinished more text"])
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-link-icon").length, 0)
+  assert.equal(view.contentDOM.querySelector(".cm-lp-link-title").textContent, '"Title"')
+  assert.deepEqual([...view.contentDOM.querySelectorAll("[data-lp-url]")].map(el => el.dataset.lpUrl), [
+    "https://example.org", "https://example.net", "https://example.org", "https://example.net",
+  ])
+  const label = doc.indexOf("[ref]:")
+  for (const [pos, raw] of [[label, true], [label + 6, true], [label + 7, false], [doc.indexOf("Title"), false]]) {
+    view.dispatch({ selection: { anchor: pos } })
+    assert.equal(lines(view)[4], raw ? doc.split("\n")[4] : rendered[4])
+  }
+  view.dispatch({ selection: { anchor: doc.indexOf("example.net") } })
+  assert.equal(lines(view)[5], "id <https://example.net>")
+  view.dispatch({ selection: { anchor: doc.length, head: 0 } })
+  assert.deepEqual(lines(view), doc.split("\n"))
+  view.dispatch({ effects: setPreviewMode.of("source"), selection: { anchor: 0 } })
+  assert.deepEqual(lines(view), doc.split("\n"))
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("a comment beginning after formatted text can cross blank lines, with complete pairs and escapes before it", t => {
+  const doc = "\n**before** %%short%% and %% start\n\n# Inside\n\nend %% **after**\n\n# Outside"
+  const view = preset(t, doc)
+  const hidden = () => [...view.contentDOM.querySelectorAll(".cm-lp-comment .cm-lp-heading")].map(el => el.textContent)
+  assert.deepEqual(hidden(), ["Inside"])
+  assert.equal(lines(view)[1], "before %%short%% and %% start")
+  assert.equal(lines(view)[5], "end %% after")
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-comment .cm-lp-strong").length, 0)
+  const end = doc.lastIndexOf("%%")
+  view.dispatch({ changes: { from: end, to: end + 2 } })
+  assert.deepEqual(hidden(), ["Inside", "Outside"])
+  assert.ok(undo(view))
+  assert.equal(view.state.sliceDoc(), doc)
+  for (const token of ["\\%%", "`%%`", "%%ok%%"]) {
+    const clean = "before " + token + "\n\n# Outside"
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: clean } })
+    assert.deepEqual(hidden(), [])
+    assert.equal(view.state.sliceDoc(), clean)
+  }
 })

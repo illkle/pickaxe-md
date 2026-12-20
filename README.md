@@ -77,7 +77,7 @@ Pass these options directly to `core()`. Except for `appearance`, the display an
 | `indentationGuides` | On | Draw vertical guides at parent list markers, including wrapped lines. |
 | `multipleCursors` | On | Alt/Option-click to add a cursor, Shift-Alt-drag for a rectangle, Escape to simplify the selection. The browser paints the primary range and a CodeMirror layer paints additional ranges. Omit a separate `drawSelection()` extension to keep native highlighting. |
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
-| `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. The preset also handles Markdown links and list prefixes on paste. |
+| `shortcuts` | On | Install history, editing and navigation keys, and Markdown list keys. Ctrl+Left/Right on macOS and Alt+Left/Right on other platforms move by syntax, with Shift to extend a selection. Disable when the host supplies them. The preset also handles Markdown links and list prefixes on paste. |
 
 Enter continues a list or quote. Shift-Enter adds a continuation aligned with the label. Tab and Shift-Tab indent and outdent lines, moving nested items with their parent. Numbered siblings update in the same undo step. Consecutive edits to adjacent text can share a history event. Home moves to the start of a list label and then to the line start. On macOS, Option-Up and Option-Down move to line boundaries. Hold Shift to extend a selection.
 

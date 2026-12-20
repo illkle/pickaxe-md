@@ -19,7 +19,7 @@ for (const feature of [null, ...modules, "core"]) {
       format: "esm", bundle: true, write: false, metafile: true, external,
     })
     const expected = ["dist/index.js", "<stdin>"]
-    if (feature === "core") expected.push("dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
+    if (feature === "core") expected.push("dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (feature === "links") expected.push("dist/inline-editor.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
     if (["lists","core"].includes(feature)) expected.push("dist/list-editing.js")

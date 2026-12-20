@@ -172,9 +172,10 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
       if (spec.previewHeading && range.empty && !(spec.trailing && range.goalColumn != null)) return
       if (spec.previewHeading && !spec.trailing && range.from === right && range.to <= line.to) return
       if (spec.trailing && !range.empty && range.to === right) return
-      if (spec.previewPrefix || spec.previewHeading) {
-        if (from >= left && from <= right) from = left
-        if (to >= left && to <= right) to = left
+      if (spec.previewPrefix || spec.previewSuffix || spec.previewHeading) {
+        const edge = spec.previewSuffix ? right : left
+        if (from >= left && from <= right) from = edge
+        if (to >= left && to <= right) to = edge
         return
       }
       const pair = spec.previewPair

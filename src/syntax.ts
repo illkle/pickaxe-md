@@ -1,6 +1,19 @@
-import { Autolink, Strikethrough, TaskList, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { Autolink, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 
 const highlight = { resolve: "Highlight", mark: "HighlightMark" }
+const definition = /^\[(?![\[\^])([^\]\n]+)\]:/
+
+// Inline comments can continue across paragraph boundaries. Ask the same
+// inline parser which marker opens a comment so escaped % and code spans
+// cannot change the interpretation of the rest of the document.
+function openComment(cx: BlockContext, line: Line) {
+  const { text, pos } = line
+  if (!text.includes("%%", pos)) return -1
+  const elements = cx.parser.parseInline(text.slice(pos), pos)
+  const last = elements[elements.length - 1]
+  return last && cx.parser.nodeSet.types[last.type].name === "InlineComment" &&
+    text.indexOf("%%", last.from + 2) === -1 ? last.from : -1
+}
 const tag = /#[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+)*/uy
 
 const syntax: MarkdownConfig = {
@@ -128,16 +141,39 @@ const syntax: MarkdownConfig = {
     },
   }],
   parseBlock: [{
-    name: "BlockComment",
-    endLeaf(_cx, line) {
-      return line.text.startsWith("%%", line.pos) && line.text.indexOf("%%", line.pos + 2) < 0
+    // Keep an incomplete definition editable as a definition even while
+    // its destination is being typed. Complete links use Lezer's parser.
+    name: "OpenReference", after: "LinkReference",
+    endLeaf(_cx, line) { return line.pos === 0 && definition.test(line.text) },
+    leaf(_cx, block) {
+      const match = definition.exec(block.content)
+      if (!match) return null
+      return {
+        nextLine: () => false,
+        finish(cx, leaf) {
+          const start = leaf.start, end = start + match[0].length
+          cx.addLeafElement(leaf, cx.elt("LinkReference", start, start + leaf.content.length, [
+            cx.elt("LinkLabel", start, end - 1), cx.elt("LinkMark", end - 1, end),
+            ...cx.parser.parseInline(leaf.content.slice(match[0].length), end),
+          ]))
+          return true
+        },
+      }
     },
+  }, {
+    name: "BlockComment",
+    endLeaf(cx, line) { return openComment(cx, line) >= 0 },
     parse(cx, line) {
-      if (!line.text.startsWith("%%", line.pos) || line.text.indexOf("%%", line.pos + 2) >= 0) return false
-      const from = cx.lineStart + line.pos
+      const open = openComment(cx, line)
+      if (open < 0) return false
+      const from = cx.lineStart + open
+      if (open > line.pos) {
+        const start = cx.lineStart + line.pos
+        cx.addElement(cx.elt("Paragraph", start, from, cx.parser.parseInline(line.text.slice(line.pos, open), start)))
+      }
       // Feed only the body back into Lezer, with offsets relative to the original
       // document. Keeping the two boundary markers outside prevents recursion.
-      const body = [line.text.slice(line.pos + 2)]
+      const body = [line.text.slice(open + 2)]
       function finish(to: number) {
         const content = cx.elt(cx.parser.parse(body.join("\n")), from + 2)
         cx.addElement(cx.elt("BlockComment", from, to, [content]))

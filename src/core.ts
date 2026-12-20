@@ -15,6 +15,7 @@ import { inline } from "./inline.js"
 import { inlineEditor } from "./inline-editor.js"
 import { links, type LinkOptions } from "./links.js"
 import { lists, listKeys, listMovement } from "./lists.js"
+import { syntaxMovement } from "./syntax-motion.js"
 import { coreSyntax } from "./syntax.js"
 import { sourceText } from "./source.js"
 import { tasks } from "./tasks.js"
@@ -46,20 +47,21 @@ export function core(options: CoreOptions = {}): Extension {
   const syntax = extra.map(feature => feature.syntax ?? [])
   const parser = markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: false, pasteURLAsLink: false })
   const externalLinks = links(options)
+  const movement = options.shortcuts === false ? [] : keymap.of([...listMovement, ...syntaxMovement])
   let nested: Extension | undefined
   return [
     options.shortcuts === false ? [] : [Prec.high(keymap.of([...listKeys, { key: "Mod-l", run: view => paragraph(view, "taskList") }])), indentUnit.of("\t"), orderedLists],
     parser, pasteSupport, listPaste.of(pasteList),
     livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode,
-      sourceFeatures: [headings, sourceText, ...extra.filter(f => f.source)] }),
+      sourceFeatures: [headings, sourceText, externalLinks, ...extra.filter(f => f.source)] }),
     inlineEditor.of(() => nested ??= [
       parser.language,
       livePreview({ features: [inline, externalLinks, ...extra.filter(f => f.inline)] }),
-      options.shortcuts === false ? [] : keymap.of(listMovement),
+      movement,
       editorOptions({ ...options, indentationGuides: false, lineNumbers: false, readableLineLength: 0 }),
     ]),
     options.appearance === false ? [] : appearance(options.appearance ?? "auto"),
-    options.shortcuts === false ? [] : keymap.of(listMovement),
+    movement,
     editorOptions({ readableLineLength: options.appearance === false ? undefined : 80, ...options }),
   ]
 }

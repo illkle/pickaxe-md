@@ -15,7 +15,7 @@ const styles = new Map([
 export const inline: PreviewFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
-    ".cm-lp-strong": { fontWeight: "600" },
+    ".cm-lp-strong": { fontWeight: "var(--cm-lp-strong-weight, 600)" },
     ".cm-lp-em": { fontStyle: "italic" },
     ".cm-lp-strike": { textDecoration: "line-through" },
     ".cm-lp-highlight": { backgroundColor: "var(--cm-lp-color, light-dark(#e0ac004d,#e0de714d))" },

@@ -318,6 +318,40 @@ test("Chrome editing interactions", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("reference links open the same target from preview, the definition and raw source", async () => {
+    const doc = 'x\n\n[alias][Ref]\n\n[ref]: https://example.org "Title"'
+    await mount(doc)
+    await page.locator(".cm-lp-link").first().click()
+    await page.locator(".cm-lp-link-definition .cm-lp-destination").click()
+    assert.equal(await page.evaluate(() => view.state.selection.main.head), 0)
+    await page.evaluate(() => source())
+    for (const pos of [doc.indexOf("alias") + 2, doc.indexOf("example") + 2]) {
+      const point = await page.evaluate(pos => view.coordsAtPos(pos), pos)
+      await key.down("ControlOrMeta")
+      await page.mouse.click(point.left, (point.top + point.bottom) / 2)
+      await key.up("ControlOrMeta")
+    }
+    assert.deepEqual(await page.evaluate(() => window.events), Array(4).fill("https://example.org"))
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("headings preserve extra spaces, tab separators, and the weight and size of inline spans", async () => {
+    const doc = "x\n\n##  A **word** `code` #tag ##\n\n###\tplain\n\n###     "
+    await mount(doc)
+    assert.equal(await rows.nth(2).innerText(), " A word code #tag ")
+    assert.equal(await rows.nth(4).locator(".cm-lp-heading").count(), 0)
+    assert.equal(await rows.nth(6).innerText(), "###     ")
+    const sizes = await rows.nth(2).evaluate(line => {
+      const styles = name => getComputedStyle(line.querySelector(".cm-lp-" + name))
+      return ["heading", "strong", "code", "tag"].map(name => [styles(name).fontSize, styles(name).fontWeight])
+    })
+    for (const [size] of sizes) assert.equal(size, sizes[0][0])
+    assert.equal(sizes[1][1], "880")
+    await rows.nth(2).locator(".cm-lp-tag-start").click()
+    assert.deepEqual(await page.evaluate(() => window.events), ["tag"])
+    assert.equal(await read(), doc)
+  })
+
   await t.test("the destination icon has its own cursor position and click target", async () => {
     const doc = "[Test](https://link.test) end"
     const icon = page.locator(".cm-lp-link-icon")
@@ -360,7 +394,7 @@ test("Chrome editing interactions", async t => {
     }
     const heading = rows.nth(2)
     const before = await heading.boundingBox()
-    await heading.locator(".cm-lp-heading").click()
+    await heading.locator(".cm-lp-heading").first().click()
     await page.waitForFunction(() => document.querySelector(".cm-lp-h1")?.textContent.startsWith("# Heading"))
     assert.ok((await heading.textContent()).startsWith("# Heading"))
     assert.equal((await heading.boundingBox()).height, before.height)

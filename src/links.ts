@@ -1,9 +1,9 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import { owner } from "./inline-editor.js"
+import { owner, parentEditor } from "./inline-editor.js"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
 import type { SyntaxNode, Tree } from "@lezer/common"
-import type { PreviewFeature } from "./index.js"
+import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { conceal, externalDestination as destination, linkGestures, linkText, revealLink, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
@@ -13,6 +13,7 @@ export interface LinkOptions {
 
 const definitions = new WeakMap<Tree, Map<string, string>>()
 function reference(state: EditorState, label: string) {
+  state = state.facet(parentEditor)[0]?.state ?? state
   const tree = syntaxTree(state)
   let values = definitions.get(tree)
   if (!values) {
@@ -20,7 +21,7 @@ function reference(state: EditorState, label: string) {
     tree.iterate({ enter(node) {
       if (node.name !== "LinkReference") return
       const key = node.node.getChild("LinkLabel"), url = node.node.getChild("URL")
-      if (!key || !url) return
+      if (!key || !url || url.from <= key.to) return
       const id = state.doc.sliceString(key.from + 1, key.to - 1).trim().toLowerCase()
       if (!found.has(id)) found.set(id, state.doc.sliceString(url.from, url.to))
     } })
@@ -50,6 +51,9 @@ export function links(options: LinkOptions = {}): PreviewFeature {
     reveal: "never",
     theme: [linkText,
       EditorView.baseTheme({
+        ".cm-line.cm-lp-link-definition": { fontSize: ".875em" },
+        ".cm-lp-link-id": { fontSize: ".8em", color: "var(--cm-lp-muted,#888)" },
+        ".cm-lp-link-title": { color: "var(--cm-lp-muted,#888)" },
         ".cm-lp-link-icon": {
           display: "inline", paddingInlineEnd: ".9em", wordBreak: "break-all",
           cursor: "pointer", backgroundColor: "var(--cm-lp-muted,#888)",
@@ -59,7 +63,9 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         ".cm-lp-link:not([data-lp-editing]), .cm-lp-tag": { cursor: "pointer" },
         ".cm-lp-link[data-lp-editing]:not(.cm-lp-destination)": { textDecoration: "none" },
         ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "color-mix(in srgb, var(--cm-lp-interactive,#8a5cf5) 10%, transparent)",
-          borderRadius: "1em", padding: ".25em .65em", fontSize: ".875em" },
+          borderRadius: "2em", padding: ".25em .65em", fontSize: ".875em" },
+        ".cm-lp-tag-start": { borderStartEndRadius: "0", borderEndEndRadius: "0", paddingInlineEnd: "0" },
+        ".cm-lp-tag-end": { borderStartStartRadius: "0", borderEndStartRadius: "0", paddingInlineStart: "0" },
       }),
       linkGestures((view, event, force) => {
         const target = (event.target as Element).closest<HTMLElement>("[data-lp-url], [data-lp-tag], [data-lp-href]")
@@ -72,10 +78,18 @@ export function links(options: LinkOptions = {}): PreviewFeature {
           const { state } = view
           for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
             if (n.name === "Hashtag") tag = state.doc.sliceString(n.from + 1, n.to)
-            if (n.name === "Image" || n.name === "LinkReference") return
+            if (n.name === "Image") return
+            if (n.name === "LinkReference") break
             if (n.name === "Link" || n.name === "Autolink" || n.name === "URL") {
               const node = n.name === "URL" ? n : n.getChild("URL")
               if (node) url = destination(state.doc.sliceString(node.from, node.to), n.name !== "Link") ?? undefined
+              else if (n.name === "Link") {
+                const label = n.getChild("LinkLabel")
+                if (label) {
+                  const raw = reference(state, state.sliceDoc(label.from + 1, label.to - 1) || state.sliceDoc(n.from + 1, label.from - 1))
+                  if (raw) url = destination(raw, false) ?? undefined
+                }
+              }
             }
           }
         }
@@ -91,17 +105,55 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       }),
     ],
     decorate(ref, state, ranges) {
+      const source = previewMode(state) === "source"
+      if (ref.name === "LinkReference") {
+        const label = ref.node.getChild("LinkLabel")
+        if (!label) return
+        const from = label.from, end = label.to + 1
+        const line = state.doc.lineAt(from)
+        const active = source || previewSelection(state).ranges.some(r => r.from <= end && r.to >= from)
+        if (from === line.from) {
+          ranges.push(Decoration.line({ class: "cm-lp-link-definition" }).range(line.from),
+            Decoration.mark({ class: "cm-lp-link-id" }).range(from, end))
+        } else {
+          ranges.push(Decoration.mark({ class: "cm-lp-link-label" }).range(from, end))
+        }
+        if (active) {
+          const mark = Decoration.mark({ class: "cm-lp-mark" })
+          ranges.push(mark.range(from, from + 1), mark.range(label.to - 1, end))
+        } else {
+          conceal(ranges, from, from + 1, label.to - 1, label.to - 1)
+          ranges.push(Decoration.replace({ previewPrefix: true }).range(label.to - 1, end))
+        }
+        const title = ref.node.getChild("LinkTitle")
+        if (title) ranges.push(Decoration.mark({ class: "cm-lp-link-title" }).range(title.from, title.to))
+        return
+      }
+      if (source) return
       if (ref.name === "Hashtag") {
-        ranges.push(Decoration.mark({
-          class: "cm-lp-tag", attributes: { "data-lp-tag": state.doc.sliceString(ref.from + 1, ref.to) },
-        }).range(ref.from, ref.to))
+        const attributes = { "data-lp-tag": state.doc.sliceString(ref.from + 1, ref.to) }
+        if (/^ATXHeading/.test(ref.node.parent?.name ?? "")) {
+          ranges.push(Decoration.mark({ class: "cm-lp-tag cm-lp-tag-start", attributes }).range(ref.from, ref.from + 1),
+            Decoration.mark({ class: "cm-lp-tag cm-lp-tag-end", attributes }).range(ref.from + 1, ref.to))
+        } else ranges.push(Decoration.mark({ class: "cm-lp-tag", attributes }).range(ref.from, ref.to))
         return
       }
       if (ref.name === "URL") {
         const parent = ref.node.parent?.name
-        if (parent && ["Link", "Image", "Autolink", "LinkReference"].includes(parent)) return
-        const url = destination(state.doc.sliceString(ref.from, ref.to), true)
-        if (url) ranges.push(linkMark(url, touchesInline(ref, state), true, !!options.onOpenLink).range(ref.from, ref.to))
+        if (parent && ["Link", "Image", "Autolink"].includes(parent)) return
+        const active = touchesInline(ref, state)
+        const definition = ref.node.parent
+        if (!active && definition?.name === "LinkReference" && state.doc.lineAt(definition.from).from < definition.from) {
+          ranges.push(Decoration.replace({ previewSuffix: true }).range(ref.from, ref.to))
+          return
+        }
+        const raw = state.doc.sliceString(ref.from, ref.to)
+        const url = destination(raw, true)
+        if (url) {
+          const trim = Number(raw.startsWith("<") && raw.endsWith(">"))
+          if (trim && !active) conceal(ranges, ref.from, ref.from + 1, ref.to - 1, ref.to)
+          ranges.push(linkMark(url, active, true, !!options.onOpenLink).range(ref.from + trim, ref.to - trim))
+        }
         return
       }
       if (ref.name !== "Link" && ref.name !== "Autolink") return
@@ -110,7 +162,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       const [left, right] = node.getChildren("LinkMark")
       if (!left || !right || left.to >= right.from) return
       const label = node.getChild("LinkLabel")
-      const placeholder = !url && (label || right.to < ref.to || state.doc.sliceString(ref.to, ref.to + 1) === "(")
+      const placeholder = !url && (label || right.to < ref.to || /^(?:[:(]| \[)/.test(state.doc.sliceString(ref.to, ref.to + 2)))
       if (!url && !placeholder) return
       const raw = url ? state.doc.sliceString(url.from, url.to) : label ?
         reference(state, state.doc.sliceString(label.from + 1, label.to - 1) || state.doc.sliceString(left.to, right.from)) : undefined
@@ -122,7 +174,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       if (active || state.doc.lineAt(right.from).to < ref.to) {
         revealLink(ref, ranges)
       } else conceal(ranges, left.from, left.to, right.from, ref.to)
-      if (value && ref.name === "Link" && right.to < ref.to)
+      if (value && url && ref.name === "Link" && right.to < ref.to)
         ranges.push(Decoration.widget({ widget: new ExternalIcon(value), side: -1 }).range(ref.to))
     },
   }
