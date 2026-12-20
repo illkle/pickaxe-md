@@ -43,8 +43,8 @@ export const inline: PreviewFeature = {
       class: "cm-lp-" + style,
       attributes: color ? { style: "--cm-lp-color:" + color } : undefined,
     })
-    ranges.push(mark.range(start, close.from))
     const active = state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)
+    ranges.push(style === "highlight" && active ? mark.range(ref.from, ref.to) : mark.range(start, close.from))
     const marker = active ? shown : hidden
     ranges.push(marker.range(open.from, start), marker.range(close.from, close.to))
   },

@@ -1,7 +1,9 @@
 import illustration from "../test/fixtures/sample.svg"
-import { Compartment } from "@codemirror/state"
+import { syntaxTree } from "@codemirror/language"
+import { findReference, internalLinks, parseReference } from "pickaxe-md/internal"
+import { Compartment, EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { previewMode, setPreviewMode } from "pickaxe-md/core"
+import { core, previewMode, setPreviewMode } from "pickaxe-md/core"
 import { extensions } from "./extensions.js"
 import { insertTable } from "pickaxe-md/tables"
 import { insertCallout } from "pickaxe-md/callouts"
@@ -10,7 +12,8 @@ import compare from "../test/fixtures/Compare.md"
 
 const get = id => document.getElementById(id)
 const settings = new Compartment()
-const note = location.hash === "#extended" ? "extended" : "compare"
+const [fileName, ...fragments] = location.hash.slice(1).split("#")
+const note = fileName === "extended" ? "extended" : "compare"
 const sample = note === "extended" ? extended : compare
 const draftKey = "pickaxe-md:" + note
 get("note").value = note
@@ -27,23 +30,66 @@ try {
 }
 document.documentElement.style.colorScheme = theme
 
+const notes = new Map([["compare", compare], ["extended", extended]])
+function targetState(path) {
+  const file = path.replace(/\.md$/i, "").toLowerCase() || note
+  if (file === note) return view.state
+  if (!notes.has(file)) return
+  let doc = notes.get(file)
+  try { doc = localStorage.getItem("pickaxe-md:" + file) ?? doc } catch {}
+  return EditorState.create({ doc, extensions: core({ features: [internalLinks()] }) })
+}
+
+function suggest(query) {
+  const separator = query.search(/[#^]/)
+  if (separator < 0) return ["Compare", "Extended"].filter(name => name.toLowerCase().includes(query.toLowerCase()))
+    .map(target => ({ target }))
+  const path = query.slice(0, separator)
+  const state = targetState(path)
+  if (!state) return []
+  const block = query.slice(separator).startsWith("^") || query.slice(separator).startsWith("#^")
+  const filter = query.slice(separator).replace(/^#?\^?/, "").toLowerCase()
+  const choices = []
+  syntaxTree(state).iterate({ enter(n) {
+    if (["FencedCode", "CodeBlock", "BlockComment"].includes(n.name)) return false
+    const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
+    if (block ? n.name !== "BlockId" : !heading) return
+    const line = state.doc.lineAt(n.from).text
+    const name = block ? state.sliceDoc(n.from, n.to) : line.replace(/^\s*#+\s+|\s+#+\s*$/g, "").trim()
+    const displayLabel = block ? line : name
+    if (displayLabel.toLowerCase().includes(filter))
+      choices.push({ target: path + "#" + name, displayLabel, detail: block ? "Block" : "H" + heading[2] })
+  } })
+  return choices
+}
+
+function jump(ref) {
+  const anchor = findReference(view.state, ref)
+  if (anchor == null) { status.textContent = "Фрагмент не найден"; return }
+  view.dispatch({ selection: { anchor }, scrollIntoView: true })
+  view.focus()
+}
+
 function options(mode) {
   return extensions({ mode, appearance: theme, onOpenLink(url) {
     if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer")
   } }, {
-    open({ path }) {
-      const file = path.replace(/\.md$/, "").toLowerCase()
-      if (file === "extended" || file === "compare") location.hash = file
-      else status.textContent = "Нет такой заметки в демо"
+    open(ref) {
+      const file = ref.path.replace(/\.md$/i, "").toLowerCase() || note
+      if (file === note) return jump(ref)
+      if (!notes.has(file)) { status.textContent = "Нет такой заметки в демо"; return }
+      const parts = [...ref.headings]
+      if (ref.block) parts.push("^" + ref.block)
+      location.hash = [file, ...parts.map(encodeURIComponent)].join("#")
     },
-    suggest(query) {
-      const links = ["Compare", "Extended", "#Editing", "#^line", "Extended#Editing", "Extended#^line"]
-      return links.filter(value => value.toLowerCase().includes(query.toLowerCase())).map(target => ({ target }))
-    },
-    preview({ path }) {
-      const file = path.replace(/\.md$/, "").toLowerCase() || note
-      const original = { compare, extended }[file]
-      if (typeof original === "string") return (localStorage.getItem("pickaxe-md:" + file) ?? original).slice(0, 250)
+    suggest,
+    preview(ref) {
+      const state = targetState(ref.path)
+      if (!state) return
+      const pos = findReference(state, ref)
+      if (pos == null) return
+      const start = state.doc.lineAt(pos).from
+      return state.sliceDoc(start, start + 250)
     },
     image(path) {
       if (path === "sample.svg") return "data:image/svg+xml," + encodeURIComponent(illustration)
@@ -68,6 +114,10 @@ const view = new EditorView({
   })],
 })
 update(view.state)
+if (fragments.length) {
+  try { jump(parseReference("#" + fragments.map(decodeURIComponent).join("#"))) }
+  catch { status.textContent = "Некорректная ссылка" }
+}
 for (const mode of ["live", "source"]) get(mode).onclick = () => {
   view.dispatch({ effects: setPreviewMode.of(mode) })
   view.focus()

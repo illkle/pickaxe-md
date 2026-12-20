@@ -23,7 +23,9 @@ test("Extended Live Preview in Chrome", async t => {
         const host = {
           format: opts.format,
           open: target => events.push(target),
-          suggest: query => [{target: "My Note#Title", label: "Alias"}],
+          suggest: query => query.startsWith("My") ? [{target: "My Note#Title", label: "Alias"}]
+            : query.includes("#") ? [{target: "Compare#Heading **bold**", displayLabel: "Heading **bold**", detail: "H1"}]
+            : [{target: "Compare"}],
           preview(target, signal) {
             signal.addEventListener("abort", () => events.push("cancelled"))
             return "Preview of " + target.path
@@ -51,6 +53,7 @@ test("Extended Live Preview in Chrome", async t => {
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   const mount = (doc, opts = {}) => page.evaluate(([doc, opts]) => mount(doc, opts), [doc, opts])
   const read = () => page.evaluate(() => view.state.sliceDoc())
+  const selected = () => page.evaluate(() => view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to))
   const head = () => page.evaluate(() => view.state.selection.main.head)
   const run = name => page.evaluate(name => commands[name](view), name)
   const cursor = anchor => page.evaluate(anchor => view.dispatch({ selection: { anchor } }), anchor)
@@ -119,9 +122,48 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await get(".cm-lp-internal,.cm-lp-note,.cm-lp-highlight").count(), 0)
   })
 
+  await t.test("a code body reveals both fences, copying excludes Markdown", async () => {
+    await mount(example)
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { writeText: async text => events.push(text) } }))
+    const copy = get('[aria-label="Copy code"]')
+    assert.equal(await copy.innerText(), "JavaScript")
+    await copy.click()
+    assert.equal(await page.evaluate(() => events[0]), "const answer = 42")
+    await cursor(example.indexOf("answer"))
+    assert.deepEqual(await get(".cm-lp-fence").allTextContents(), ["```js", "```"])
+    await cursor(0)
+    assert.equal(await copy.innerText(), "JavaScript")
+    assert.equal(await read(), example)
+  })
+
+  await t.test("image selection, zoom, path reveal and cleanup", async () => {
+    for (const raw of ["![[sample.svg|240]]", "![sample.svg|240](sample.svg)"]) {
+      const doc = "Start\n\n" + raw
+      await mount(doc)
+      const image = get(".cm-lp-image img")
+      await image.click()
+      assert.equal(await get(".cm-lp-image:focus").count(), 1)
+      await get('[aria-label="Zoom image"]').click()
+      assert.equal(await get("dialog[open] div").textContent(), "sample.svg")
+      await key.press("Escape")
+      await get("dialog").waitFor({ state: "detached" })
+      await get('[aria-label="Edit image"]').click()
+      assert.equal(await selected(), "sample.svg")
+      assert.equal(await head(), doc.lastIndexOf("sample.svg") + 10)
+      assert.equal(await get(".cm-lp-image-active img").count(), 1)
+      await get('[aria-label="Zoom image"]').click()
+      await mode("source")
+      assert.equal(await get("dialog,.cm-lp-image").count(), 0)
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("picker edits only the color prefix and undo restores it", async () => {
     await mount("==old== and ==🔵blue==")
     await cursor(3)
+    assert.deepEqual(await get(".cm-lp-swatch option").allTextContents(),
+      ["Default", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"])
     await get(".cm-lp-swatch").selectOption("🟢")
     assert.equal(await read(), "==🟢old== and ==🔵blue==")
     await cursor((await read()).indexOf("blue"))
@@ -154,18 +196,43 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  await t.test("Tab keeps a wiki target open and Enter commits a heading without an alias", async () => {
+    await mount("")
+    await key.type("[[co")
+    const option = get(".cm-tooltip-autocomplete li").first()
+    await option.waitFor()
+    assert.equal(await get("li.cm-lp-choice").count(), 1)
+    await key.press("Tab")
+    assert.equal(await read(), "[[Compare]]")
+    assert.equal(await head(), 9)
+    await key.type("#")
+    await get(".cm-completionDetail").waitFor()
+    assert.equal(await get(".cm-completionLabel").innerText(), "Heading **bold**")
+    await key.press("Enter")
+    assert.equal(await read(), "[[Compare#Heading **bold**]]")
+    assert.equal(await head(), (await read()).length)
+  })
+
   await t.test("nested callout toggles are independent and insertion is undoable", async () => {
     await mount(example)
     const title = get("button.cm-lp-callout-icon")
     const visible = () => get(".cm-lp-callout").allTextContents()
     assert.ok(!(await visible()).includes("Hidden content"))
-    await title.nth(1).click()
+    await get(".cm-lp-callout-title").nth(1).click()
+    assert.equal(await head(), 0)
     assert.ok((await visible()).includes("Hidden content"))
     await title.first().click()
     assert.equal(await title.count(), 1)
     await title.first().click()
     assert.ok((await visible()).includes("Hidden content"))
     assert.equal(await read(), example)
+    await get(".cm-lp-callout-edit").first().click()
+    assert.equal(await selected(), example.slice(example.indexOf("> [!tip]"), example.indexOf("\n\n> [!info]")))
+    assert.equal(await title.count(), 0)
+    await cursor(example.indexOf("nested example"))
+    assert.equal(await title.count(), 0)
+    await cursor(0)
+    assert.ok((await visible()).includes("Hidden content"))
     await mount("one\ntwo")
     await key.press("ControlOrMeta+a")
     await run("insertCallout")
@@ -179,12 +246,14 @@ test("Extended Live Preview in Chrome", async t => {
     await mount(doc)
     assert.equal(await get(".cm-lp-html").textContent(), "Hello")
     assert.equal(await get(".cm-lp-html :is(script,img,[onclick])").count(), 0)
+    await get(".cm-lp-html").click()
+    assert.equal(await selected(), doc.slice(3))
     await mode("source")
     assert.equal(await read(), doc)
     const paste = (type, rich = true) => page.evaluate(([type, rich]) => {
       const transfer = new DataTransfer()
       transfer.setData("text/plain", "plain")
-      if (rich) transfer.setData("text/html", "<strong>bold</strong><script>bad()</script>")
+      if (rich) transfer.setData("text/html", typeof rich === "string" ? rich : "<strong>bold</strong><script>bad()</script>")
       const coords = view.coordsAtPos(0)
       const opts = { bubbles: true, cancelable: true, clipboardData: transfer, dataTransfer: transfer,
         clientX: coords.left, clientY: coords.top + 2 }
@@ -196,13 +265,61 @@ test("Extended Live Preview in Chrome", async t => {
       assert.equal(await read(), "**bold**", type)
     }
     await mount("")
+    await paste("paste", '<p><strong>Bold</strong> <em>italics</em> <a href="https://example.org">Link</a></p><ul><li>one</li><li>two</li></ul>')
+    assert.equal(await read(), "**Bold** _italics_ [Link](https://example.org)\n\n- one\n- two")
+    await mount("")
     await paste("paste", false)
     assert.equal(await read(), "plain")
     await mount(example, {readOnly: true})
     await paste("paste")
     assert.equal(await read(), example)
-    assert.equal(await get(".cm-lp-table select,.cm-lp-table input,.cm-lp-swatch").count(), 0)
+    assert.equal(await get(".cm-lp-table select,.cm-lp-table textarea,.cm-lp-swatch").count(), 0)
     assert.equal(await run("insertTable"), false)
+  })
+
+  await t.test("table pointer, Tab, Enter, arrows, escaped aliases and soft breaks", async () => {
+    await mount(example)
+    const field = get(".cm-lp-table textarea")
+    const selection = () => field.evaluate(el => [el.value, el.selectionStart, el.selectionEnd])
+    const cell = get(".cm-lp-table td").first()
+    const width = (await cell.boundingBox()).width
+    await cell.locator("b").click()
+    const [value, start, end] = await selection()
+    assert.equal(value, "**B**")
+    assert.equal(start, end)
+    assert.ok(Math.abs((await cell.boundingBox()).width - width) < 3)
+    await key.press("Tab")
+    assert.deepEqual(await selection(), ["2", 0, 1])
+    await key.press("Enter")
+    assert.deepEqual(await selection(), ["10", 0, 2])
+    await key.press("ArrowLeft")
+    await key.press("ArrowLeft")
+    assert.deepEqual(await selection(), ["A", 1, 1])
+    await key.press("ArrowLeft")
+    await key.press("ArrowLeft")
+    assert.deepEqual(await selection(), ["[[Compare|Link]]", 16, 16])
+    await key.press("ArrowRight")
+    assert.deepEqual(await selection(), ["A", 0, 0])
+    await key.press("ArrowDown")
+    assert.equal(await head(), example.indexOf("\n\n<div>") + 1)
+    await key.press("ArrowUp")
+    assert.deepEqual(await selection(), ["A", 0, 0])
+    assert.equal(await read(), example)
+    await key.press("Tab")
+    await key.press("ArrowLeft")
+    await key.press("Shift+Enter")
+    await key.type("x")
+    assert.deepEqual(await selection(), ["\nx10", 2, 2])
+    assert.equal(await read(), example.replace(" 10 ", " <br>x10 "))
+    await key.press("Tab")
+    assert.equal(await get(".cm-lp-table td br").count(), 1)
+    await key.press("Enter")
+    assert.deepEqual(await selection(), ["", 0, 0])
+    assert.equal(await get(".cm-lp-table td").count(), 9)
+    await get(".cm-lp-addColumn").click()
+    assert.equal(await get(".cm-lp-table th").count(), 4)
+    await get(".cm-lp-addRow").click()
+    assert.equal(await get(".cm-lp-table td").count(), 16)
   })
 
   await t.test("visual table, inline markup, aligned cells, keyboard, structural edits and history", async () => {
@@ -213,11 +330,13 @@ test("Extended Live Preview in Chrome", async t => {
     assert.deepEqual(await table.locator("th").evaluateAll(els => els.map(el => el.style.textAlign)), ["left", "right", "center"])
     const first = table.locator("td").first()
     await first.click()
+    await key.press("ControlOrMeta+a")
     await key.type("C d|D")
     await key.press("Tab")
-    assert.equal(await table.locator("input").inputValue(), "2")
+    assert.equal(await table.locator("textarea").inputValue(), "2")
     assert.equal(await read(), example.replace("**B**", "C d\\|D"))
     await key.press("Escape")
+    assert.equal(await table.locator("textarea:focus").count(), 1)
     assert.equal(await first.textContent(), "C d|D")
     for (const action of ["addRow", "removeRow", "up", "down", "left", "right", "alignCenter", "alignLeft",
       "alignRight", "ascending", "descending", "columnsAscending", "columnsDescending", "removeColumn", "addColumn"]) {

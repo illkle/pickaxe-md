@@ -1,7 +1,7 @@
-import { autocompletion, type CompletionSource } from "@codemirror/autocomplete"
+import { autocompletion, selectedCompletion, startCompletion, type Completion, type CompletionSource } from "@codemirror/autocomplete"
 import { syntaxTree } from "@codemirror/language"
-import { EditorState } from "@codemirror/state"
-import { Decoration, EditorView, hoverTooltip } from "@codemirror/view"
+import { EditorState, Prec } from "@codemirror/state"
+import { Decoration, EditorView, hoverTooltip, keymap } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
@@ -41,6 +41,8 @@ export function findReference(state: EditorState, ref: Reference) {
 export interface LinkSuggestion {
   target: string
   label?: string
+  /** Text shown only in the completion menu. Does not add an alias. */
+  displayLabel?: string
   detail?: string
 }
 export interface InternalOptions {
@@ -48,6 +50,34 @@ export interface InternalOptions {
   suggest?: (query: string, signal: AbortSignal) => readonly LinkSuggestion[] | Promise<readonly LinkSuggestion[]>
   format?: "wiki" | "markdown"
   preview?: (ref: Reference, signal: AbortSignal) => string | undefined | Promise<string | undefined>
+}
+
+const wikiTarget = Symbol("wikiTarget")
+type WikiChoice = Completion & { [wikiTarget]: string }
+
+function endOfLink(state: EditorState, to: number) {
+  return to + (/^\]{1,2}/.exec(state.sliceDoc(to, to + 2))?.[0].length ?? 0)
+}
+
+// Tab completes the path while keeping the caret ready for #, ^ or |.
+// Do not intercept list keys or completions from other language sources.
+function completeLink(view: EditorView, keepOpen: boolean) {
+  const { state } = view
+  const choice = selectedCompletion(state) as WikiChoice | null
+  const cursor = state.selection.main
+  if (!choice?.[wikiTarget] || !cursor.empty || state.readOnly || view.composing) return false
+  const prefix = /\[\[[^\[\]\n|]*$/.exec(state.sliceDoc(state.doc.lineAt(cursor.head).from, cursor.head))
+  if (!prefix) return false
+  const from = cursor.head - prefix[0].length
+  if (!keepOpen && typeof choice.apply === "function") {
+    choice.apply(view, choice, from, cursor.head)
+  } else {
+    const insert = "[[" + choice[wikiTarget] + "]]"
+    view.dispatch({ changes: { from, to: endOfLink(state, cursor.head), insert },
+      selection: { anchor: from + insert.length - 2 }, userEvent: "input.complete" })
+    startCompletion(view)
+  }
+  return true
 }
 
 function completion(suggest: NonNullable<InternalOptions["suggest"]>, format: InternalOptions["format"]): CompletionSource {
@@ -61,10 +91,11 @@ function completion(suggest: NonNullable<InternalOptions["suggest"]>, format: In
     try {
       const choices = await suggest(prefix.text.slice(2), controller.signal)
       if (cx.aborted) return null
-      return { from: prefix.from, filter: false, options: choices.map(({ target, label, detail }) => ({
-        label: label || target, detail, apply(view: EditorView, _item, from, to) {
+      return { from: prefix.from, filter: false, options: choices.map(({ target, label, displayLabel, detail }): WikiChoice => ({
+        [wikiTarget]: target,
+        label: displayLabel || label || target, detail, apply(view: EditorView, _item, from, to) {
           if (view.state.readOnly) return
-          const end = to + (/^\]{1,2}/.exec(view.state.sliceDoc(to, to + 2))?.[0].length ?? 0)
+          const end = endOfLink(view.state, to)
           const insert = format === "markdown"
             ? "[" + (label || target).replace(/\]/g, "\\]") + "](" + target.replace(/ /g, "%20").replace(/\)/g, "%29") + ")"
             : "[[" + target + (label && label !== target ? "|" + label : "") + "]]"
@@ -113,6 +144,22 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
     reveal: "never",
     theme: [
       EditorView.baseTheme({
+        ".cm-tooltip-autocomplete:has(.cm-lp-choice)": {
+          background: "light-dark(#fff, #252525)", color: "inherit", padding: "5px",
+          border: "1px solid var(--cm-lp-border,#8885)", borderRadius: "8px", boxShadow: "0 4px 16px #0002",
+          maxWidth: "min(30rem, 92vw)", font: "14px system-ui, sans-serif",
+        },
+        ".cm-tooltip-autocomplete:has(.cm-lp-choice)::after": {
+          content: "'# to link heading    ^ to link blocks    | to change display text'",
+          display: "block", fontSize: "11px", whiteSpace: "pre-wrap", opacity: ".75", padding: "6px 6px 2px",
+        },
+        ".cm-tooltip-autocomplete ul:has(.cm-lp-choice)": { font: "inherit" },
+        ".cm-tooltip-autocomplete ul li.cm-lp-choice": { padding: "5px 8px", borderRadius: "5px", textOverflow: "ellipsis", overflow: "hidden" },
+        '.cm-tooltip-autocomplete ul li.cm-lp-choice[aria-selected="true"]': {
+          background: "var(--cm-lp-selection,#8a5cf533)", color: "inherit",
+        },
+        ".cm-lp-choice .cm-completionIcon": { display: "none" },
+        ".cm-lp-choice .cm-completionDetail": { float: "right", opacity: ".7", fontStyle: "normal" },
         ".cm-lp-internal": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", cursor: "pointer" },
         ".cm-lp-id": { fontSize: ".8em", verticalAlign: "super", opacity: ".8" },
         ".cm-lp-preview": { maxWidth: "28em", padding: "1em", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
@@ -129,7 +176,13 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
           return true
         },
       }),
-      source ? [EditorState.languageData.of(() => [{ autocomplete: source }]), autocompletion()] : [],
+      source ? [EditorState.languageData.of(() => [{ autocomplete: source }]), autocompletion({
+          optionClass: choice => wikiTarget in choice ? "cm-lp-choice" : "",
+        }),
+        Prec.highest(keymap.of([
+          { key: "Tab", run: view => completeLink(view, true) },
+          { key: "Enter", run: view => completeLink(view, false) },
+        ]))] : [],
       options.preview ? hoverTooltip((view, pos) => {
         if (previewMode(view.state) !== "live") return null
         let n: SyntaxNode | null = syntaxTree(view.state).resolve(pos, 1)

@@ -34,7 +34,7 @@ class Title extends WidgetType {
   toDOM(view: EditorView) {
     const dom = view.dom.ownerDocument.createElement(this.open == null ? "span" : "button")
     dom.className = "cm-lp-callout-icon"
-    dom.textContent = this.icon + " " + this.label + (this.open == null ? "" : this.open ? " ⌄" : " ›")
+    dom.textContent = this.icon + " " + this.label
     if (this.open != null) {
       dom.setAttribute("type", "button")
       dom.setAttribute("aria-expanded", String(this.open))
@@ -47,6 +47,31 @@ class Title extends WidgetType {
     return dom
   }
   ignoreEvent() { return this.open != null }
+}
+
+class TitleEnd extends WidgetType {
+  constructor(readonly from: number, readonly to: number, readonly open?: boolean) { super() }
+  eq(other: TitleEnd) { return this.from === other.from && this.to === other.to && this.open === other.open }
+  toDOM(view: EditorView) {
+    const doc = view.dom.ownerDocument
+    const end = doc.createElement("span")
+    if (this.open != null) {
+      end.textContent = this.open ? " ⌄" : " ›"
+      end.onclick = () => end.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>(".cm-lp-callout-icon")?.click()
+    }
+    const edit = doc.createElement("button")
+    edit.type = "button"
+    edit.className = "cm-lp-callout-edit"
+    edit.setAttribute("aria-label", "Edit callout")
+    edit.textContent = "</>"
+    edit.onclick = event => {
+      event.stopPropagation()
+      view.dispatch({ selection: { anchor: this.from, head: this.to }, scrollIntoView: true })
+      view.focus()
+    }
+    end.append(edit)
+    return end
+  }
 }
 
 function header(node: SyntaxNode, state: EditorState) {
@@ -66,24 +91,43 @@ const display = previewBlocks("Blockquote", (node, state, ranges) => {
   const info = header(node, state)
   if (!info) return
   const { line, start, end, color, icon, label, open } = info
-  const editing = state.selection.ranges.some(r => r.from <= line.to && r.to >= line.from)
-  const hidden = open === false && !state.selection.ranges.some(r => r.from <= node.to && r.to > line.to)
+  let outer = node, depth = 1
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.name !== "Blockquote") continue
+    const ancestor = header(parent, state)
+    if (!ancestor) continue
+    outer = parent
+    depth++
+  }
+  if (state.selection.ranges.some(r => r.from <= outer.to && r.to >= outer.from)) {
+    ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(start, end))
+    return
+  }
+  const hidden = open === false
   const last = hidden ? line.number : state.doc.lineAt(node.to).number
-  let depth = 1
-  for (let parent = node.parent; parent; parent = parent.parent)
-    if (parent.name === "Blockquote" && header(parent, state)) depth++
   for (let i = line.number; i <= last; i++) {
     const cls = "cm-lp-callout" + (i === line.number ? " cm-lp-callout-title" : "") + (i === last ? " cm-lp-callout-end" : "")
     ranges.push(Decoration.line({ attributes: { class: cls,
       style: "--lp-tint:" + color + ";--lp-depth:" + depth } }).range(state.doc.line(i).from))
   }
-  if (!editing) {
-    ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end))
-  }
+  ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
+    Decoration.widget({ widget: new TitleEnd(outer.from, outer.to, open), side: -1 }).range(line.to))
   if (hidden && line.to < node.to) ranges.push(Decoration.replace({}).range(line.to, node.to))
 })
 
-export const callouts = [expanded, display, EditorView.baseTheme({
+const toggleTitle = EditorView.domEventHandlers({
+  mousedown(event) {
+    if (event.button || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+    const target = event.target as Element
+    if (target.closest("button,a,[data-lp-target]")) return false
+    const toggle = target.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>("button.cm-lp-callout-icon")
+    if (!toggle) return false
+    toggle.click()
+    return true
+  },
+})
+
+export const callouts = [expanded, display, toggleTitle, EditorView.baseTheme({
   ".cm-line.cm-lp-callout.cm-lp-quote-row": {
     marginInline: "calc((var(--lp-depth) - 1) * 1.5em)", paddingInline: "1.5em", backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",
   },
@@ -92,7 +136,10 @@ export const callouts = [expanded, display, EditorView.baseTheme({
   ".cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".65em", borderRadius: "5px 5px 0 0" },
   ".cm-line.cm-lp-callout-end": { paddingBlockEnd: ".75em", borderEndStartRadius: "5px", borderEndEndRadius: "5px" },
   ".cm-lp-callout-icon": { color: "inherit", background: "none", border: "none", font: "inherit", padding: "0 .35em 0 0" },
-  "button.cm-lp-callout-icon": { cursor: "pointer" },
+  ".cm-lp-callout-title:has(button.cm-lp-callout-icon), button.cm-lp-callout-icon": { cursor: "pointer" },
+  ".cm-lp-callout-edit": { position: "absolute", insetInlineEnd: ".4em", insetBlockStart: ".4em",
+    background: "transparent", color: "inherit", cursor: "pointer", border: 0, opacity: "0" },
+  ".cm-lp-callout-title:hover .cm-lp-callout-edit, .cm-lp-callout-edit:focus": { opacity: "1" },
 })]
 
 export const insertCallout: Command = view => {

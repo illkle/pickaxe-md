@@ -1,5 +1,5 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
-import { Text } from "@codemirror/state"
+import { Prec, Text } from "@codemirror/state"
 import { Table, parser, Strikethrough } from "@lezer/markdown"
 import { redo, undo } from "@codemirror/commands"
 import type { SyntaxNode } from "@lezer/common"
@@ -11,7 +11,7 @@ const actions: Record<TableAction, string> = {
   addRow: "Add row below", removeRow: "Remove row", up: "Move row up", down: "Move row down",
   addColumn: "Add column right", removeColumn: "Remove column", left: "Move column left", right: "Move column right",
   alignLeft: "Align left", alignCenter: "Align center", alignRight: "Align right",
-  ascending: "Sort rows ascending", descending: "Sort rows descending",
+  ascending: "Sort by column (A to Z)", descending: "Sort by column (Z to A)",
   columnsAscending: "Sort columns ascending", columnsDescending: "Sort columns descending",
 }
 
@@ -30,34 +30,64 @@ const inlineParser = parser.configure([Strikethrough, {
 const tags: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", InlineCode: "code",
   Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", CellHighlight: "mark" }
 
+// Offsets in the editable cell, before the parser's two-character prefix.
+const offsets = new WeakMap<Node, number>()
+function caretAt(cell: HTMLElement, event: MouseEvent) {
+  const pos = cell.ownerDocument.caretPositionFromPoint?.(event.clientX, event.clientY)
+  const offset = pos && offsets.get(pos.offsetNode)
+  if (pos && offset != null && cell.contains(pos.offsetNode)) return offset + pos.offset
+  const rect = cell.getBoundingClientRect()
+  return event.clientX < rect.left + rect.width / 2 ? 0 : Infinity
+}
+
+function enterCell(cell: HTMLTableCellElement, offset: number) {
+  cell.click()
+  const input = cell.querySelector("textarea")
+  if (!input) return
+  const at = Math.min(offset, input.value.length)
+  input.setSelectionRange(at, at)
+}
+
 function paint(cell: HTMLElement, raw: string) {
   // A prefix keeps a cell starting with "#" or "-" in an inline parsing context.
   const text = "x " + raw.trim().replace(/\\\|/g, "|")
   const doc = cell.ownerDocument
   cell.replaceChildren()
+  let removed = 2
+  function literal(el: HTMLElement, from: number, to: number) {
+    if (from >= to) return
+    const node = doc.createTextNode(text.slice(from, to))
+    offsets.set(node, from - removed)
+    el.append(node)
+  }
   function append(el: HTMLElement, node: SyntaxNode) {
     if (node.name === "CellLink") {
-      const [path, label] = text.slice(node.from, node.to - 2).replace(/^!?\[\[/, "").split("|")
-      el.textContent = label && !/^\d+(x\d+)?$/.test(label) ? label : path
+      const start = node.from + (text[node.from] === "!" ? 3 : 2)
+      const [path, label] = text.slice(start, node.to - 2).split("|")
+      if (label && !/^\d+(x\d+)?$/.test(label)) literal(el, start + path.length + 1, node.to - 2)
+      else literal(el, start, start + path.length)
       return
     }
     if (node.name === "CellHighlight") {
-      el.textContent = text.slice(node.from + 2, node.to - 2)
+      literal(el, node.from + 2, node.to - 2)
       return
     }
     let pos = Math.max(2, node.from)
     for (let child = node.firstChild; child; child = child.nextSibling) {
-      el.append(text.slice(pos, child.from))
+      literal(el, pos, child.from)
       const tag = tags[child.name]
-      if (tag) {
+      if (child.name === "HTMLTag" && text.slice(child.from, child.to) === "<br>") {
+        el.append(doc.createElement("br"))
+        removed += 3
+      } else if (tag) {
         const part = doc.createElement(tag)
         append(part, child)
         el.append(part)
-      } else if (child.name === "Escape") el.append(text.slice(child.from + 1, child.to))
+      } else if (child.name === "Escape") literal(el, child.from + 1, child.to)
       else if (!/Mark$|^(URL|LinkTitle)$/.test(child.name)) append(el, child)
       pos = child.to
     }
-    if (pos < node.to) el.append(text.slice(pos, node.to))
+    literal(el, pos, node.to)
   }
   append(cell, inlineParser.parse(text).topNode)
 }
@@ -78,6 +108,7 @@ class Grid extends WidgetType {
     table.setAttribute("aria-label", "Markdown table")
     box.append(table)
     let raw = this.raw
+    values.set(box, raw)
     const model = tableModel(raw)
     const { rows, width } = model
     let row = 0, col = 0
@@ -89,7 +120,12 @@ class Grid extends WidgetType {
       option.textContent = label
       select.append(option)
     }
-    if (!this.readOnly) box.append(select)
+    const toolbar = doc.createElement("div")
+    toolbar.className = "cm-lp-table-tools"
+    if (!this.readOnly) {
+      toolbar.append(select)
+      box.append(toolbar)
+    }
     function commit(typing: boolean) {
       const from = view.posAtDOM(box)
       const next = model.serialize()
@@ -112,13 +148,31 @@ class Grid extends WidgetType {
         else target?.focus()
       }
     }
-    select.onchange = () => {
-      const action = select.value
+    function act(action: string) {
       select.value = ""
       if (action === "source") return reveal(view, box)
       if (!action || view.state.readOnly) return
       const next = model.edit(action as TableAction, row, col)
       focus(commit(false), next.row, next.col)
+    }
+    select.onchange = () => act(select.value)
+    if (!this.readOnly) {
+      for (const action of ["addRow", "addColumn"] as const) {
+        const button = doc.createElement("button")
+        button.type = "button"
+        button.setAttribute("aria-label", actions[action])
+        button.title = actions[action]
+        button.textContent = "+"
+        button.className = "cm-lp-" + action
+        // Keep the grid still until click, even when a wide editor would shrink on blur.
+        button.onmousedown = event => event.preventDefault()
+        button.onclick = () => {
+          if (action === "addRow") row = rows.length - 1
+          else col = width - 1
+          act(action)
+        }
+        toolbar.append(button)
+      }
     }
     rows.forEach((line, r) => {
       const tr = table.insertRow()
@@ -131,22 +185,37 @@ class Grid extends WidgetType {
         if (this.readOnly) continue
         cell.tabIndex = 0
         cell.onfocus = () => { row = r; col = c }
-        function edit() {
-          if (cell.querySelector("input") || view.state.readOnly) return
+        cell.onmousedown = event => {
+          if (!event.button && !cell.querySelector("textarea")) event.preventDefault()
+        }
+        cell.oncontextmenu = event => {
+          if (event.target === cell.querySelector("textarea") || !select.showPicker) return
+          cell.focus()
+          try { select.showPicker(); event.preventDefault() } catch { /* use the browser menu */ }
+        }
+        function edit(event?: MouseEvent) {
+          if (cell.querySelector("textarea") || view.state.readOnly) return
+          const at = event?.detail ? caretAt(cell, event) : undefined
           row = r
           col = c
-          const input = doc.createElement("input")
+          const input = doc.createElement("textarea")
+          input.wrap = "off"
+          input.cols = 1
           input.setAttribute("aria-label", "Row " + (r+1) + ", column " + (c+1))
-          input.value = (line.values[c] ?? "").trim()
-          input.style.width = Math.max(60, cell.offsetWidth - 16) + "px"
+          input.value = (line.values[c] ?? "").trim().replace(/\\\|/g, "|").replaceAll("<br>", "\n")
+          input.rows = input.value.split("\n").length
+          const style = doc.defaultView!.getComputedStyle(cell)
+          input.style.minWidth = Math.max(1, cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) + "px"
           input.oninput = () => {
-            model.write(r, c, input.value)
+            input.rows = input.value.split("\n").length
+            model.write(r, c, input.value.replaceAll("\n", "<br>"))
             commit(true)
           }
           input.onblur = display
           cell.replaceChildren(input)
           input.focus()
-          input.select()
+          if (at == null) input.select()
+          else input.setSelectionRange(Math.min(at, input.value.length), Math.min(at, input.value.length))
         }
         cell.onclick = edit
         cell.onkeydown = event => {
@@ -159,9 +228,38 @@ class Grid extends WidgetType {
             focus(from, r, c)
             return
           }
-          if (event.key === "Escape") { event.preventDefault(); cell.focus(); return }
+          if (event.key === "Escape" && event.target !== cell) {
+            const input = event.target as HTMLTextAreaElement
+            input.setSelectionRange(input.selectionEnd, input.selectionEnd)
+            event.preventDefault()
+            return
+          }
           if (event.target === cell) {
             if (event.key === "Enter") { event.preventDefault(); edit() }
+            return
+          }
+          if (event.metaKey || event.ctrlKey || event.altKey || (event.shiftKey && event.key !== "Tab")) return
+          if (event.key.startsWith("Arrow")) {
+            const input = event.target as HTMLTextAreaElement
+            const at = input.selectionStart, text = input.value
+            if (at !== input.selectionEnd) return
+            let index = r * width + c, offset = at
+            if (event.key === "ArrowLeft" && !at) { index--; offset = Infinity }
+            else if (event.key === "ArrowRight" && at === text.length) { index++; offset = 0 }
+            else if (event.key === "ArrowUp" && !text.slice(0, at).includes("\n")) index -= width
+            else if (event.key === "ArrowDown" && !text.slice(at).includes("\n")) {
+              index += width
+              offset = text.slice(0, at).split("\n").at(-1)!.length
+            } else return
+            event.preventDefault()
+            const target = table.rows[Math.floor(index / width)]?.cells[index % width]
+            if (target) enterCell(target, offset)
+            else {
+              const from = view.posAtDOM(box)
+              const anchor = index < 0 ? Math.max(0, from - 1) : Math.min(view.state.doc.length, from + raw.length + 1)
+              view.dispatch({ selection: { anchor }, scrollIntoView: true })
+              view.focus()
+            }
             return
           }
           if (event.key !== "Tab" && event.key !== "Enter") return
@@ -191,19 +289,46 @@ const display = previewBlocks("Table", (node, state, ranges) => {
   ranges.push(Decoration.replace({ widget: new Grid(raw, state.readOnly), block: true }).range(node.from, node.to))
 })
 
+const navigation = Prec.high(EditorView.domEventHandlers({
+  keydown(event, view) {
+    const { state } = view
+    if (state.readOnly || view.composing || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        event.shiftKey || state.selection.ranges.length !== 1 || !state.selection.main.empty ||
+        (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return false
+    const up = event.key === "ArrowUp"
+    const line = state.doc.lineAt(state.selection.main.head)
+    const visual = view.lineBlockAt(line.from)
+    if (visual.height > view.defaultLineHeight * 1.5 && line.length) return false
+    for (const grid of Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-lp-table"))) {
+      const from = view.posAtDOM(grid)
+      if (up ? line.from !== from + values.get(grid)!.length + 1 : line.to + 1 !== from) continue
+      const rows = grid.querySelector("table")!.rows
+      enterCell(rows[up ? rows.length - 1 : 0].cells[0], state.selection.main.head - line.from)
+      return true
+    }
+    return false
+  },
+}))
+
 export const tables: CoreFeature = {
   syntax: Table,
-  theme: [display, EditorView.baseTheme({
-    ".cm-lp-table": { overflowX: "auto", paddingBlock: "1em", whiteSpace: "normal" },
+  theme: [display, navigation, EditorView.baseTheme({
+    ".cm-lp-table": { overflowX: "auto", paddingBlock: ".5em 2em", position: "relative", whiteSpace: "normal" },
     ".cm-lp-table table": { borderCollapse: "collapse", color: "inherit", font: "inherit" },
     ".cm-lp-table td, .cm-lp-table th": { minWidth: "4em", padding: ".18em .5em",
       border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "anywhere", boxSizing: "border-box" },
+    ".cm-lp-table :is(td,th):empty::before": { content: "'\u00a0'" },
     ".cm-lp-table u": { color: "var(--cm-lp-accent,#9870ea)" },
-    ".cm-lp-table input": { font: "inherit", color: "inherit", background: "transparent", border: "0", outline: "none", padding: "0" },
+    ".cm-lp-table textarea": { fieldSizing: "content", width: "auto", display: "block", resize: "none", overflow: "hidden",
+      textAlign: "inherit", font: "inherit", color: "inherit", background: "transparent", border: "0", outline: "none", padding: "0" },
     ".cm-lp-table :is(td,th):focus-within": { outline: "2px solid var(--cm-lp-accent,#9870ea)" },
-    ".cm-lp-table select": { font: "inherit", fontSize: ".8em", marginTop: ".5em", border: "none", padding: ".25em",
+    ".cm-lp-table-tools": { display: "flex", position: "absolute", bottom: ".15em", alignItems: "center" },
+    ".cm-lp-table select": { font: "inherit", fontSize: ".8em", border: "none", padding: ".25em",
       background: "#8881", color: "inherit", borderRadius: "4px" },
-    ".cm-lp-table:not(:hover):not(:focus-within) select": { opacity: "0" },
+    ".cm-lp-table button": { font: "inherit", color: "inherit", background: "#8881", border: 0, borderRadius: "4px", cursor: "pointer", marginInlineStart: ".4em" },
+    ".cm-lp-table .cm-lp-addColumn::after": { content: "' →'" },
+    ".cm-lp-table .cm-lp-addRow::after": { content: "' ↓'" },
+    ".cm-lp-table:not(:hover):not(:focus-within) :is(select,button)": { opacity: "0" },
   })],
   decorate() {},
 }

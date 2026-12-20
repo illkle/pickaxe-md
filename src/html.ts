@@ -2,7 +2,7 @@ import { Prec } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
-import { previewBlocks, reveal } from "./preview-blocks.js"
+import { previewBlocks } from "./preview-blocks.js"
 
 const tags = "p div span section article strong b em i u del s mark sub sup small blockquote code pre kbd br hr h1 h2 h3 h4 h5 h6 ul ol li table thead tbody tr td th details summary".split(" ")
 function clean(doc: Document, html: string, paste = false) {
@@ -24,7 +24,13 @@ class HtmlBlock extends WidgetType {
     const fragment = clean(doc, this.raw)
     if (fragment?.childNodes.length) box.append(fragment)
     else box.textContent = this.raw
-    box.ondblclick = () => reveal(view, box)
+    box.onclick = event => {
+      const selection = doc.getSelection()
+      if ((event.target as Element).closest("summary") || (selection && !selection.isCollapsed && box.contains(selection.anchorNode))) return
+      const from = view.posAtDOM(box)
+      view.dispatch({ selection: { anchor: from, head: from + this.raw.length }, scrollIntoView: true })
+      view.focus()
+    }
     return box
   }
 }
@@ -42,8 +48,17 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
 }
 
 export function richPaste() {
-  const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "*" })
+  const converter = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-", emDelimiter: "_" })
   converter.addRule("strike", { filter: ["del", "s"], replacement: text => "~~" + text + "~~" })
+  converter.addRule("compactList", {
+    filter: "li",
+    replacement(content, node) {
+      const parent = node.parentElement
+      const prefix = parent?.tagName === "OL" ? (Array.from(parent.children).indexOf(node) + 1) + ". " : "- "
+      const text = content.replace(/^\n+|\n+$/g, "").replace(/\n/g, "\n" + " ".repeat(prefix.length))
+      return prefix + text + (node.nextSibling ? "\n" : "")
+    },
+  })
   const plain = new WeakSet<EditorView>()
   const dragging = new WeakSet<EditorView>()
   function convert(view: EditorView, data: DataTransfer | null) {

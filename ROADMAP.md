@@ -33,16 +33,16 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 2 | [Basic editing shortcuts][shortcuts] | ✅ Done | Use CodeMirror history, navigation and editing keymaps, bold and italic toggles, and native clipboard handling. Hosts can opt out. |
 | 3 | [Smart lists][settings] | ✅ Done | Enter continues bullets, numbers and tasks, or exits an empty item. Tab and Shift-Tab move list items and renumber consecutive siblings. |
 | 3 | [Heading and list folding][folding] | ✅ Done | Click gutter arrows or use toggle, fold-all and unfold-all commands. Switching to Source expands folds. |
-| 3 | [Code blocks][syntax] | ✅ Done | Style fenced and indented blocks. Highlight tokens with a host-supplied language. The demo supplies JavaScript. |
-| 3 | [Highlight color picker][syntax] | ✅ Done | Show the swatch on cursor entry. Change or remove just the color prefix with one undoable edit. |
+| 3 | [Code blocks][syntax] | ✅ Done | Style fenced and indented blocks. Highlight tokens with a host-supplied language. Reveal both fences while editing the body and copy code from the language label. |
+| 3 | [Highlight color picker][syntax] | ✅ Done | Show the color swatch on cursor entry or hover over the default highlight markers. Change or remove just the color prefix with one undoable edit. |
 | 3 | [Internal links and display text][links] | ✅ Done | Render wiki aliases and relative Markdown paths. Ctrl/Cmd-click delegates note navigation to the host. |
 | 3 | [Heading and block references][links] | ✅ Done | Resolve local heading chains and block IDs. Send the path, headings and block ID to the host for cross-note links. |
 | 3 | [Footnotes][syntax] | ✅ Done | Connect named and numeric references to definitions with indented continuations. Support inline notes and Ctrl/Cmd-click navigation. |
 | 3 | [Callout formatting][callouts] | ✅ Done | Render types, icons, formatted or default titles, and title-only callouts. Insert a callout around selected lines. |
-| 3 | [Images][embeds] | ✅ Done | Resolve Markdown and wiki images with optional width and height via the host. Handle missing images, delayed delivery and cancellation. |
+| 3 | [Images][embeds] | ✅ Done | Resolve Markdown and wiki images with optional width and height via the host. Support zoom, path selection, missing images, delayed delivery and cancellation. |
 | 3 | [Properties display][properties] | ⚪ Not planned | Distinguish frontmatter from ordinary Markdown and support visible, hidden, and raw YAML modes. |
-| 4 | [Nested and foldable callouts][callouts] | ✅ Done | Retain nested Markdown. Keep independent fold states with initial + and - markers and preserve them when text moves. |
-| 4 | [Internal link suggestions][links] | ✅ Done | Query a host index for files, headings and blocks after `[[`. Insert the chosen wiki or Markdown link. |
+| 4 | [Nested and foldable callouts][callouts] | ✅ Done | Click the title to toggle. Reveal nested Markdown when editing the outer callout. Keep independent fold states with initial + and - markers and preserve them when text moves. |
+| 4 | [Internal link suggestions][links] | ✅ Done | Query a host index for files, headings and blocks after `[[`. Use Tab to continue inside the brackets or Enter to insert a wiki or Markdown link. |
 | 4 | [Linked file previews][links] | ✅ Done | Show plain text from the host on hover. Abort stale requests when the tooltip closes. |
 | 4 | [HTML paste and drop][settings] | ✅ Done | Convert common rich HTML to Markdown and allow plain paste. Preserve ordinary text when HTML is unavailable. |
 | 4 | [HTML in notes][html] | ✅ Done | Render complete, approved HTML blocks through a restricted DOMPurify allowlist. Keep incomplete and inline markup as source. |
@@ -52,7 +52,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 4 | [Table display][advanced] | ✅ Done | Render top-level pipe tables with alignment, empty cells, inline formatting and escaped pipes in wiki links and embed labels. Reveal Markdown on demand. |
 | 5 | [Embedded notes and fragments][embeds] | ⚪ Not planned | Show live content from another note, heading, list, or block. Refresh on changes and guard against recursive embeds. |
 | 5 | [Typed property editing][properties] | ⚪ Not planned | Edit text, lists, numbers, checkboxes, dates, date-times, and tags with keyboard navigation and localized YAML edits. |
-| 5 | [Visual table editing][advanced] | ✅ Done | Insert a grid, edit single-line cells, align columns, and add, move, remove and sort rows or columns. Follow the selected cell and support undo and redo. |
+| 5 | [Visual table editing][advanced] | ✅ Done | Insert a grid, navigate cells with arrows, Tab and Enter, insert `<br>` with Shift-Enter, align columns, and add, move, remove and sort rows or columns. Follow the selected cell and support undo and redo. |
 
 ## Integration boundaries
 
@@ -78,9 +78,11 @@ The [extended fixture](test/fixtures/Extended.md) uses [a local image](test/fixt
 | Evidence | Scope |
 | --- | --- |
 | Obsidian 1.15.1 on macOS, manual | Compared Enter → Tab → Shift-Tab → Enter in a numbered list, moving into both highlights, wiki aliases and fragments, footnote layout, expanded and collapsed callouts, a title-only callout, a JavaScript fence, aligned cells with an escaped wiki alias, HTML and a missing image. |
-| Chrome, automated | Replayed the ordered list keys with cursor offsets. Tested folding and Source, task continuation, color changes, link completion, navigation, hover cancellation, footnotes, nested toggles, image sizing, HTML sanitization, paste and drop, read-only mode, table editing and undo. |
+| Obsidian 1.15.1 on macOS, second manual pass | Checked the color names, nested title toggles, selecting a callout or HTML block for editing, both fences during a body edit, rich HTML paste, image path selection, SVG zoom and Escape. Typed `[[co` → Tab → `#` → Enter and checked the heading and caret. |
+| Obsidian, table keys | Clicked the formatted B, pressed Tab then Enter, moved left through A to the wiki alias, crossed the table boundary with arrows, and inserted a soft break. The saved note contained `<br>` and an escaped alias separator. |
+| Chrome, automated | Replayed the ordered list and table keys with cursor offsets. Tested folding and Source, task continuation, color changes, link completion, navigation, hover cancellation, footnotes, nested toggles, image sizing and zoom, fence reveal and copy, HTML sanitization, paste and drop, read-only mode, table editing and undo. |
 
-Remaining verification includes direct comparison of table editing shortcuts, the color menu, rich clipboard input, the successful image load and provider-driven suggestions in Obsidian. The demo uses a native color selector, a table action menu and a small sample index. Embedded files in cells appear as labels. Complex mixed list indentation, composed input and very large tables need more testing.
+The editor keeps existing table padding on focus and edits only the affected text. Obsidian realigned the entire sample table. The table action menu and color selector use browser controls. The demo indexes its two drafts. Embedded files in cells appear as labels. Complex mixed list indentation, composed input and very large tables need more testing.
 
 Exact font rendering varies across platforms. The light palette, keyboard edge cases, and wrapped layouts still need direct comparison with Obsidian. The host chooses how to handle links and tags. Done tracks the behavior in the table. It does not imply a pixel-for-pixel match or identical behavior on every keyboard layout.
 
