@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import { htmlPaste, pasteSupport } from "./paste.js"
-import { literalRanges, previewSelection } from "./index.js"
+import { literalRanges, previewMode, previewSelection } from "./index.js"
 import { Prec, type EditorState } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import createDOMPurify from "dompurify"
@@ -18,8 +18,6 @@ function clean(doc: Document, html: string, paste = false) {
   })
 }
 
-const cancelClick = new WeakMap<HTMLElement, () => void>()
-
 class HTMLPreview extends WidgetType {
   constructor(readonly raw: string, readonly block: boolean) { super() }
   eq(other: HTMLPreview) { return this.raw === other.raw && this.block === other.block }
@@ -35,25 +33,32 @@ class HTMLPreview extends WidgetType {
 
     // A second click or a drag selects rendered text. Give that gesture
     // priority over switching the whole element back to its Markdown.
-    let timer: number | undefined
-    const cancel = () => win.clearTimeout(timer)
-    cancelClick.set(box, cancel)
-    box.onmousedown = cancel
     box.onclick = event => {
       if (event.detail > 1 || event.shiftKey || event.defaultPrevented || (event.target as Element).closest("summary")) return
       const selection = doc.getSelection()
       if (selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode))) return
+      // A click near an edge can put the native caret directly before or
+      // after the widget, revealing the source and unmounting it first.
+      const from = view.posAtDOM(box), to = from + this.raw.length
       const { doc: source, selection: before } = view.state
-      timer = win.setTimeout(() => {
-        if (!box.isConnected || source !== view.state.doc || before !== view.state.selection) return
-        const from = view.posAtDOM(box)
+      const controller = new win.AbortController()
+      const timer = win.setTimeout(() => {
+        controller.abort()
+        const { state } = view
+        if (!view.dom.isConnected || state.doc !== source || previewMode(state) !== "live") return
+        const cursor = state.selection.main
+        const edge = cursor.empty && (cursor.head === from || cursor.head === to)
+        if (!edge && (!box.isConnected || before !== state.selection)) return
         view.focus()
-        view.dispatch({ selection: { anchor: from + this.raw.length, head: from }, scrollIntoView: true })
+        view.dispatch({ selection: { anchor: to, head: from }, scrollIntoView: true })
       }, 150)
+      const cancel = () => { win.clearTimeout(timer); controller.abort() }
+      for (const type of ["mousedown", "keydown", "beforeinput", "dragstart"])
+        doc.addEventListener(type, cancel, { capture: true, signal: controller.signal })
+      win.addEventListener("blur", cancel, { signal: controller.signal })
     }
     return box
   }
-  destroy(dom: HTMLElement) { cancelClick.get(dom)?.() }
 }
 
 const inlineTags = new Set("a span strong b em i u del s mark sub sup small code kbd br".split(" "))

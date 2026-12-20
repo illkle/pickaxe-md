@@ -732,6 +732,25 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("an edge click selects the entire inline HTML fragment, unless typing starts first", async () => {
+    const doc = "x\n\na <em>hi</em> end"
+    const tag = get(".cm-lp-html-inline em")
+    for (const x of [1, 5, 11]) {
+      await mount(doc)
+      await tag.click({ position: { x, y: 7 } })
+      await page.waitForFunction(() => !view.state.selection.main.empty)
+      assert.deepEqual(await page.evaluate(() => [view.state.selection.main.anchor, view.state.selection.main.head]), [16, 5])
+      assert.equal(await selected(), "<em>hi</em>")
+      assert.equal(await read(), doc)
+    }
+    await mount(doc)
+    await tag.click({ position: { x: 1, y: 7 } })
+    await key.press("ArrowRight")
+    await page.waitForTimeout(200)
+    assert.equal(await selected(), "")
+    assert.equal(await read(), doc)
+  })
+
   await t.test("paste preserves selected link direction, per-cursor URLs and the destination list prefix", async () => {
     const paste = (text, html = "") => page.evaluate(([text, html]) => {
       const transfer = new DataTransfer()
