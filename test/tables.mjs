@@ -424,6 +424,46 @@ test("Table interactions in Chrome", async t => {
     assert.deepEqual(await current(), [1,2,"[[Compare|Link]]\nabc",17,17,true])
   })
 
+  await t.test("table recognition respects paragraphs, headings and the original row boundaries", async () => {
+    const table = "| A | B |\n| --- | --- |\n| X | Y |"
+    for (const prefix of ["before\n", "- list\n", "> quote\n", "---\n", "%% comment %%\n", "```\ncode\n```\n"]) {
+      await mount("", prefix + table)
+      assert.equal(await get("table").count(), 0, prefix)
+      assert.equal(await read(), prefix + table)
+    }
+    for (const prefix of ["before\n\n", "# Title\n", "Title\n=====\n", "Title\n---\n"]) {
+      const doc = prefix + table + "\nAfter **unrelated** text | still here"
+      await mount("", doc)
+      assert.equal(await get("tr").count(), 2, prefix)
+      assert.equal(await get(".cm-lp-strong").textContent(), "unrelated")
+      await cell(1,0).click()
+      await press("End q")
+      assert.equal(await read(), doc.replace(" X ", " Xq "))
+    }
+    const raw = "before\n\nA|B\n---|---\nX|Y\n> quote | untouched"
+    await mount("", raw)
+    await cell(1,0).click()
+    await press("ControlOrMeta+a Backspace")
+    assert.equal(await get("tr").count(), 2)
+    assert.equal(await read(), raw.replace("X|Y"," |Y"))
+    await press("Enter")
+    assert.equal(await get("tr").count(), 3)
+    assert.equal(await read(), raw.replace("X|Y"," |Y\n  |  "))
+  })
+
+  await t.test("uneven tables preserve all cells and write only the affected row", async () => {
+    const raw = "x\n\n| A | B | Header |\n| --- | --- |\n| c |\n| d | e | {{unknown}} |\ntext"
+    await mount("", raw)
+    assert.equal(await get("th").count(), 3)
+    assert.equal(await cell(2,2).textContent(), "{{unknown}}")
+    await cell(1,2).click()
+    assert.equal(await read(), raw)
+    await page.keyboard.type("new")
+    assert.equal(await read(), raw.replace("| c |", "| c |  | new |"))
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), raw)
+  })
+
   await t.test("page and document shortcuts leave the cell and extend from its Markdown position", async () => {
     const mac = process.platform === "darwin"
     const up = ["ControlOrMeta+Home", "PageUp", ...mac ? ["Meta+ArrowUp", "Control+ArrowUp"] : []]

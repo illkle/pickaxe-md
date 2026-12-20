@@ -14,7 +14,7 @@ export function bounds(a: Cell, b = a): TableSelection {
 
 // Retain padding and optional outer pipes. Never split an escaped pipe, including
 // the separator in a wiki alias. Work with the table's own slice, not the document.
-function split(line: string) {
+export function splitTableRow(line: string) {
   const values: string[] = []
   let start = 0
   for (let i = 0; i < line.length; i++) {
@@ -24,12 +24,14 @@ function split(line: string) {
     start = i + 1
   }
   values.push(line.slice(start))
-  const before = values.length > 1 && !values[0].trim() ? values.shift() + "|" : ""
-  const after = values.length > 1 && !values.at(-1)!.trim() ? "|" + values.pop() : ""
+  // Whitespace alone is a real (empty) outer cell in a borderless row.
+  const before = values.length > 1 && !values[0] ? values.shift() + "|" : ""
+  const tail = values.at(-1) ?? ""
+  const after = values.length > 1 && (before ? !tail.trim() : !tail) ? "|" + values.pop() : ""
   return { before, values, after }
 }
 
-type Row = ReturnType<typeof split>
+type Row = ReturnType<typeof splitTableRow>
 const stringify = (line: Row) => line.before + line.values.join("|") + line.after
 
 export function escapeCell(text: string) {
@@ -48,21 +50,32 @@ function delimiter(align: Alignment) {
 // If an edit made an outer cell empty its separator would otherwise be parsed
 // as an optional outer pipe on the next pass.
 function protectEdges(line: Row) {
-  if (line.values.length === 1 || !line.values[0]?.trim()) line.before ||= "|"
-  if (line.values.length === 1 || !line.values.at(-1)?.trim()) line.after ||= "|"
+  const last = line.values.length - 1
+  if (last < 0) return
+  if (!last) {
+    line.before ||= "|"
+    line.after ||= "|"
+  } else if (!line.before) {
+    line.values[0] ||= " "
+    line.values[last] ||= " "
+  } else if (!line.values[last].trim()) line.after ||= "|"
 }
 
 export function tableModel(raw: string) {
-  const [header, separator, ...body] = raw.split("\n").map(split)
+  const [header, separator, ...body] = raw.split("\n").map(splitTableRow)
   const rows = [header, ...body]
   const lines = () => [rows[0], separator, ...rows.slice(1)]
-  const width = () => separator.values.length
+  // Missing cells are virtual until edited. Even when the separator
+  // is short, keep every source cell accessible without padding on focus.
+  let columns = separator.values.length
+  for (const row of rows) columns = Math.max(columns, row.values.length)
+  const width = () => columns
   const getAlignment = (index: number): Alignment => {
     const cell = separator.values[index]?.trim() ?? ""
     return cell.endsWith(":") ? cell.startsWith(":") ? "center" : "right" : cell.startsWith(":") ? "left" : null
   }
   function fill(row: Row, count = width()) {
-    while (row.values.length < count) row.values.push("  ")
+    while (row.values.length < count) row.values.push(row === separator ? " --- " : "  ")
   }
   // An input supplies the entire value on each change. Keep the original
   // padding separately, so a space typed at the end never accumulates.
@@ -79,13 +92,16 @@ export function tableModel(raw: string) {
     protectEdges(line)
   }
   function setAlignment(c: number, align: Alignment) {
+    fill(separator, c + 1)
     separator.values[c] = separator.values[c].replace(/:?-+:?/, delimiter(align))
   }
   function insertRow(index: number, copy?: Row) {
-    rows.splice(index, 0, copy ? { ...copy, values: copy.values.slice() } : split("|" + "  |".repeat(width())))
+    const border = separator.before ? "|" : ""
+    rows.splice(index, 0, copy ? { ...copy, values: copy.values.slice() } :
+      { before: border, values: Array<string>(width()).fill("  "), after: border })
   }
   function insertColumn(index: number, src: number, copy: boolean) {
-    const count = width()
+    const count = columns++
     for (const line of lines()) {
       fill(line, count)
       line.values.splice(index, 0, copy || line === separator ? line.values[src] : "  ")
@@ -111,6 +127,7 @@ export function tableModel(raw: string) {
       if (rows.length) { fill(rows[0]); protectEdges(rows[0]) }
     } else if (!clearOnly && top === 0 && bottom === rows.length - 1) {
       const count = width()
+      columns -= right - left + 1
       for (const line of lines()) {
         fill(line, count)
         line.values.splice(left, right - left + 1)
@@ -137,6 +154,7 @@ export function tableModel(raw: string) {
       const order = Array.from({ length: width() }, (_, index) => index)
       order.sort((a, b) => compare.compare(key(r, a), key(r, b)) * (action === "columnsAscending" ? 1 : -1))
       for (const line of lines()) {
+        fill(line)
         line.values = order.map(i => line.values[i] ?? "  ")
         protectEdges(line)
       }
@@ -185,7 +203,8 @@ export function tableModel(raw: string) {
     let start = line.before.length
     if (row) start += stringify(separator).length + 1
     for (let r = 0; r < row; r++) start += stringify(rows[r]).length + 1
-    for (let c = 0; c < col && c < line.values.length; c++) start += line.values[c].length + 1
+    if (col >= line.values.length) return start + line.values.join("|").length
+    for (let c = 0; c < col; c++) start += line.values[c].length + 1
     const raw = line.values[col] ?? ""
     const padding = raw.length - raw.trimStart().length
     const text = raw.slice(padding)

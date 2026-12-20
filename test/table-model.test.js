@@ -112,3 +112,30 @@ test("cell offsets map across pipes, soft breaks, Unicode and repeated typing", 
   plain.write(1, 1, "")
   assert.deepEqual(tableModel(plain.serialize()).rows.map(r => r.values.length), [2,2])
 })
+
+test("short rows are virtual and a short alignment rule never loses a source cell", () => {
+  const raw = "| A | B | raw |\n| --- | ---: |\n| c |\n| 1 | 2 | {{unknown}} |"
+  const model = tableModel(raw)
+  assert.equal(model.width, 3)
+  assert.equal(model.serialize(), raw)
+  assert.equal(model.offset({ row: 1, col: 2 }, 0), raw.indexOf("c |") + 2)
+  assert.deepEqual(model.read(full).rows, [["A","B","raw"],["c","",""],["1","2","{{unknown}}"]])
+  model.write(1,2,"new")
+  assert.equal(model.serialize(), raw.replace("| c |", "| c |  | new |"))
+  model.edit("alignCenter", 2, 2)
+  assert.ok(model.serialize().includes("| --- | ---: | :---: |"))
+  assert.equal(tableModel(model.serialize()).width, 3)
+  model.edit("removeColumn", 2, 1)
+  assert.equal(model.width, 2)
+  assert.ok(model.serialize().endsWith("| 1 | {{unknown}} |"))
+})
+
+test("borderless rows and empty edge cells remain borderless while editing", () => {
+  const model = tableModel("A|B\n---|---\n1|2")
+  model.edit("addRow", 1, 0)
+  model.write(0,0,"")
+  model.write(1,1,"")
+  assert.equal(model.serialize(), " |B\n---|---\n1| \n  |  ")
+  const again = tableModel(model.serialize())
+  assert.deepEqual(again.read({ ...full, right: 1 }).rows, [["","B"],["1",""],["",""]])
+})

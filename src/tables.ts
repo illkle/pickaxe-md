@@ -1,7 +1,7 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
 import { findClusterBreak, Prec, StateEffect, StateField, Text } from "@codemirror/state"
 import type { SyntaxNode } from "@lezer/common"
-import { Table } from "@lezer/markdown"
+import { tableSyntax } from "./table-syntax.js"
 import type { CoreFeature } from "./core.js"
 import { previewBlocks } from "./preview-blocks.js"
 import { previewMode, setPreviewMode } from "./index.js"
@@ -153,9 +153,14 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     if (node.parent?.name !== "Document" || state.field(sourceTable)?.from === node.from) return
     let raw = cache.get(node)
     if (raw === undefined) {
-      raw = state.doc.sliceString(node.from, node.to)
-      const model = tableModel(raw)
-      if (!model.width || model.rows.some(row => row.values.length > model.width)) raw = null
+      const prev = state.doc.lineAt(node.from).number - 1
+      const separated = !prev || !state.doc.line(prev).text.trim() ||
+        /^(?:ATX|Setext)Heading/.test(node.prevSibling?.name ?? "")
+      raw = separated ? state.doc.sliceString(node.from, node.to) : null
+      if (raw) {
+        const model = tableModel(raw)
+        if (!model.width || model.rows.length * model.width > 100_000) raw = null
+      }
       cache.set(node, raw)
     }
     if (!raw) return
@@ -163,7 +168,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0])
     ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
   })
-  return { syntax: Table, source: true, theme: [sourceTable, display, navigation, theme, cellTheme, menuTheme,
+  return { syntax: tableSyntax, source: true, theme: [sourceTable, display, navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
     decorate(node, state, ranges) {
       if (previewMode(state) !== "source") return
