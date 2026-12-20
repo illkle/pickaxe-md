@@ -1,12 +1,20 @@
+import type { SelectionRange } from "@codemirror/state"
+import { formatLabels, type FormatCommand } from "./format.js"
+import { palette } from "./colors.js"
 import type { EditorView } from "@codemirror/view"
 import { closePopup, popup, type MenuItem } from "./menu.js"
 import type { TableAction, TableSelection } from "./table-model.js"
 
-export type TableCommand = TableAction | "source" | "copy" | "cut" | "paste" | "clear" | "delete"
+export type TableCommand = TableAction | FormatCommand | "link" | "externalLink" | "selectAll" | "pastePlain" | "source" | "copy" | "cut" | "paste" | "clear" | "delete"
 
 export interface TableContext {
   readonly view: EditorView
   readonly cell: HTMLTableCellElement
+  readonly kind: "cell" | "text" | "selection"
+  /** UTF-16 offsets in the unescaped cell editor. Null outside text editing. */
+  readonly textSelection: SelectionRange | null
+  readonly cellText: string
+  readonly alignment: "left" | "right" | "center" | null
   /** Zero-based. The first row contains the column headings. */
   readonly row: number
   readonly column: number
@@ -32,22 +40,32 @@ export interface TableOptions {
 }
 
 export const labels: Record<TableCommand, string> = {
-  addRowAbove: "Insert row above", addRow: "Insert row below", duplicateRow: "Duplicate row",
+  ...formatLabels, link: "Add link", externalLink: "Add external link", selectAll: "Select all", pastePlain: "Paste as plain text",
+  addRowAbove: "Add row above", addRow: "Add row below", duplicateRow: "Duplicate row",
   removeRow: "Delete row", up: "Move row up", down: "Move row down",
-  addColumnBefore: "Insert column before", addColumn: "Insert column after", duplicateColumn: "Duplicate column",
+  addColumnBefore: "Add column to the left", addColumn: "Add column to the right", duplicateColumn: "Duplicate column",
   removeColumn: "Delete column", left: "Move column left", right: "Move column right",
   alignLeft: "Align left", alignCenter: "Align center", alignRight: "Align right",
-  ascending: "Sort A to Z", descending: "Sort Z to A",
+  ascending: "Sort by column (A to Z)", descending: "Sort by column (Z to A)",
   columnsAscending: "Sort columns ascending", columnsDescending: "Sort columns descending",
-  copy: "Copy", cut: "Cut", paste: "Paste", clear: "Clear selection", delete: "Delete selection", source: "Edit Markdown",
+  copy: "Copy", cut: "Cut", paste: "Paste", clear: "Clear cells", delete: "Delete cells", source: "Edit Markdown",
 }
 
 function defaults(ctx: TableContext): TableMenuItem[] {
   const item = (id: TableCommand, separatorBefore = false): TableMenuItem =>
     ({ id, label: labels[id], separatorBefore, run: () => ctx.run(id) })
   const align = [item("alignLeft", true), item("alignCenter"), item("alignRight")]
+  const format: TableMenuItem = {
+    id: "format", label: "Format", children: [
+      item("bold"), item("italic"), item("strikethrough"),
+      { id: "highlight", label: labels.highlight, children: palette.map(({ label, color, symbol }) => ({
+        ...item(("highlight" + label) as FormatCommand), swatch: symbol ? color : undefined,
+      })) },
+      item("code"), item("comment"), item("clearFormatting", true),
+    ],
+  }
   if (ctx.selection) return [
-    item("cut"), item("copy"), item("paste"), ...align, item("clear", true), item("delete"),
+    format, ...align, item("clear", true), item("delete"),
   ]
   const row = [item("addRowAbove"), item("addRow")]
   if (ctx.row > 0) row.push(item("up", true))
@@ -57,8 +75,14 @@ function defaults(ctx: TableContext): TableMenuItem[] {
   if (ctx.column > 0) column.push(item("left", true))
   if (ctx.column + 1 < ctx.columnCount) column.push(item("right", !ctx.column))
   column.push(...align, item("duplicateColumn", true), item("removeColumn"))
+  const text: TableMenuItem[] = ctx.textSelection ? [
+    item("link"), item("externalLink"), format,
+    { id: "paragraph", label: "Paragraph", disabled: true },
+    { id: "insert", label: "Insert", disabled: true },
+    item("cut", true), item("copy"), item("paste"), item("pastePlain"), item("selectAll"),
+  ] : []
   return [
-    { id: "row", label: "Row", children: row },
+    ...text, { id: "row", label: "Row", children: row, separatorBefore: !!text.length },
     { id: "column", label: "Column", children: column },
     item("ascending", true), item("descending"),
   ]

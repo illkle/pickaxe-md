@@ -711,6 +711,22 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await run("insertTable"), false)
   })
 
+  await t.test("a rendered table link delegates to the parent before entering a cell", async () => {
+    const doc = "x\n\n| A | B |\n| --- | --- |\n| [[My Note#Title\\|Link]] | [Relative](Other%20Note.md) |"
+    await mount(doc)
+    const labels = get(".cm-lp-table .cm-lp-internal")
+    assert.deepEqual(await labels.allTextContents(), ["Link", "Relative"])
+    await labels.first().click()
+    await labels.last().click({ button: "middle" })
+    assert.deepEqual(await page.evaluate(() => events), [
+      { path: "My Note", headings: ["Title"], block: undefined }, { path: "Other Note.md", headings: [], block: undefined },
+    ])
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    await get(".cm-lp-table td").first().click({ position: { x: 2, y: 3 } })
+    assert.equal((await page.evaluate(() => cellState()))[0], "[[My Note#Title|Link]]")
+    assert.equal(await read(), doc)
+  })
+
   await t.test("table pointer, Tab, Enter, arrows, escaped aliases and soft breaks", async () => {
     await mount(example)
     const selection = () => page.evaluate(() => cellState())

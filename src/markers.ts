@@ -39,9 +39,26 @@ export function conceal(ranges: Range<Decoration>[], from: number, start: number
 // Rendered links keep the caret in place until the click completes. A
 // plain click on revealed markup is an edit. Shift and Alt remain available
 // for extending a selection and adding cursors.
-export function linkGestures(resolve: (view: EditorView, event: MouseEvent, force: boolean) =>
-  { activate: () => void, placeCaret?: boolean } | undefined) {
-  return EditorView.domEventHandlers({
+type LinkResolver = (view: EditorView, event: MouseEvent, force: boolean) =>
+  { activate: () => void, placeCaret?: boolean } | undefined
+const linkResolvers = Facet.define<LinkResolver>()
+
+// Widgets sit outside CodeMirror's event routing. Reuse the host's link
+// policy when a rendered cell contains a link, without importing a preset.
+export function activateLink(view: EditorView, event: MouseEvent) {
+  if (event.defaultPrevented || event.shiftKey || event.altKey || !(event.target as Element).closest("[data-lp-target],[data-lp-url],[data-lp-tag]")) return false
+  for (const resolve of view.state.facet(linkResolvers)) {
+    const link = resolve(view, event, false)
+    if (!link) continue
+    event.preventDefault()
+    link.activate()
+    return true
+  }
+  return false
+}
+
+export function linkGestures(resolve: LinkResolver) {
+  return [linkResolvers.of(resolve), EditorView.domEventHandlers({
     mousedown(event, view) {
       if (event.button > 1 || view.composing) return false
       const force = event.button === 1 || event.metaKey || event.ctrlKey
@@ -61,5 +78,13 @@ export function linkGestures(resolve: (view: EditorView, event: MouseEvent, forc
       link.activate()
       return true
     },
-  })
+  })]
+}
+
+export function externalDestination(text: string, auto: boolean) {
+  const value = text.replace(/^<(.+)>$/, (_, url: string) => url.replace(/ /g, "%20")).replace(/\\([()])/g, "$1")
+  if (/^(?:https?:\/\/|mailto:)\S+$/i.test(value)) return value
+  if (auto && /^www\./i.test(value)) return "https://" + value
+  if (auto && /^[^\s:@]+@[^\s:@]+$/.test(value)) return "mailto:" + value
+  return null
 }

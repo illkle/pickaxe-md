@@ -61,7 +61,7 @@ export function dispose() {
 }
 ```
 
-Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves the selection and adds no undo step. The preset includes history and key bindings. Ctrl/Cmd+B and Ctrl/Cmd+I toggle bold and italic. Pressing Backspace immediately after inserting an empty Markdown pair removes the generated pair. The same keystroke inside an existing note keeps normal deletion behavior.
+Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves the selection and adds no undo step. The preset includes history and key bindings. Ctrl/Cmd+B and Ctrl/Cmd+I toggle bold and italic on the current word or selection. At the end of a formatted span, repeat the shortcut to continue writing outside it. Multi-line selections preserve heading and list markers. Pressing Backspace immediately after inserting an empty Markdown pair removes the generated pair. The same keystroke inside an existing note keeps normal deletion behavior.
 
 ## Configure editing
 
@@ -156,9 +156,17 @@ Click a selected image or press Space to zoom. Left and Right cycle through load
 
 ### Table selection and context menus
 
-Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click a row or column grip to select it, or drag the grip to reorder. Copy and cut include Markdown, HTML and structured cell data. Pasting a rectangle can grow the grid. **Clear selection** keeps the grid dimensions. **Delete selection** removes whole rows or columns when fully selected. A document selection that covers a table keeps the grid visible.
+Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click a row or column grip to select it, or drag the grip to reorder. Copy and cut include Markdown, HTML and structured cell data. Pasting a rectangle can grow the grid. **Clear cells** keeps the grid dimensions. **Delete cells** removes whole rows or columns when fully selected. A document selection that covers a table keeps the grid visible.
 
-Use `tables` for the defaults. To customize right-click and Shift+F10, use `createTables(options)` in its place. The factory and all table types are exported by `pickaxe-md/tables`. The built-in menu accepts nested commands, disabled items and separators.
+Use `tables` for the defaults. To customize right-click and Shift+F10, use `createTables(options)` in its place. The factory and all table types are exported by `pickaxe-md/tables`. The built-in menu accepts nested commands, disabled items and separators. Use `context.kind` to choose between the three menus.
+
+| Kind | Default actions |
+| --- | --- |
+| `cell` | Insert, move, duplicate or delete rows and columns. Align a column or sort its values. |
+| `text` | Add a link, format text, use the clipboard or select all text, alongside the cell actions. `textSelection` provides the anchor and head in `cellText`. |
+| `selection` | Format a rectangle, choose a highlight color, align columns, clear or delete cells. Empty cells stay empty when formatting. |
+
+Tab, Enter and Escape can move or collapse the text selection without clearing a selected rectangle. An unmodified arrow returns to a corner of that rectangle. Ctrl/Cmd+B and Ctrl/Cmd+I also work on rectangles.
 
 ```ts
 import { core } from "pickaxe-md/core"
@@ -179,7 +187,7 @@ export const extensions = core({ features: [grid] })
 
 For a host-rendered menu, supply `onContextMenu(event, context, items)`. The callback receives the final items after `menuItems` runs. Render `children` recursively and call the chosen item's `run?.()`. You can also call `context.run("duplicateRow")` directly. Built-in commands ignore stale requests after the document changes or the grid unmounts. Set `contextMenu: false` to leave the browser menu untouched.
 
-Rows and columns are zero-based, including the header at row 0. The context includes the parent `view`, target `cell` element, `row`, `column`, `rowCount`, `columnCount`, cell Markdown in `text`, and an inclusive `selection` with `top`, `bottom`, `left` and `right` or `null`. Nested cell editors reuse the preset's inline features. Custom features can opt in with `inline: true`. Changes use the parent editor's history. Focusing a cell leaves table alignment and whitespace intact.
+Rows and columns are zero-based, including the header at row 0. The context includes the parent `view`, target `cell` element, `row`, `column`, `rowCount`, `columnCount`, the original column `alignment` or `null`, cell Markdown in `text`, its unescaped `cellText`, and an inclusive `selection` with `top`, `bottom`, `left` and `right` or `null`. Nested cell editors reuse the preset's inline features. Custom features can opt in with `inline: true`. Changes use the parent editor's history. Focusing a cell leaves table alignment and whitespace intact.
 
 ## Choose individual features
 

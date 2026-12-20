@@ -198,7 +198,7 @@ export function tableModel(raw: string) {
     return start + padding + i
   }
   function serialize() { return rows.length && width() ? lines().map(stringify).join("\n") : "" }
-  return { rows, get width() { return width() }, alignment: (c: number) => getAlignment(c) ?? "left",
+  return { rows, get width() { return width() }, getAlignment, alignment: (c: number) => getAlignment(c) ?? "left",
     write, edit, move, remove, read, paste, offset, serialize }
 }
 export type TableModel = ReturnType<typeof tableModel>

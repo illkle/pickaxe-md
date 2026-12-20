@@ -1,4 +1,4 @@
-import type { SyntaxNode } from "@lezer/common"
+import { formatInline } from "./format.js"
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap, simplifySelection } from "@codemirror/commands"
 import { syntaxTree } from "@codemirror/language"
@@ -41,33 +41,7 @@ function toggleEmphasis(delimiter: "*" | "**") {
     if (state.readOnly) return false
     const size = delimiter.length
     if (freshPair.get(state) === delimiter) return deleteFreshPair(view)
-    const type = size === 1 ? "Emphasis" : "StrongEmphasis"
-    const changes = state.changeByRange(range => {
-      const { from, to } = range
-      // Only remove delimiters belonging to the same parsed span. This also
-      // handles underscore markup and avoids turning **bold** into *bold* on Mod-i.
-      for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(from, 1); n; n = n.parent) {
-        if (n.name !== type) continue
-        if (range.empty && from === n.to - size) return { range: EditorSelection.cursor(n.to) }
-        const all = from === n.from && to === n.to
-        const inside = !range.empty && from >= n.from + size && to <= n.to - size &&
-          from - n.from <= 3 && n.to - to <= 3 &&
-          /^[*_]+$/.test(state.doc.sliceString(n.from, from)) &&
-          /^[*_]+$/.test(state.doc.sliceString(to, n.to))
-        if (!all && !inside) continue
-        const left = all ? from : from - size
-        const end = all ? to - 2 * size : to - size
-        return {
-          changes: [{ from: n.from, to: n.from + size }, { from: n.to - size, to: n.to }],
-          range: range.head < range.anchor ? EditorSelection.range(end, left) : EditorSelection.range(left, end),
-        }
-      }
-      return {
-        changes: [{ from, insert: delimiter }, { from: to, insert: delimiter }],
-        range: EditorSelection.range(range.anchor + size, range.head + size),
-      }
-    })
-    view.dispatch(changes, { userEvent: "input.format", scrollIntoView: true })
+    if (!formatInline(view, size === 1 ? "italic" : "bold")) return false
     if (state.selection.ranges.length === 1 && state.selection.main.empty &&
         view.state.doc.length === state.doc.length + size * 2) freshPair.set(view.state, delimiter)
     return true

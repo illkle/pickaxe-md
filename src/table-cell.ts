@@ -1,24 +1,41 @@
-import { parser, Strikethrough } from "@lezer/markdown"
+import { parser } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, type ViewUpdate } from "@codemirror/view"
 import { EditorSelection, Prec } from "@codemirror/state"
 import { inlineEditor } from "./inline-editor.js"
 import type { Cell } from "./table-model.js"
+import { externalDestination } from "./markers.js"
+import { coreSyntax } from "./syntax.js"
+import { highlightColor } from "./colors.js"
+import { stripFormatting, surround, type FormatCommand } from "./format.js"
 
-const inlineParser = parser.configure([Strikethrough, {
-  defineNodes: ["CellLink", "CellHighlight"],
+const inlineParser = parser.configure([coreSyntax, {
+  defineNodes: ["CellLink"],
   parseInline: [{
     name: "TableInline", before: "Link",
     parse(cx, ch, pos) {
-      if (ch !== 33 && ch !== 91 && ch !== 61) return -1
-      const match = /^(?:!?\[\[[^\]\n]+\]\]|==[^=\n]+==)/.exec(cx.text.slice(pos - cx.offset))
+      if (ch !== 33 && ch !== 91) return -1
+      const match = /^!?\[\[[^\]\n]+\]\]/.exec(cx.text.slice(pos - cx.offset))
       if (!match) return -1
-      return cx.addElement(cx.elt(ch === 61 ? "CellHighlight" : "CellLink", pos, pos + match[0].length))
+      return cx.addElement(cx.elt("CellLink", pos, pos + match[0].length))
     },
   }],
 }])
 const tags: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", InlineCode: "code",
-  Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", CellHighlight: "mark" }
+  Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", Highlight: "mark", InlineComment: "span", Hashtag: "span", Autolink: "u" }
+
+// The first non-empty cell determines whether to add or remove a style.
+// Apply the same decision to the rest of the selected rectangle.
+export function cellFormatter(command: FormatCommand) {
+  let clear: boolean | undefined
+  return (raw: string) => {
+    if (!raw) return raw
+    const node = inlineParser.parse("x " + raw).topNode
+    const { text, whole } = stripFormatting(node, raw, command, 2)
+    clear ??= command === "clearFormatting" || (whole && !command.startsWith("highlight"))
+    return clear ? text : surround(text, command)
+  }
+}
 
 // Offsets in the editable cell, before the parser's two-character prefix.
 const offsets = new WeakMap<Node, number>()
@@ -43,22 +60,48 @@ export function paint(cell: HTMLElement, raw: string) {
     el.append(node)
   }
   function append(el: HTMLElement, node: SyntaxNode) {
+    if (node.name === "Link" || node.name === "Autolink" || node.name === "URL") {
+      const url = node.name === "URL" ? node : node.getChild("URL")
+      if (url) {
+        const raw = text.slice(url.from, url.to)
+        const external = externalDestination(raw, node.name !== "Link")
+        if (external) {
+          el.dataset.lpUrl = external
+          el.className = "cm-lp-link"
+          el.title = external
+        } else if (node.name === "Link" && !/^(?:[\w+.-]+:|\/\/)/.test(raw)) {
+          try { el.dataset.lpTarget = decodeURIComponent(raw.replace(/^<|>$/g, "")) } catch { /* malformed URL */ }
+          el.className = "cm-lp-internal"
+        }
+      }
+      if (node.name !== "Link" && url) return literal(el, url.from, url.to)
+    }
     if (node.name === "CellLink") {
       const start = node.from + (text[node.from] === "!" ? 3 : 2)
       const [path, label] = text.slice(start, node.to - 2).split("|")
+      if (text[node.from] !== "!") {
+        el.dataset.lpTarget = path
+        el.className = "cm-lp-internal"
+      }
       if (label && !/^\d+(x\d+)?$/.test(label)) literal(el, start + path.length + 1, node.to - 2)
       else literal(el, start, start + path.length)
       return
     }
-    if (node.name === "CellHighlight") {
-      const prefix = /^[🔴🟠🟡🟢🔵🟣]/u.exec(text.slice(node.from + 2))
-      literal(el, node.from + 2 + (prefix?.[0].length ?? 0), node.to - 2)
-      return
-    }
     let pos = Math.max(2, node.from)
+    if (node.name === "Highlight") {
+      const color = highlightColor(text.slice(node.from + 2, node.from + 4))
+      el.style.backgroundColor = color.background
+      el.style.color = "inherit"
+      if (color.symbol) pos += 4
+    }
+    if (node.name === "InlineComment") el.className = "cm-lp-comment"
+    if (node.name === "Hashtag") {
+      el.className = "cm-lp-tag"
+      el.dataset.lpTag = text.slice(node.from + 1, node.to)
+    }
     for (let child = node.firstChild; child; child = child.nextSibling) {
       literal(el, pos, child.from)
-      const tag = tags[child.name]
+      const tag = child.name === "URL" && !["Link", "Image", "Autolink"].includes(node.name) ? "u" : tags[child.name]
       if (child.name === "HTMLTag" && /^<br\s*\/?>$/i.test(text.slice(child.from, child.to))) {
         el.append(doc.createElement("br"))
         removed += child.to - child.from - 1
@@ -68,7 +111,7 @@ export function paint(cell: HTMLElement, raw: string) {
         el.append(part)
       } else if (child.name === "Escape") literal(el, child.from + 1, child.to)
       else if (!/Mark$|^(URL|LinkTitle)$/.test(child.name)) append(el, child)
-      pos = child.to
+      pos = Math.max(pos, child.to)
     }
     literal(el, pos, node.to)
   }

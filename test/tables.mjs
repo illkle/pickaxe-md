@@ -29,6 +29,7 @@ test("Table interactions in Chrome", async t => {
           onContextMenu(event, ctx, items) {
             events.push([event.defaultPrevented, ctx.row, ctx.column, ctx.rowCount, ctx.columnCount,
               ctx.selection, ctx.text, items.map(item => item.id)])
+            window.context = ctx
             window.invoke = ctx.run
           },
         } : {}
@@ -122,7 +123,9 @@ test("Table interactions in Chrome", async t => {
   await t.test("keyboard submenus, Escape restores the cell editor, outside press and teardown", async () => {
     await mount()
     await cell(1,1).click()
-    await press("Shift+F10 ArrowRight")
+    await press("Shift+F10")
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "link")
+    await press("End ArrowUp ArrowUp ArrowUp ArrowRight")
     assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "addRowAbove")
     await press("End")
     assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "removeRow")
@@ -171,6 +174,57 @@ test("Table interactions in Chrome", async t => {
       assert.equal(allowed, true)
       assert.equal(await get('[role="menu"]').count(), 0)
     }
+  })
+
+  await t.test("format a rectangle, choose a color and clear formatting without changing targets", async () => {
+    await mount()
+    await drag(cell(1,0), cell(2,2))
+    await cell(1,1).click(right)
+    await action("format").hover()
+    await action("highlight").hover()
+    await action("highlightBlue").click()
+    assert.equal(await count(), 6)
+    assert.equal((await read()).match(/==🔵/gu)?.length, 5)
+    assert.ok((await read()).includes("==🔵[[Compare\\|Link]]=="))
+    assert.equal(await cell(1,2).textContent(), "Link")
+    await checkUndo()
+
+    await mount("render")
+    await drag(cell(1,0), cell(2,2))
+    await cell(1,1).click(right)
+    assert.deepEqual(await page.evaluate(() => [context.kind, context.textSelection, context.alignment]), ["selection",null,"right"])
+    await page.evaluate(() => invoke("clearFormatting"))
+    assert.equal(await read(), original.replace("**B**", "B"))
+    assert.equal(await count(), 6)
+    await press("ControlOrMeta+b")
+    assert.equal(await count(), 6)
+    assert.equal((await read()).match(/\*\*/g).length, 10)
+    await press("ControlOrMeta+b")
+    assert.equal(await read(), original.replace("**B**", "B"))
+    await page.evaluate(() => undo())
+    assert.equal((await read()).match(/\*\*/g).length, 10)
+  })
+
+  await t.test("editing menus target unescaped cell text and restore focus for a host command", async () => {
+    await mount("render")
+    await cell(1,2).click(right)
+    assert.deepEqual(await page.evaluate(() => [context.kind,context.cellText,context.text]), ["cell","[[Compare|Link]]","[[Compare\\|Link]]"])
+    await cell(2,0).click()
+    await press("ControlOrMeta+a Shift+F10")
+    assert.deepEqual(await page.evaluate(() => [context.kind,context.cellText,context.textSelection.from,context.textSelection.to]), ["text","A",0,1])
+    await page.evaluate(() => invoke("externalLink"))
+    assert.equal(await read(), original.replace("| A |", "| [A]() |"))
+    assert.deepEqual(await current(), [2,0,"[A]()",4,4,true])
+    await checkUndo()
+
+    await mount()
+    await cell(2,1).click()
+    await press("ControlOrMeta+a Shift+F10")
+    await action("format").hover()
+    await action("bold").click()
+    assert.deepEqual(await current(), [2,1,"**10**",2,4,true])
+    assert.equal(await read(), original.replace("10", "**10**"))
+    await checkUndo()
   })
 
   await t.test("arrows inside and across the grid, reverse Tab insertion, exact soft-break offsets", async () => {
@@ -235,6 +289,25 @@ test("Table interactions in Chrome", async t => {
     await cell(1,2).click(right)
     await action("clear").click()
     assert.equal(await read(), original.replace("2 | [[Compare\\|Link]]", " | ").replace("10 | |", " |  |"))
+    await checkUndo()
+  })
+
+  await t.test("keyboard focus moves independently of a selected block until an unmodified arrow", async () => {
+    await mount()
+    await cell(0,0).click()
+    await press("End Shift+ArrowRight Shift+ArrowDown Tab")
+    assert.equal(await count(), 4)
+    assert.deepEqual(await current(), [0,1,"Qty",0,3,true])
+    await press("Tab Enter Escape")
+    assert.equal(await count(), 4)
+    assert.deepEqual(await current(), [1,2,"[[Compare|Link]]",16,16,true])
+    await press("ArrowRight")
+    assert.equal(await count(), 0)
+    assert.deepEqual(await current(), [1,1,"2",1,1,true])
+    assert.equal(await read(), original)
+    await press("Shift+ArrowRight Shift+ArrowDown a")
+    assert.equal(await read(), original.replace("| 2 |", "| 2a |"))
+    assert.equal(await count(), 4)
     await checkUndo()
   })
 

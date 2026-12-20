@@ -1,7 +1,9 @@
 import { isolateHistory, redo, undo } from "@codemirror/commands"
-import { EditorSelection, Text } from "@codemirror/state"
+import { EditorSelection, Text, type SelectionRange } from "@codemirror/state"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
-import { caretAt, paint, place, startEditing, type Placement } from "./table-cell.js"
+import { activateLink } from "./markers.js"
+import { formatInline, isFormat, type FormatCommand } from "./format.js"
+import { caretAt, cellFormatter, paint, place, startEditing, type Placement } from "./table-cell.js"
 import { copyCells, markdown, parseCells, parseText } from "./table-clipboard.js"
 import { labels, showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
 import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
@@ -144,9 +146,15 @@ export class TableGrid {
     else this.view.focus()
   }
 
-  private action(command: TableCommand, pos: Cell, selection?: TableSelection) {
+  private action(command: TableCommand, pos: Cell, selection?: TableSelection, text?: SelectionRange | null) {
     if (!this.live()) return
     if (command === "source") return this.reveal(this.from, this.to)
+    if (text && this.textAction(command, pos, text)) return
+    if (isFormat(command)) {
+      this.format(command, selection ?? bounds(pos))
+      return
+    }
+    if (command === "selectAll" || command === "link" || command === "externalLink" || command === "pastePlain") return
     const model = tableModel(this.raw)
     const { row, col } = pos
     if (command === "copy" || command === "cut" || command === "paste") {
@@ -161,6 +169,49 @@ export class TableGrid {
     this.stopEditing()
     const target = model.edit(command, row, col, (r, c) => this.cell({ row: r, col: c }).textContent ?? "")
     this.change(model, target)
+  }
+
+  private format(command: FormatCommand, area: TableSelection) {
+    const model = tableModel(this.raw), transform = cellFormatter(command)
+    for (let r = area.top; r <= area.bottom; r++) for (let c = area.left; c <= area.right; c++) {
+      const raw = this.text({ row: r, col: c })
+      const text = transform(raw)
+      if (text !== raw) model.write(r, c, text)
+    }
+    const start = this.from
+    const anchor = this.area?.anchor ?? { row: area.top, col: area.left }
+    const head = this.area?.head ?? { row: area.bottom, col: area.right }
+    this.change(model, anchor, Infinity)
+    visibleGrids(this.view).find(g => g.from === start)?.select(anchor, head, true)
+  }
+
+  private textAction(command: TableCommand, pos: Cell, range: SelectionRange) {
+    if (!(isFormat(command)) && !["link", "externalLink", "selectAll", "copy", "cut", "paste", "pastePlain"].includes(command))
+      return false
+    this.enter(pos, range.anchor)
+    const editor = this.editing!.editor, { from, to } = range
+    editor.dispatch({ selection: EditorSelection.create([range]) })
+    if (isFormat(command)) return formatInline(editor, command)
+    const text = editor.state.doc.sliceString(from, to)
+    if (command === "selectAll") {
+      editor.dispatch({ selection: { anchor: 0, head: editor.state.doc.length } })
+    } else if (command === "link" || command === "externalLink") {
+      const local = command === "link"
+      const insert = local ? "[[" + text + "]]" : "[" + text + "]()"
+      editor.dispatch({ changes: { from, to, insert }, selection: { anchor: to + (local ? 2 : text ? 3 : 1) },
+        userEvent: "input.link" })
+    } else {
+      const before = editor.state, clipboard = this.box.ownerDocument.defaultView?.navigator.clipboard
+      const replace = (value: string) => {
+        if (this.editing?.editor === editor && this.live() && editor.state === before) {
+          editor.dispatch(editor.state.replaceSelection(value), { userEvent: value ? "input.paste" : "delete.cut" })
+        }
+      }
+      if (command === "copy" || command === "cut") {
+        if (text) clipboard?.writeText(text).then(() => { if (command === "cut") replace("") }).catch(() => {})
+      } else clipboard?.readText().then(value => { if (value) replace(value) }).catch(() => {})
+    }
+    return true
   }
 
   private remove(area: TableSelection, clear: boolean, backwards = true) {
@@ -245,11 +296,15 @@ export class TableGrid {
     if (this.area && !inside(this.area.bounds, pos)) this.deselect()
     const before = this.view.state.doc
     const area = this.area?.bounds
+    const editor = !area && same(this.editing?.pos, pos) ? this.editing?.editor : null
+    const textSelection = editor?.state.selection.main ?? null
     const context: TableContext = {
+      kind: area ? "selection" : editor ? "text" : "cell", textSelection,
+      cellText: editor?.state.doc.toString() ?? cellText(this.text(pos)), alignment: this.model.getAlignment(pos.col),
       view: this.view, cell: this.cell(pos), row: pos.row, column: pos.col, rowCount: this.model.rows.length,
       columnCount: this.model.width, text: this.text(pos), selection: area ? { ...area } : null,
       run: command => {
-        if (before === this.view.state.doc && this.live()) this.action(command, pos, area)
+        if (before === this.view.state.doc && this.live()) this.action(command, pos, area, textSelection)
       },
     }
     this.closeMenu = showMenu(event, context, this.options, keyboard) ?? undefined
@@ -275,6 +330,10 @@ export class TableGrid {
       this.menu(new this.box.ownerDocument.defaultView!.MouseEvent("contextmenu", { cancelable: true }), pos, true)
       return true
     }
+    if (this.area && mod && !alt && !shift && /^[bi]$/i.test(key)) {
+      this.format(key.toLowerCase() === "b" ? "bold" : "italic", this.area.bounds)
+      return true
+    }
     if (mod && !alt && /^(z|y)$/i.test(key)) {
       const start = this.from
       const changed = (shift || key.toLowerCase() === "y" ? redo : undo)(this.view)
@@ -285,7 +344,6 @@ export class TableGrid {
       return true
     }
     if (key === "Escape") {
-      this.deselect()
       if (editor) editor.dispatch({ selection: { anchor: editor.state.selection.main.head } })
       else this.enter(pos, 0)
       return true
@@ -335,15 +393,18 @@ export class TableGrid {
       return true
     }
     if (key === "Tab" || key === "Enter") {
+      const area = this.area, start = this.from
       const index = row * width + col + (key === "Enter" ? width : shift ? -1 : 1)
       if (index >= 0 && index < rows.length * width) this.enter({ row: Math.floor(index / width), col: index % width })
       else {
         const model = tableModel(this.raw)
         this.change(model, model.edit(index < 0 ? "addRowAbove" : "addRow", row, index < 0 ? width - 1 : index % width))
       }
+      // Keyboard focus can move independently of the selected rectangle.
+      if (area) visibleGrids(this.view).find(g => g.from === start)?.select(area.anchor, area.head, true)
       return true
     }
-    if (this.area && key.length === 1) {
+    if (!editor && this.area && key.length === 1) {
       const { top, left } = this.area.bounds
       const model = tableModel(this.raw)
       model.remove(this.area.bounds, true)
@@ -392,6 +453,9 @@ export class TableGrid {
       if (event.target === cell && this.key(event, pos)) event.preventDefault()
     }
     cell.oncontextmenu = event => this.menu(event, pos)
+    cell.onauxclick = event => {
+      if (event.button === 1 && !(event.target as Element).closest(".cm-lp-cell-editor")) activateLink(this.view, event)
+    }
     cell.onpointerdown = event => {
       if (event.button !== 0 || !event.isPrimary || event.defaultPrevented) return
       this.ignoreClick = false
@@ -416,6 +480,7 @@ export class TableGrid {
         return
       }
       if ((event.detail && this.ignoreClick) || (event.target as Element).closest(".cm-lp-cell-editor")) return
+      if (activateLink(this.view, event)) return
       this.enter(pos, event.detail ? caretAt(cell, event) : "all")
     }
   }
@@ -459,7 +524,7 @@ export class TableGrid {
     const select = doc.createElement("select")
     select.setAttribute("aria-label", "Table actions")
     for (const [value, label] of Object.entries({ "": "⋯", ...labels })) {
-      if (["cut","copy","paste","clear","delete"].includes(value)) continue
+      if (isFormat(value) || ["cut","copy","paste","pastePlain","clear","delete","link","externalLink","selectAll"].includes(value)) continue
       const option = doc.createElement("option")
       option.value = value
       option.textContent = label

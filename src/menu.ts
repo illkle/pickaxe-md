@@ -79,7 +79,10 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       button.tabIndex = -1
       button.setAttribute("role", item.checked == null ? "menuitem" : "menuitemradio")
       if (item.checked != null) button.setAttribute("aria-checked", String(item.checked))
-      if (item.swatch) button.style.setProperty("--cm-lp-swatch", item.swatch)
+      if (item.swatch) {
+        button.classList.add("cm-lp-color-choice")
+        button.style.setProperty("--cm-lp-swatch", item.swatch)
+      }
       button.dataset.action = item.id
       button.textContent = item.label
       button.disabled = !!item.disabled || (!item.run && !item.children?.length)
@@ -150,8 +153,8 @@ export const menuTheme = EditorView.baseTheme({
   },
   ".cm-lp-menu button:focus, .cm-lp-table-menu button[aria-expanded=true]": { background: "#8883", outline: "none" },
   ".cm-lp-menu button[aria-haspopup]::after": { content: "'›'", opacity: ".7", fontSize: "16px", lineHeight: "1" },
-  ".cm-lp-menu [role=menuitemradio]": { justifyContent: "flex-start", gap: "10px" },
-  ".cm-lp-menu [role=menuitemradio]::before": { content: "''", width: "12px", height: "12px", borderRadius: "50%",
+  ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)": { justifyContent: "flex-start", gap: "10px" },
+  ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)::before": { content: "''", width: "12px", height: "12px", borderRadius: "50%",
     backgroundColor: "var(--cm-lp-swatch,transparent)", boxShadow: "inset 0 0 0 1px #8883" },
   ".cm-lp-menu [aria-checked=true]::after": { content: "'✓'", marginInlineStart: "auto" },
   ".cm-lp-menu button:disabled": { opacity: ".45", cursor: "default" },

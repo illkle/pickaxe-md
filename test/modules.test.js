@@ -22,7 +22,8 @@ for (const feature of [null, ...modules, "core"]) {
     if (feature === "core") expected.push("dist/appearance.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (["lists","core"].includes(feature)) expected.push("dist/list-editing.js")
     if (["inline","links","blocks","lists","core"].includes(feature)) expected.push("dist/markers.js")
-    if (["inline","core"].includes(feature)) expected.push("dist/colors.js")
+    if (["inline","editor","core"].includes(feature)) expected.push("dist/colors.js")
+    if (["editor","core"].includes(feature)) expected.push("dist/format.js")
     if (feature) expected.push(`dist/${feature}.js`)
     assert.deepEqual(Object.keys(result.metafile.inputs).sort(), expected.sort())
   })
@@ -42,7 +43,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (name === "picker") allowed.add("dist/colors.js")
     if (name === "html") allowed.add("dist/paste.js")
     if (name === "tables") {
-      for (const helper of ["inline-editor", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])
+      for (const helper of ["inline-editor", "syntax", "format", "colors", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])
         allowed.add("dist/" + helper + ".js")
     }
     const modules = Object.keys(result.metafile.inputs)

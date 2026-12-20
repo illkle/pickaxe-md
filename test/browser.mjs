@@ -225,6 +225,31 @@ test("Chrome editing interactions", async t => {
   await mount("", { autoPair: false })
   await key.type("[")
   assert.equal(await read(), "[")
+  await t.test("formatting at word edges, inside existing spans, across lines and with reversed selections", async () => {
+    for (const [doc, anchor, head, command, expected, a, h] of [
+      ["Some word", 7, 7, "b", "Some **word**", 9, 9],
+      ["Some word", 9, 9, "b", "Some **word**", 13, 13],
+      ["a **two words**", 8, 8, "b", "a two words", 6, 6],
+      ["***both***", 4, 4, "i", "**both**", 3, 3],
+      ["a **word", 8, 8, "b", "a word", 6, 6],
+      ["a b c d", 6, 1, "b", "a **b c** d", 7, 4],
+      ["*a* b", 0, 5, "i", "*a b*", 1, 4],
+      ["- first\n- second", 0, 16, "b", "- **first**\n- **second**", 0, 22],
+      ["# Heading", 0, 9, "b", "# **Heading**", 0, 11],
+    ]) {
+      await mount(doc)
+      await page.evaluate(([anchor,head]) => view.dispatch({ selection: {anchor,head} }), [anchor,head])
+      await key.press("ControlOrMeta+" + command)
+      assert.equal(await read(), expected, doc)
+      assert.deepEqual(await page.evaluate(() => {
+        const { anchor,head } = view.state.selection.main
+        return [anchor,head]
+      }), [a,h], doc)
+      await key.press("ControlOrMeta+z")
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("a mouse selection uses the original layout until release and includes complete delimiters", async () => {
     const selection = () => page.evaluate(() => {
       const { anchor, head } = view.state.selection.main

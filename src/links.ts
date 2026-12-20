@@ -3,7 +3,7 @@ import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import type { PreviewFeature } from "./index.js"
-import { conceal, linkGestures, touchesInline } from "./markers.js"
+import { conceal, externalDestination as destination, linkGestures, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
   onOpenLink?: (url: string, view: EditorView, event: MouseEvent) => void
@@ -108,12 +108,4 @@ function linkMark(value: string, icon: boolean, active: boolean) {
     class: icon ? "cm-lp-link cm-lp-link-icon" : "cm-lp-link",
     attributes: { "data-lp-url": value, title: value, ...(active && { "data-lp-editing": "" }) },
   })
-}
-
-function destination(text: string, auto: boolean) {
-  const value = text.replace(/^<(.+)>$/, (_, url: string) => url.replace(/ /g, "%20")).replace(/\\([()])/g, "$1")
-  if (/^(?:https?:\/\/|mailto:)\S+$/i.test(value)) return value
-  if (auto && /^www\./i.test(value)) return "https://" + value
-  if (auto && /^[^\s:@]+@[^\s:@]+$/.test(value)) return "mailto:" + value
-  return null
 }
