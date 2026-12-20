@@ -424,6 +424,52 @@ test("Table interactions in Chrome", async t => {
     assert.deepEqual(await current(), [1,2,"[[Compare|Link]]\nabc",17,17,true])
   })
 
+  await t.test("page and document shortcuts leave the cell and extend from its Markdown position", async () => {
+    const mac = process.platform === "darwin"
+    const up = ["ControlOrMeta+Home", "PageUp", ...mac ? ["Meta+ArrowUp", "Control+ArrowUp"] : []]
+    const down = ["ControlOrMeta+End", "PageDown", ...mac ? ["Meta+ArrowDown", "Control+ArrowDown"] : []]
+    for (const [keys, edge] of [[up, 0], [down, original.length]]) {
+      for (const key of keys) for (const extend of [false, true]) {
+        await mount()
+        await cell(1,1).click()
+        await press("Home")
+        const start = original.indexOf("2 |")
+        assert.equal(await page.evaluate(() => parentSelection().head), start)
+        await press((extend ? "Shift+" : "") + key)
+        assert.deepEqual(await page.evaluate(() => [parentSelection().anchor, parentSelection().head, view.hasFocus]),
+          [extend ? start : edge, edge, true], key)
+        assert.equal(await current(), null)
+        assert.equal(await read(), original)
+      }
+    }
+    await mount()
+    await cell(0,0).click()
+    await press("Tab PageDown")
+    assert.deepEqual(await current(), [0,1,"Qty",3,3,true])
+    await press("PageDown")
+    assert.equal(await current(), null)
+  })
+
+  await t.test("Option arrows navigate a multiline cell without moving or copying its text",
+    { skip: process.platform !== "darwin" }, async () => {
+      const text = "long one\ntwo three"
+      const doc = original.replace("**B**", text.replace("\n", "<br>"))
+      await mount("", doc)
+      await cell(1,0).click()
+      await press("ControlOrMeta+a ArrowRight Alt+ArrowUp")
+      assert.deepEqual(await current(), [1,0,text,9,9,true])
+      await press("Shift+Alt+ArrowUp")
+      assert.deepEqual(await current(), [1,0,text,9,0,true])
+      await press("ArrowLeft Shift+Alt+ArrowDown")
+      assert.deepEqual(await current(), [1,0,text,0,8,true])
+      await press("ArrowRight Alt+ArrowDown Shift+Meta+ArrowRight")
+      assert.deepEqual(await current(), [1,0,text,18,18,true])
+      assert.equal(await count(), 0)
+      await press("Control+ArrowRight")
+      assert.deepEqual(await current(), [1,0,text,18,18,true])
+      assert.equal(await read(), doc)
+    })
+
   await t.test("Shift arrows grow and shrink the rectangle, ordinary arrows resume text entry", async () => {
     await mount()
     await select(7)

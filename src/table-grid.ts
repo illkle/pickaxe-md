@@ -439,7 +439,7 @@ export class TableGrid {
       }
       return true
     }
-    if (key === "Escape") {
+    if (key === "Escape" && !mod && !shift && !alt) {
       if (editor) editor.dispatch({ selection: { anchor: editor.state.selection.main.head } })
       else this.enter(pos, 0)
       return true
@@ -448,7 +448,8 @@ export class TableGrid {
       this.remove(this.area.bounds, false, key === "Backspace")
       return true
     }
-    if (key.startsWith("Arrow") && !alt && (!mod || key === "ArrowLeft" || key === "ArrowRight")) {
+    const primary = /Mac|iP(hone|ad|od)/.test(this.box.ownerDocument.defaultView!.navigator.platform) ? meta : ctrl
+    if (key.startsWith("Arrow") && !alt && (!mod || primary && !shift && (key === "ArrowLeft" || key === "ArrowRight"))) {
       const range = editor?.state.selection.main
       const horizontal = key === "ArrowLeft" || key === "ArrowRight"
       const rtl = editor && range ? editor.textDirectionAt(range.head) === Direction.RTL : this.table.dir === "rtl"

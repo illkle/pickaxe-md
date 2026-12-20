@@ -1,7 +1,9 @@
 import { parser } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
-import { EditorView, type ViewUpdate } from "@codemirror/view"
+import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
 import { EditorSelection, Prec } from "@codemirror/state"
+import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, selectDocEnd, selectDocStart,
+  selectPageDown, selectPageUp } from "@codemirror/commands"
 import { inlineEditor, parentEditor } from "./inline-editor.js"
 import { htmlPaste, pasteSupport } from "./paste.js"
 import type { Cell } from "./table-model.js"
@@ -162,10 +164,30 @@ export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, t
   const style = cell.ownerDocument.defaultView!.getComputedStyle(cell)
   const width = Math.max(1, cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
   cell.replaceChildren()
+  // Page and document shortcuts operate on the note. The parent already
+  // holds the mapped cell selection, including its original direction.
+  const outer = (command: Command): Command => view => {
+    // Paging first collapses a cell's text selection in the requested direction.
+    if ((command === cursorPageUp || command === cursorPageDown) && !view.state.selection.main.empty)
+      return command(view)
+    parent.focus()
+    command(parent)
+    return true
+  }
   const editor = new EditorView({
     parent: cell, doc: text,
     extensions: [
       Prec.highest(EditorView.domEventHandlers({ keydown: onKey })),
+      Prec.highest(keymap.of([
+        { key: "PageUp", run: outer(cursorPageUp), shift: outer(selectPageUp) },
+        { key: "PageDown", run: outer(cursorPageDown), shift: outer(selectPageDown) },
+        { key: "Mod-Home", run: outer(cursorDocStart), shift: outer(selectDocStart) },
+        { key: "Mod-End", run: outer(cursorDocEnd), shift: outer(selectDocEnd) },
+        { mac: "Cmd-ArrowUp", run: outer(cursorDocStart), shift: outer(selectDocStart) },
+        { mac: "Cmd-ArrowDown", run: outer(cursorDocEnd), shift: outer(selectDocEnd) },
+        { mac: "Ctrl-ArrowUp", run: outer(cursorPageUp), shift: outer(selectPageUp) },
+        { mac: "Ctrl-ArrowDown", run: outer(cursorPageDown), shift: outer(selectPageDown) },
+      ])),
       EditorView.contentAttributes.of({ "aria-label": "Row " + (pos.row + 1) + ", column " + (pos.col + 1) }),
       EditorView.editorAttributes.of({ class: "cm-lp-cell-editor" }),
       EditorView.lineWrapping, pasteSupport, parentEditor.of(parent),

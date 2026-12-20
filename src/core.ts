@@ -55,6 +55,7 @@ export function core(options: CoreOptions = {}): Extension {
     inlineEditor.of(() => nested ??= [
       parser.language,
       livePreview({ features: [inline, externalLinks, ...extra.filter(f => f.inline)] }),
+      options.shortcuts === false ? [] : keymap.of(listMovement),
       editorOptions({ ...options, indentationGuides: false, lineNumbers: false, readableLineLength: 0 }),
     ]),
     options.appearance === false ? [] : appearance(options.appearance ?? "auto"),

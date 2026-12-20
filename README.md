@@ -200,6 +200,8 @@ Paragraph actions apply to the lines touched by the current selections. They pre
 
 ### Table selection and context menus
 
+Use Tab or Shift-Tab to move between cells, Enter to move down and Shift-Enter for a line break inside the cell. On macOS, Option-Up and Option-Down move within a multiline cell, while Cmd-Up and Cmd-Down jump to the beginning or end of the note. Page Up, Page Down, Ctrl/Cmd-Home and Ctrl/Cmd-End also navigate the parent editor. Add Shift to extend the selection from its position in the Markdown.
+
 Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click a row or column grip to select it, or drag the grip to reorder. Copy and cut include Markdown, HTML and structured cell data. Pasting structured cell data can grow the grid. Plain text, including tabs and Markdown pipes, stays in the active cell. Editors with `richPaste()` can also paste converted HTML into cells. **Clear cells** keeps the grid dimensions. **Delete cells** removes whole rows or columns when fully selected. Removing the first or last row with a rectangular selection leaves a blank editing line on that side. A document selection that covers a table keeps the grid visible.
 
 Use `tables` for the defaults. To customize right-click and Shift+F10, use `createTables(options)` in its place. The factory and all table types are exported by `pickaxe-md/tables`. The built-in menu accepts nested commands, disabled items, separators and an optional `icon(doc)` factory returning a DOM element. Labels are rendered as text. Use `context.kind` to choose between the three menus.
