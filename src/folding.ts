@@ -1,8 +1,20 @@
-import { countColumn, EditorSelection, EditorState, Prec, type Range, type StateEffect } from "@codemirror/state"
-import { codeFolding, foldedRanges, foldEffect, foldService, syntaxTree, unfoldAll, unfoldEffect } from "@codemirror/language"
+import { countColumn, EditorState, Facet, Prec, type Extension, type Line, type Range, type StateEffect } from "@codemirror/state"
+import { codeFolding, foldedRanges, foldEffect, foldService, syntaxTree, unfoldAll, unfoldCode, unfoldEffect } from "@codemirror/language"
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
+import { indentWidth } from "./indent.js"
 import type { Tree } from "@lezer/common"
 export { unfoldAll }
+
+export interface FoldingOptions {
+  /** Allow folding headings at all six levels. Defaults to true. */
+  headings?: boolean
+  /** Allow folding indented text, including nested lists. Defaults to true. */
+  indentation?: boolean
+  /** Reveal hidden text before deleting into it. Defaults to true. */
+  revealBeforeDelete?: boolean
+}
+
+const settings = Facet.define<FoldingOptions, FoldingOptions>({ combine: values => values[0] ?? {} })
 
 interface Section {
   from: number
@@ -10,36 +22,78 @@ interface Section {
   level: number
 }
 
-const cache = new WeakMap<Tree, Map<number, Section>>()
+const cache = new WeakMap<Tree, {
+  doc: EditorState["doc"]
+  tabSize: number
+  config: FoldingOptions
+  sections: Map<number, Section>
+}>()
 
-// Include blank lines before the next heading. The next arrow key should land
-// on that heading, even when several blank lines separate the two sections.
+// Heading folds include trailing blank lines. Indentation folds stop at the
+// last indented non-blank line, even outside lists (e.g. footnotes and code).
 function sections(state: EditorState) {
-  const tree = syntaxTree(state)
+  const { doc, tabSize } = state, tree = syntaxTree(state)
+  const config = state.facet(settings)
   const cached = cache.get(tree)
-  if (cached) return cached
-  const result = new Map<number, Section>()
-  const stack: Section[] = []
-  tree.iterate({ enter(n) {
-    if (n.name === "Document" || n.name === "BlockComment" || n.name === "BulletList" || n.name === "OrderedList") return
+  if (cached?.doc === doc && cached.tabSize === tabSize && cached.config === config) return cached.sections
+  const headings = new Map<number, number>()
+  if (config.headings !== false) tree.iterate({ enter(n) {
+    if (n.name === "Document" || n.name === "BlockComment") return
     const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
-    if (heading ? n.node.parent?.name !== "Document" : n.name !== "ListItem") return false
-    const line = state.doc.lineAt(n.from)
-    const level = heading ? Number(heading[2]) : 0
-    const section = { from: line.to, to: n.to, level }
-    if (level) {
-      while (stack.length && stack.at(-1)!.level >= level) stack.pop()!.to = line.from - 1
-      section.to = tree.length
-      stack.push(section)
+    if (!heading) return false
+    const line = doc.lineAt(n.from)
+    if (heading[1] === "ATX") {
+      if (line.from === n.from && /^#{1,6}( |$)/.test(line.text)) headings.set(line.from, Number(heading[2]))
+    } else {
+      const underline = doc.lineAt(n.to)
+      if (underline.number > 1 && /^(?:=+|-{2,})\s*$/.test(underline.text))
+        headings.set(doc.line(underline.number - 1).from, Number(heading[2]))
     }
-    result.set(line.from, section)
-    if (level) return false
+    return false
   } })
-  for (const [pos, section] of result) {
-    if (section.to <= section.from) result.delete(pos)
+
+  const result = new Map<number, Section>()
+  const parents: Section[] = []
+  const indents: { width: number, section: Section }[] = []
+  let previous: { width: number, from: number, to: number } | undefined
+  let from = 0
+  for (const text of doc.iterLines()) {
+    const start = from, to = start + text.length
+    from = to + 1
+    const first = text.search(/\S/)
+    if (first < 0) continue
+    const width = config.indentation === false ? 0 : countColumn(text.slice(0, first), tabSize)
+    if (previous && config.indentation !== false) {
+      while (indents.length && indents.at(-1)!.width >= width) indents.pop()!.section.to = previous.to
+      if (width > previous.width && !result.has(previous.from)) {
+        const section = { from: previous.to, to, level: 0 }
+        indents.push({ width: previous.width, section })
+        result.set(previous.from, section)
+      }
+    }
+    previous = { width, from: start, to }
+    const level = headings.get(start)
+    if (level) {
+      while (parents.length && parents.at(-1)!.level >= level) parents.pop()!.to = start - 1
+      const section = { from: to, to: doc.length, level }
+      parents.push(section)
+      result.set(start, section)
+    }
   }
-  cache.set(tree, result)
+  if (previous) for (const entry of indents) entry.section.to = previous.to
+  for (const [pos, section] of result) if (section.to <= section.from) result.delete(pos)
+  cache.set(tree, { doc, tabSize, config, sections: result })
   return result
+}
+
+// After an edit, a mapped fold can remain attached to a line whose
+// original heading or list prefix has changed. Always allow reopening it.
+function foldAt(state: EditorState, line: Line) {
+  let fold: Section | undefined
+  foldedRanges(state).between(line.from, line.to, (from, to) => {
+    if (from >= line.from && (!fold || from < fold.from)) fold = { from, to, level: 0 }
+  })
+  return fold
 }
 
 function closed(state: EditorState, section: Section) {
@@ -50,64 +104,64 @@ function closed(state: EditorState, section: Section) {
   return found
 }
 
-// A direct round trip through the disclosure arrow restores the editing
-// position. Once the cursor or document changes, the saved position expires.
-const returnTo = new WeakMap<EditorSelection, { section: Section, pos: number }>()
-
+// Folding is a view operation. Leaving the selection untouched lets
+// CodeMirror display the caret beside the ellipsis and restore both ends
+// of a selection when the hidden Markdown is revealed.
 function change(view: EditorView, targets: Section[], open: boolean) {
   if (!targets.length) return false
-  const { selection } = view.state
-  const effects = targets.map(section => (open ? unfoldEffect : foldEffect).of(section))
-  const previous = returnTo.get(selection)
-  let displaced: Section | undefined
-  // Keep the cursor out of hidden Markdown. Positions outside the section
-  // (including the title itself) are left alone.
-  const ranges = selection.ranges.map(r => {
-    if (open) {
-      if (previous && targets.includes(previous.section)) return EditorSelection.cursor(previous.pos)
-      return r
-    }
-    const section = targets.find(s => r.head > s.from && r.head < s.to)
-    if (!section) return r
-    if (targets.length === 1 && selection.ranges.length === 1 && r.empty) displaced = section
-    return EditorSelection.cursor(section.to)
-  })
-  view.dispatch({ effects, selection: EditorSelection.create(ranges, selection.mainIndex) })
-  if (displaced) returnTo.set(view.state.selection, { section: displaced, pos: selection.main.head })
+  view.dispatch({ effects: targets.map(section => (open ? unfoldEffect : foldEffect).of(section)) })
   return true
 }
 
-function current(view: EditorView, open?: boolean) {
-  const { state } = view
-  const pos = state.selection.main.head
-  let target: Section | undefined
-  for (const [start, section] of sections(state)) {
-    if (start > pos) break
-    if (section.to >= pos && (!target || !closed(state, target))) target = section
+/** Toggle the visible line at each selection head. A cursor in the body
+ * of an open section can use foldMore to collapse an enclosing level. */
+export const toggleFold: Command = view => {
+  if (unfoldCode(view)) return true
+  const index = sections(view.state)
+  for (const range of view.state.selection.ranges) {
+    const section = index.get(view.lineBlockAt(range.head).from)
+    if (section) return change(view, [section], false)
   }
-  if (!target) return false
-  const folded = closed(state, target)
-  return open != null && open !== folded ? false : change(view, [target], folded)
+  return false
 }
 
-export const toggleFold: Command = view => current(view)
+function step(view: EditorView, open: boolean) {
+  const { state } = view
+  const index = sections(state)
+  const targets = new Set<Section>()
+  for (const range of state.selection.ranges) {
+    const end = state.doc.lineAt(range.to).to
+    let candidate: Section | undefined
+    for (const section of index.values()) {
+      if (section.from > end) break
+      if (section.to < range.from || closed(state, section) !== open) continue
+      candidate = section
+      if (open) break
+    }
+    if (candidate) targets.add(candidate)
+  }
+  return change(view, [...targets], open)
+}
+
+export const foldMore: Command = view => step(view, false)
+export const foldLess: Command = view => step(view, true)
 export const foldAll: Command = view =>
   change(view, [...sections(view.state).values()].filter(section => !closed(view.state, section)), false)
 
 class Arrow extends WidgetType {
-  constructor(readonly folded: boolean, readonly list: boolean, readonly indent: number) { super() }
-  eq(other: Arrow) { return this.folded === other.folded && this.list === other.list && this.indent === other.indent }
+  constructor(readonly folded: boolean, readonly kind: string, readonly indent: string) { super() }
+  eq(other: Arrow) { return this.folded === other.folded && this.kind === other.kind && this.indent === other.indent }
   toDOM(view: EditorView) {
     const button = view.dom.ownerDocument.createElement("button")
     button.type = "button"
     button.className = "cm-lp-fold"
     button.setAttribute("aria-expanded", String(!this.folded))
-    button.setAttribute("aria-label", (this.folded ? "Expand " : "Collapse ") + (this.list ? "list item" : "heading"))
-    if (this.list) button.style.insetInlineStart = 'calc(-9px + ' + this.indent + ' * var(--cm-lp-space,1ch))'
+    button.setAttribute("aria-label", (this.folded ? "Expand " : "Collapse ") + this.kind)
+    if (this.indent) button.style.setProperty("--cm-lp-fold-indent", this.indent)
     button.onmousedown = e => e.preventDefault()
     button.onclick = () => {
-      const start = view.state.doc.lineAt(view.posAtDOM(button)).from
-      const section = sections(view.state).get(start)
+      const line = view.state.doc.lineAt(view.posAtDOM(button))
+      const section = this.folded ? foldAt(view.state, line) : sections(view.state).get(line.from)
       if (section) change(view, [section], this.folded)
       view.focus()
     }
@@ -122,11 +176,13 @@ function arrows(view: EditorView) {
   for (const { from, to } of view.visibleRanges) {
     for (let i = state.doc.lineAt(from).number, end = state.doc.lineAt(to).number; i <= end; i++) {
       const line = state.doc.line(i)
-      const section = index.get(line.from)
-      if (!section || line.from < from) continue
-      const folded = closed(state, section)
-      const indent = countColumn(/^\s*/.exec(line.text)![0], state.tabSize)
-      const widget = new Arrow(folded, !section.level, indent)
+      if (line.from < from) continue
+      const folded = foldAt(state, line)
+      const section = index.get(line.from) ?? folded
+      if (!section) continue
+      const indent = /^\s+/.exec(line.text)?.[0]
+      const kind = section.level ? "heading" : /^\s*(?:[-*+]|\d+[.)])\s/.test(line.text) ? "list item" : "section"
+      const widget = new Arrow(!!folded, kind, indent ? indentWidth(indent) : "")
       ranges.push(Decoration.line({ class: "cm-lp-foldable" + (folded ? " cm-lp-folded" : "") }).range(line.from),
         Decoration.widget({ widget, side: -1 }).range(line.from))
     }
@@ -134,30 +190,27 @@ function arrows(view: EditorView) {
   return Decoration.set(ranges, true)
 }
 
-// A fold occupies one visual cursor step even when it contains other folds.
-// Only intercept its edges. Backspace and Delete first reveal the hidden text.
-function atEdge(forward: boolean, action: "move" | "select" | "reveal"): Command {
+// A destructive key aimed into a fold first shows what it would remove.
+// Explicitly selecting the entire fold still allows replacing it in one step.
+function revealBeforeDelete(forward: boolean): Command {
   return view => {
     const { state } = view
-    const cursor = state.selection.main
-    if (view.composing || state.selection.ranges.length !== 1 || (!cursor.empty && action !== "select")) return false
-    const head = cursor.head
-    let edge: { from: number, to: number } | undefined
-    foldedRanges(state).between(head, head, (from, to) => {
-      if ((forward ? from : to) === head && (!edge || to - from > edge.to - edge.from)) edge = { from, to }
-    })
-    if (!edge) return false
-    if (action === "reveal") view.dispatch({ effects: unfoldEffect.of(edge) })
-    else {
-      const pos = forward ? edge.to : edge.from
-      view.dispatch({ selection: { anchor: action === "select" ? cursor.anchor : pos, head: pos },
-        scrollIntoView: true, userEvent: "select" })
+    if (view.composing || !foldedRanges(state).size) return false
+    const effects: StateEffect<unknown>[] = []
+    for (const range of state.selection.ranges) {
+      foldedRanges(state).between(range.from, range.to, (from, to) => {
+        if (range.empty ? range.head !== (forward ? to : from)
+          : (range.from > from && range.from < to) || (range.to > from && range.to < to))
+          effects.push(unfoldEffect.of({ from, to }))
+      })
     }
+    if (!effects.length) return false
+    view.dispatch({ effects })
     return true
   }
 }
 
-export const folding = [
+const baseFolding = [
   codeFolding({ placeholderDOM(view, unfold) {
     const button = view.dom.ownerDocument.createElement("button")
     button.type = "button"
@@ -166,10 +219,7 @@ export const folding = [
     button.setAttribute("aria-label", "Expand section")
     button.onmousedown = event => event.preventDefault()
     button.onclick = event => {
-      const start = view.state.doc.lineAt(view.posAtDOM(button)).from
-      const section = sections(view.state).get(start)
-      if (section) change(view, [section], true)
-      else unfold(event)
+      unfold(event)
       view.focus()
     }
     return button
@@ -178,11 +228,13 @@ export const folding = [
   EditorState.transactionExtender.of(tr => {
     if (!tr.docChanged || !foldedRanges(tr.startState).size) return null
     const effects: StateEffect<unknown>[] = []
-    const index = sections(tr.state)
-    foldedRanges(tr.startState).between(0, tr.startState.doc.length, (from, to) => {
-      const a = tr.changes.mapPos(from, 1), b = tr.changes.mapPos(to, -1)
-      const section = index.get(tr.newDoc.lineAt(a).from)
-      if (!section || section.from !== a || section.to !== b) effects.push(unfoldEffect.of({ from: a, to: b }))
+    // Insertions before a fold move its start, including when Enter splits
+    // the title. Edits starting *in* the mapped range expose its contents.
+    const mapped = foldedRanges(tr.startState).map(tr.changes)
+    tr.changes.iterChangedRanges((_from, _to, start) => {
+      mapped.between(start, start, (from, to) => {
+        effects.push(unfoldEffect.of({ from, to }))
+      })
     })
     return { effects }
   }),
@@ -190,20 +242,16 @@ export const folding = [
     decorations: arrows(view),
     update(update) {
       const { state, startState } = update
-      if (update.viewportChanged || update.docChanged || foldedRanges(state) !== foldedRanges(startState) ||
+      if (update.viewportChanged || update.docChanged || state.tabSize !== startState.tabSize ||
+          state.facet(settings) !== startState.facet(settings) || foldedRanges(state) !== foldedRanges(startState) ||
           syntaxTree(state) !== syntaxTree(startState))
         this.decorations = arrows(update.view)
     },
   }), { decorations: value => value.decorations }),
-  Prec.highest(keymap.of([
-    { key: "ArrowLeft", run: atEdge(false, "move"), shift: atEdge(false, "select") },
-    { key: "ArrowRight", run: atEdge(true, "move"), shift: atEdge(true, "select") },
-    { key: "Backspace", run: atEdge(false, "reveal") },
-    { key: "Delete", run: atEdge(true, "reveal") },
-  ])),
+  EditorView.atomicRanges.of(view => foldedRanges(view.state)),
   keymap.of([
-    { key: "Ctrl-Shift-[", mac: "Cmd-Alt-[", run: view => current(view, false) },
-    { key: "Ctrl-Shift-]", mac: "Cmd-Alt-]", run: view => current(view, true) },
+    { key: "Ctrl-Shift-[", mac: "Cmd-Alt-[", run: foldMore },
+    { key: "Ctrl-Shift-]", mac: "Cmd-Alt-]", run: foldLess },
     { key: "Ctrl-Alt-[", run: foldAll },
     { key: "Ctrl-Alt-]", run: unfoldAll },
   ]),
@@ -211,22 +259,40 @@ export const folding = [
     ".cm-content": { paddingInlineStart: "16px" },
     ".cm-line.cm-lp-foldable": { position: "relative" },
     ".cm-lp-fold, .cm-lp-ellipsis": { background: "none", padding: "0", border: 0, font: "inherit",
-      textIndent: "0", color: "var(--cm-lp-muted,#888)", cursor: "pointer" },
-    ".cm-lp-fold": { position: "absolute", insetInlineStart: "-14px", top: "0", width: "20px",
-      height: "1.5em", display: "grid", placeItems: "center", opacity: "0" },
+      textIndent: "0", color: "var(--cm-lp-faint,#888)", cursor: "pointer" },
+    ".cm-lp-fold": { position: "absolute", insetInlineStart: "calc(-9px + var(--cm-lp-fold-indent,0px))",
+      top: "0", width: "15px", height: "1.5em", display: "grid", alignItems: "center", opacity: "0" },
+    ".cm-lp-raw-item .cm-lp-fold, .cm-lp-list-line .cm-lp-fold": {
+      top: ".075em",
+    },
+    ".cm-lp-list-line .cm-lp-fold": { width: "calc(10px + 1.3em)", marginInlineStart: "5px" },
+    ".cm-lp-list-line:has(.cm-lp-task) .cm-lp-fold": { width: "10px" },
     ".cm-lp-heading-line .cm-lp-fold": { top: "var(--cm-lp-heading-gap, 1em)" },
-    ".cm-lp-foldable:has(.cm-lp-h1) .cm-lp-fold": { height: "2em" },
-    ".cm-lp-foldable:has(.cm-lp-h2) .cm-lp-fold": { height: "1.775em" },
-    ".cm-lp-foldable:has(.cm-lp-h3) .cm-lp-fold": { height: "1.625em" },
+    ".cm-lp-foldable:has(.cm-lp-h1) .cm-lp-fold": { height: "1.942em" },
+    ".cm-lp-foldable:has(.cm-lp-h2) .cm-lp-fold": { height: "1.754em" },
+    ".cm-lp-foldable:has(.cm-lp-h3) .cm-lp-fold": { height: "1.713em" },
+    ".cm-lp-foldable:has(.cm-lp-h4) .cm-lp-fold": { height: "1.663em" },
+    ".cm-lp-foldable:has(.cm-lp-h5) .cm-lp-fold": { height: "1.614em" },
     ".cm-lp-foldable:hover .cm-lp-fold, .cm-lp-fold:focus-visible, .cm-lp-folded .cm-lp-fold": { opacity: "1" },
-    ".cm-lp-fold::before": { content: "''", width: "5px", height: "5px", border: "solid currentColor",
-      borderWidth: "0 1.5px 1.5px 0", transform: "translateY(-1px) rotate(45deg)" },
+    ".cm-lp-fold::before": { content: "''", marginInlineStart: "2px", justifySelf: "start", width: "5px", height: "5px", border: "solid currentColor",
+      borderWidth: "0 2px 2px 0", transform: "translateY(-1px) rotate(45deg)" },
     ".cm-lp-folded .cm-lp-fold::before": { transform: "rotate(-45deg)" },
     ".cm-lp-folded:dir(rtl) .cm-lp-fold::before": { transform: "rotate(135deg)" },
-    ".cm-lp-folded .cm-lp-bullet": { textShadow: "0 0 6px var(--cm-lp-accent,#9870ea)" },
-    ".cm-lp-folded .cm-lp-fold, .cm-lp-folded .cm-lp-bullet, .cm-lp-folded .cm-lp-number": { color: "var(--cm-lp-accent,#9870ea)" },
-    ".cm-lp-ellipsis": { marginInlineStart: "8px", opacity: ".75" },
-    ".cm-lp-foldable:has(.cm-lp-heading) .cm-lp-ellipsis": { fontSize: "1.25em", fontWeight: "700", lineHeight: "1" },
-    ".cm-lp-ellipsis:hover": { opacity: "1" },
+    ".cm-lp-folded .cm-lp-bullet::after": { boxShadow: "0 0 0 4px color-mix(in srgb, currentColor 12%, transparent)" },
+    ".cm-lp-folded .cm-lp-bullet, .cm-lp-folded .cm-lp-number": { color: "var(--cm-lp-accent,#9870ea)" },
+    ".cm-lp-ellipsis": { marginInline: "7px 1px", paddingInline: "1px" },
+    ".cm-lp-fold:hover, .cm-lp-ellipsis:hover": { color: "var(--cm-lp-muted,#888)" },
   }),
 ]
+
+export function createFolding(options: FoldingOptions = {}): Extension {
+  const guard = options.revealBeforeDelete === false ? [] : Prec.highest(keymap.of(
+    ["", "Alt-", "Mod-"].flatMap(prefix => [
+      { key: prefix + "Backspace", run: revealBeforeDelete(false) },
+      { key: prefix + "Delete", run: revealBeforeDelete(true) },
+    ]),
+  ))
+  return [settings.of(options), baseFolding, guard]
+}
+
+export const folding = createFolding()

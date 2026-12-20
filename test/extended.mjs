@@ -11,7 +11,7 @@ test("Extended Live Preview in Chrome", async t => {
       import { EditorSelection, EditorState } from "@codemirror/state"
       import { extensions } from "./demo/extensions.js"
       import { setPreviewMode } from "pickaxe-md/core"
-      import { foldAll, toggleFold, unfoldAll } from "pickaxe-md/folding"
+      import { createFolding, folding, foldAll, foldLess, foldMore, toggleFold, unfoldAll } from "pickaxe-md/folding"
       import { insertCallout } from "pickaxe-md/callouts"
       import { insertTable } from "pickaxe-md/tables"
       import { undo, redo } from "@codemirror/commands"
@@ -24,7 +24,7 @@ test("Extended Live Preview in Chrome", async t => {
       window.selectRanges = (...ranges) => view.dispatch({
         selection: EditorSelection.create(ranges.map(([a, b]) => EditorSelection.range(a, b)))
       })
-      window.commands = { foldAll, toggleFold, unfoldAll, insertCallout, insertTable, undo, redo }
+      window.commands = { foldAll, foldLess, foldMore, toggleFold, unfoldAll, insertCallout, insertTable, undo, redo }
       window.mount = (doc, opts) => {
         window.view?.destroy()
         window.events = []
@@ -45,7 +45,8 @@ test("Extended Live Preview in Chrome", async t => {
           },
         }
         window.view = new EditorView({ parent: document.body, doc,
-          extensions: [extensions({}, host), EditorState.readOnly.of(!!opts.readOnly)] })
+          extensions: [extensions({}, host).map(ext => ext === folding && opts.folding
+            ? createFolding(opts.folding) : ext), EditorState.readOnly.of(!!opts.readOnly)] })
         view.focus()
       }
     ` }, bundle: true, write: false,
@@ -278,7 +279,11 @@ test("Extended Live Preview in Chrome", async t => {
     await cursor(doc.indexOf("Child body") + 3)
     await arrow("Child").click()
     const end = doc.indexOf("## Sibling") - 1
-    assert.equal(await head(), end)
+    assert.equal(await head(), doc.indexOf("Child body") + 3)
+    assert.equal(await page.evaluate(() => {
+      const selection = getSelection()
+      return view.posAtDOM(selection.anchorNode, selection.anchorOffset)
+    }), end)
     assert.equal(await row("Child").innerText(), "Child…")
     assert.equal(await row("Child body").count(), 0)
     assert.ok((await row("Sibling").boundingBox()).y - (await row("Child").boundingBox()).y < 48)
@@ -328,6 +333,65 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("indentation folds follow columns and skip blank lines, independent of list syntax", async () => {
+    const doc = "title\n\n  one\n   child\n  two\n\nend\n- item\nlazy\n\n[^a]: first\n    continuation\n\n# Heading\nbody"
+    await mount(doc)
+    const buttons = get(".cm-lp-fold")
+    assert.equal(await buttons.count(), 4)
+    assert.equal(await buttons.first().getAttribute("aria-label"), "Collapse section")
+    await buttons.first().click()
+    assert.deepEqual((await get(".cm-line").allTextContents()).slice(0, 3), ["title…", "", "end"])
+    await mode("source")
+    await get(".cm-lp-ellipsis").click()
+    assert.deepEqual(await get(".cm-line").allTextContents(), doc.split("\n"))
+    await mount(doc, { folding: { indentation: false } })
+    assert.deepEqual(await buttons.evaluateAll(els => els.map(el => el.ariaLabel)), ["Collapse heading"])
+    await mount(doc, { folding: { headings: false } })
+    assert.equal(await buttons.count(), 3)
+    await mount("1. item\n  1. nested\n  2. next\n2. last")
+    assert.equal(await buttons.count(), 1)
+    await buttons.click()
+    assert.equal(await get(".cm-line").count(), 2)
+  })
+
+  await t.test("folding preserves reversed selections and moves through nested levels", async () => {
+    const doc = "Before\n\n# Top\n\nFirst\n\n## Sub\n\nBody\n\n# Next\n\nLast"
+    const pos = () => page.evaluate(() => {
+      const { anchor, head } = view.state.selection.main
+      return [anchor, head]
+    })
+    await mount(doc)
+    const first = get(".cm-lp-fold").first()
+    await page.evaluate(() => selectRanges([20, 14]))
+    await first.click()
+    assert.deepEqual(await pos(), [20, 14])
+    await first.click()
+    assert.deepEqual(await pos(), [20, 14])
+    await first.click()
+    await key.press("Shift+ArrowRight")
+    assert.deepEqual(await pos(), [20, 35])
+    await key.press("Shift+ArrowLeft")
+    assert.deepEqual(await pos(), [20, 13])
+    await run("unfoldAll")
+    await cursor(doc.indexOf("Body"))
+    assert.equal(await run("toggleFold"), false)
+    for (const [command, label] of [["foldMore", "Sub…"], ["foldMore", "Top…"], ["foldLess", "Sub…"]]) {
+      assert.ok(await run(command))
+      assert.equal(await get(".cm-lp-folded").innerText(), label)
+    }
+    assert.ok(await run("foldLess"))
+    assert.equal(await get(".cm-lp-folded").count(), 0)
+    assert.equal(await head(), doc.indexOf("Body"))
+    assert.equal(await read(), doc)
+    await mount(doc, { folding: { revealBeforeDelete: false } })
+    await cursor(doc.indexOf("First") - 2)
+    await first.click()
+    await key.press("Delete")
+    assert.equal(await read(), "Before\n\n# Top\n# Next\n\nLast")
+    assert.ok(await run("undo"))
+    assert.equal(await read(), doc)
+  })
+
   await t.test("edits around a fold never silently delete hidden text", async () => {
     const doc = "Start\n\n# Parent\nbody\n\n## Child\ntext\n\n# Next\nend"
     const arrow = get(".cm-lp-fold").first()
@@ -349,13 +413,15 @@ test("Extended Live Preview in Chrome", async t => {
     await cursor(doc.indexOf("body") + 1)
     await arrow.click()
     await key.press("Enter")
-    assert.equal(await read(), doc.replace("# Next", "\n# Next"))
+    assert.equal(await read(), doc.replace("body", "b\nody"))
     assert.equal(await arrow.getAttribute("aria-expanded"), "true")
     await run("undo")
     assert.equal(await read(), doc)
     await cursor(doc.indexOf("# Parent"))
     await arrow.click()
     await key.press("Delete")
+    // Editing a prefix can leave a mapped fold on an ordinary text line.
+    await get(".cm-lp-ellipsis").click()
     assert.equal(await get(".cm-lp-ellipsis").count(), 0)
     assert.match(await get(".cm-content").innerText(), /body/)
   })

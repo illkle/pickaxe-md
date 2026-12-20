@@ -310,7 +310,7 @@ test("modifier clicks delegate tag searches and allowed external destinations to
 })
 
 test("display options, list guides at each parent depth, and disabling defaults", t => {
-  const doc = "top\n- parent\n  - item\n    - child"
+  const doc = "top\n- parent\n    - item\n        - child"
   const view = preset(t, doc, { tabSize: 2, lineNumbers: true, spellcheck: true, direction: "rtl", readableLineLength: 65 })
   assert.equal(view.state.tabSize, 2)
   assert.equal(view.contentDOM.dir, "rtl")
@@ -318,7 +318,12 @@ test("display options, list guides at each parent depth, and disabling defaults"
   assert.ok(view.dom.querySelector(".cm-lineNumbers"))
   assert.equal(view.contentDOM.querySelectorAll(".cm-lp-guides").length, 2)
   const last = view.contentDOM.querySelector(".cm-line:last-child")
-  assert.equal(last.style.getPropertyValue("--cm-lp-guides").match(/linear-gradient/g).length, 2)
+  assert.equal(last.querySelectorAll(".cm-lp-indent").length, 2)
+  view.dispatch({ selection: { anchor: doc.indexOf("item") } })
+  assert.equal(last.querySelector(".cm-lp-indent-active").textContent, "    ")
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-indent-active").length, 1)
+  view.dispatch({ selection: { anchor: doc.indexOf("parent") } })
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-indent-active").length, 2)
   const bare = preset(t, doc, { indentationGuides: false, shortcuts: false, multipleCursors: false, autoPair: false })
   assert.equal(bare.contentDOM.querySelector(".cm-lp-guides"), null)
   assert.equal(bare.state.facet(EditorState.allowMultipleSelections), false)

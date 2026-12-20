@@ -20,6 +20,7 @@ for (const feature of [null, ...modules, "core"]) {
     })
     const expected = ["dist/index.js", "<stdin>"]
     if (feature === "core") expected.push("dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
+    if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
     if (["lists","core"].includes(feature)) expected.push("dist/list-editing.js")
     if (["inline","links","blocks","lists","core"].includes(feature)) expected.push("dist/markers.js")
     if (["inline","editor","core"].includes(feature)) expected.push("dist/colors.js")
@@ -41,6 +42,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["footnotes","internal","picker","callouts","html","tables","images"].includes(name)) allowed.add("dist/markers.js")
     if (["picker","tables"].includes(name)) allowed.add("dist/menu.js")
     if (name === "picker") allowed.add("dist/colors.js")
+    if (name === "folding") allowed.add("dist/indent.js")
     if (name === "html") allowed.add("dist/paste.js")
     if (name === "tables") {
       for (const helper of ["inline-editor", "paste", "syntax", "format", "colors", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])

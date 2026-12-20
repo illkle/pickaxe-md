@@ -194,9 +194,9 @@ test("Chrome editing interactions", async t => {
   await key.up("Alt")
   await key.up("Shift")
   assert.equal(await cursors(), 3)
-  await mount("- parent\n  - " + "wrapped text ".repeat(10), { readableLineLength: 25 })
+  await mount("- parent\n    - " + "wrapped text ".repeat(10), { readableLineLength: 25 })
   const heights = await page.locator(".cm-lp-guides").evaluate(line => [
-    line.offsetHeight, parseFloat(getComputedStyle(line, "::before").height), parseFloat(getComputedStyle(line).lineHeight),
+    line.offsetHeight, parseFloat(getComputedStyle(line.querySelector(".cm-lp-indent"), "::before").height), parseFloat(getComputedStyle(line).lineHeight),
   ])
   assert.ok(heights[0] > heights[2] * 2)
   assert.ok(Math.abs(heights[0] - heights[1]) < 1)

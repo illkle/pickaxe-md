@@ -1,9 +1,9 @@
 import { formatInline } from "./format.js"
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap, simplifySelection } from "@codemirror/commands"
-import { syntaxTree } from "@codemirror/language"
-import { countColumn, EditorSelection, EditorState, type Extension, type Range } from "@codemirror/state"
-import { Decoration, Direction, EditorView, keymap, layer, lineNumbers, RectangleMarker, rectangularSelection, ViewPlugin, type ViewUpdate } from "@codemirror/view"
+import { indentParts } from "./indent.js"
+import { EditorSelection, EditorState, type Extension, type Range } from "@codemirror/state"
+import { Decoration, EditorView, keymap, layer, lineNumbers, RectangleMarker, rectangularSelection, ViewPlugin, type ViewUpdate } from "@codemirror/view"
 
 export interface EditorOptions {
   lineNumbers?: boolean
@@ -100,51 +100,55 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
   return true
 })
 
+const interval = Decoration.mark({ class: "cm-lp-indent" })
+const activeInterval = Decoration.mark({ class: "cm-lp-indent cm-lp-indent-active" })
+const guided = Decoration.line({ class: "cm-lp-guides" })
+
 function guides(view: EditorView) {
   const { state } = view
-  const tree = syntaxTree(state)
   const ranges: Range<Decoration>[] = []
-  let last = 0
+  const current = state.doc.lineAt(state.selection.main.from)
+  const depth = indentParts(current.text).depth
+  let last = 0, active = true
   for (const { from, to } of view.visibleRanges) {
     const end = state.doc.lineAt(to).number
     for (let i = Math.max(last + 1, state.doc.lineAt(from).number); i <= end; i++) {
-      const line = state.doc.line(i)
-      const indent = line.text.search(/\S/)
-      if (indent < 1) continue
-      const backgrounds: string[] = []
-      const edge = view.textDirection === Direction.RTL ? "right" : "left"
-      for (let n = tree.resolveInner(line.from + indent, 1).parent; n; n = n.parent) {
-        if (n.name !== "ListItem" || n.from >= line.from) continue
-        const parent = state.doc.lineAt(n.from)
-        const column = countColumn(parent.text.slice(0, n.from - parent.from), state.tabSize)
-        backgrounds.push(`linear-gradient(#8884,#8884) ${edge} calc(${column}ch + var(--cm-lp-guide-offset, .5ch)) top / 1px 100% no-repeat`)
-      }
-      if (backgrounds.length) {
-        ranges.push(Decoration.line({ attributes: {
-          class: "cm-lp-guides", style: "--cm-lp-guides:" + backgrounds.join(","),
-        } }).range(line.from))
+      const row = state.doc.line(i)
+      const start = /^(?:> ?)+/.exec(row.text)?.[0].length ?? 0
+      const { full, depth: count } = indentParts(row.text.slice(start))
+      if (i > current.number && count <= depth && row.text.trim()) active = false
+      if (!count) continue
+      ranges.push(guided.range(row.from))
+      const pos = row.from + start
+      for (let offset = 0, n = 0; offset < full.length; n++) {
+        const step = full[offset] === "\t" ? 1 : 4
+        const mark = active && i > current.number && n === depth ? activeInterval : interval
+        ranges.push(mark.range(pos + offset, pos + offset + step))
+        offset += step
       }
     }
     last = end
   }
-  return Decoration.set(ranges)
+  return Decoration.set(ranges, true)
 }
 
-const indentationGuides = [
+export const indentationGuides = [
   EditorView.baseTheme({
+    ".cm-content": { "--cm-lp-group": "var(--cm-lp-tab, 2.25em)" },
     ".cm-line.cm-lp-guides": { position: "relative" },
-    ".cm-lp-guides::before": {
-      content: '""', position: "absolute", inset: "0 6px", pointerEvents: "none",
-      background: "var(--cm-lp-guides)",
+    ".cm-lp-indent": { display: "inline-block", width: "var(--cm-lp-group)", textIndent: "0", whiteSpace: "pre" },
+    ".cm-lp-code-line .cm-lp-indent": { width: "4ch" },
+    ".cm-lp-indent::before": {
+      content: '""', position: "absolute", insetBlock: "0", marginInlineStart: ".85em", pointerEvents: "none",
+      borderInlineEnd: "1px solid light-dark(#0002, #ffffff1f)",
     },
+    ".cm-lp-indent-active::before": { borderColor: "light-dark(#0004, #ffffff4d)" },
   }),
   ViewPlugin.define(view => ({
     decorations: guides(view),
     update(update) {
-      if (update.docChanged || update.viewportChanged || update.geometryChanged ||
-          syntaxTree(update.startState) !== syntaxTree(update.state)) {
+      if (update.docChanged || update.viewportChanged || update.selectionSet)
         this.decorations = guides(update.view)
-      }
     },
   }), { decorations: value => value.decorations }),
 ]

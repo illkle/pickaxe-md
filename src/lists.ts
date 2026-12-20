@@ -1,15 +1,18 @@
 import { inside, linePrefix } from "./list-editing.js"
 import type { EditorState, Line } from "@codemirror/state"
 import type { Command, KeyBinding } from "@codemirror/view"
-import { countColumn, EditorSelection } from "@codemirror/state"
+import { indentWidth, markerWidth } from "./indent.js"
+import { EditorSelection } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
 
 class Bullet extends WidgetType {
+  constructor(readonly plus: boolean) { super() }
+  eq(other: Bullet) { return this.plus === other.plus }
   toDOM(view: EditorView) {
     const bullet = view.dom.ownerDocument.createElement("span")
-    bullet.className = "cm-lp-bullet"
+    bullet.className = this.plus ? "cm-lp-bullet cm-lp-bullet-plus" : "cm-lp-bullet"
     bullet.textContent = "•"
     return bullet
   }
@@ -19,7 +22,8 @@ class Bullet extends WidgetType {
   }
 }
 
-const bullet = Decoration.replace({ widget: new Bullet() })
+const bullet = Decoration.replace({ widget: new Bullet(false) })
+const plus = Decoration.replace({ widget: new Bullet(true) })
 const number = Decoration.mark({ class: "cm-lp-number" })
 const hidden = Decoration.replace({ previewPrefix: true })
 
@@ -28,8 +32,12 @@ export const lists: PreviewFeature = {
   theme: EditorView.baseTheme({
     ".cm-lp-bullet, .cm-lp-number": { color: "var(--cm-lp-muted, #888)" },
     ".cm-lp-list-mark, .cm-lp-bullet, .cm-lp-number": { marginInlineStart: ".75em", fontVariantNumeric: "tabular-nums" },
-    ".cm-lp-bullet": { display: "inline-block", width: ".45em", textAlign: "center", textIndent: "0", lineHeight: "1" },
-    ".cm-lp-list-line": { paddingBlock: "1px" },
+    ".cm-lp-bullet": { display: "inline-block", position: "relative", width: ".45em",
+      textAlign: "center", textIndent: "0", lineHeight: "1", WebkitTextFillColor: "transparent" },
+    ".cm-lp-bullet-plus": { width: ".61em" },
+    ".cm-lp-bullet::after": { content: '""', position: "absolute", inset: "0", margin: "auto",
+      width: ".31em", height: ".31em", borderRadius: "50%", backgroundColor: "currentColor" },
+    ".cm-lp-list-line": { paddingBlock: ".075em" },
     ".cm-line.cm-lp-hanging:not(.cm-lp-quote-row)": {
       paddingInlineStart: "calc(6px + var(--cm-lp-hang))", textIndent: "calc(-1 * var(--cm-lp-hang))",
     },
@@ -41,21 +49,16 @@ export const lists: PreviewFeature = {
     if (ref.to >= line.to) return
     ranges.push(Decoration.line({ class: "cm-lp-list-line" }).range(line.from))
     const prefix = line.text.slice(0, ref.from - line.from)
-    if (prefix && !prefix.trim()) {
-      ranges.push(Decoration.mark({ class: "cm-lp-indent" }).range(line.from, ref.from))
-    }
     const next = marker.nextSibling
     const task = next?.name === "Task" && next.from <= line.to
     const end = task ? next.firstChild?.to ?? ref.to : ref.to
     const active = previewSelection(state).ranges.some(r => r.from <= end && r.to >= ref.from)
     const ordered = marker.parent?.parent?.name === "OrderedList"
     if (!prefix.trim()) {
-      const indent = countColumn(prefix, state.tabSize)
-      const markerWidth = ordered ? (ref.to - ref.from - 1) + "ch + 1.28em" : task && !active ? "0px" : "1.46em"
-      const width = markerWidth + (task ? active ? " + 2.07em" : " + 1.93em" : "")
+      const width = markerWidth(state.doc.sliceString(ref.from, ref.to), task, false, active)
       ranges.push(Decoration.line({ attributes: {
         class: "cm-lp-hanging",
-        style: `--cm-lp-hang:calc(${indent} * var(--cm-lp-space, 1ch) + ${width})`,
+        style: `--cm-lp-hang:calc(${indentWidth(prefix)} + ${width})`,
       } }).range(line.from))
     }
     if (active) {
@@ -70,7 +73,7 @@ export const lists: PreviewFeature = {
     if (task) {
       ranges.push(hidden.range(ref.from, next.from))
     } else {
-      ranges.push(bullet.range(ref.from, ref.to))
+      ranges.push((line.text[ref.from - line.from] === "+" ? plus : bullet).range(ref.from, ref.to))
     }
   },
 }
@@ -140,7 +143,12 @@ function home(extend: boolean): Command {
       const textStart = line.from + linePrefix(line.text).size
       const start = view.moveToLineBoundary(range, false, true).head
       let head = start
-      if (textStart > line.from && start <= textStart) {
+      if (start < line.from) {
+        // A collapsed section can retain the cursor in a hidden source
+        // line. Home targets the beginning of the visible line above it.
+        head = view.lineBlockAt(range.head).from
+        adjusted = true
+      } else if (textStart > line.from && start <= textStart) {
         head = range.head > textStart ? textStart : line.from
         adjusted = true
       }

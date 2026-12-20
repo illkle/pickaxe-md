@@ -10,7 +10,6 @@ export function appearance(mode: Appearance) {
       "&": {
         colorScheme: mode === "auto" ? "light dark" : mode,
         color: "light-dark(#222, #dadada)", backgroundColor: "light-dark(#fff, #1c1c1c)",
-        "--cm-lp-space": ".565em", "--cm-lp-guide-offset": "0.95em",
         "--cm-lp-muted": "light-dark(#5c5c5c, #b3b3b3)",
         "--cm-lp-faint": "light-dark(#ababab, #666)",
         "--cm-lp-border": "light-dark(#e4e4e4, #333)",
@@ -32,7 +31,6 @@ export function appearance(mode: Appearance) {
       ".cm-content .cm-lp-bullet::selection": { backgroundColor: "transparent" },
       ".cm-lp-mark": { color: "var(--cm-lp-faint)" },
       ".cm-lp-comment": { color: "var(--cm-lp-muted)", opacity: "1" },
-      ".cm-lp-indent, .cm-lp-guides::before": { fontFamily: "ui-monospace, monospace", fontSize: "0.94em", lineHeight: "1" },
       ".cm-lp-link-icon::after": {
         content: '"↗"', fontSize: "0.78em", color: "var(--cm-lp-muted)", marginInlineStart: "0.12em",
         verticalAlign: "0.12em", display: "inline-block",

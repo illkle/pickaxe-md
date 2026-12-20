@@ -8,21 +8,23 @@ const trailing = Decoration.replace({ previewHeading: true, trailing: true })
 export const headings: PreviewFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
+    ".cm-line:has(.cm-lp-h2)": { lineHeight: "1" },
     ".cm-lp-heading-line": { paddingBlockStart: "var(--cm-lp-heading-gap, 1em)" },
     ".cm-line:has(.cm-lp-heading) + .cm-line:has(> br:only-child) + .cm-lp-heading-line": { "--cm-lp-heading-gap": "0px" },
-    ".cm-lp-h1": { fontSize: "1.618em", fontWeight: "700", lineHeight: "1.2", letterSpacing: "-.015em" },
-    ".cm-lp-h2": { fontSize: "1.462em", fontWeight: "680", lineHeight: "1.2", letterSpacing: "-.011em" },
-    ".cm-lp-h3": { fontSize: "1.318em", fontWeight: "660", lineHeight: "1.3", letterSpacing: "-.008em" },
-    ".cm-lp-h4": { fontSize: "1.188em", fontWeight: "640", lineHeight: "1.4", letterSpacing: "-.005em" },
-    ".cm-lp-h5": { fontSize: "1.076em", fontWeight: "620", lineHeight: "1.5", letterSpacing: "-.002em" },
-    ".cm-lp-h6": { fontSize: "1em", fontWeight: "600", lineHeight: "1.5" },
+    ".cm-lp-h1, .cm-lp-foldable:has(.cm-lp-h1) .cm-lp-ellipsis": { fontSize: "1.618em", fontWeight: "700", lineHeight: "1.2", letterSpacing: "-.015em" },
+    ".cm-lp-h2, .cm-lp-foldable:has(.cm-lp-h2) .cm-lp-ellipsis": { fontSize: "1.462em", fontWeight: "680", lineHeight: "1.2", letterSpacing: "-.011em" },
+    ".cm-lp-h3, .cm-lp-foldable:has(.cm-lp-h3) .cm-lp-ellipsis": { fontSize: "1.318em", fontWeight: "660", lineHeight: "1.3", letterSpacing: "-.008em" },
+    ".cm-lp-h4, .cm-lp-foldable:has(.cm-lp-h4) .cm-lp-ellipsis": { fontSize: "1.188em", fontWeight: "640", lineHeight: "1.4", letterSpacing: "-.005em" },
+    ".cm-lp-h5, .cm-lp-foldable:has(.cm-lp-h5) .cm-lp-ellipsis": { fontSize: "1.076em", fontWeight: "620", lineHeight: "1.5", letterSpacing: "-.002em" },
+    ".cm-lp-h6, .cm-lp-foldable:has(.cm-lp-h6) .cm-lp-ellipsis": { fontSize: "1em", fontWeight: "600", lineHeight: "1.5" },
   }),
   decorate(ref, state, ranges) {
     const match = /^(ATX|Setext)Heading([1-6])$/.exec(ref.name)
     if (!match) return
     const line = state.doc.lineAt(ref.from)
-    const active = previewMode(state) === "source" || previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
-    if (line.number > 1) ranges.push(Decoration.line({ class: "cm-lp-heading-line" }).range(line.from))
+    const source = previewMode(state) === "source"
+    const active = source || previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
+    if (!source) ranges.push(Decoration.line({ class: "cm-lp-heading-line" }).range(line.from))
     const opening = ref.node.getChild("HeaderMark")
     if (!opening) return
     const title = Decoration.mark({ class: "cm-lp-heading cm-lp-h" + match[2] })
