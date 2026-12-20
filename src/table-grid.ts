@@ -31,6 +31,7 @@ export class TableGrid {
   private cancelDrag?: () => void
   private closeMenu?: () => void
   private ignoreClick = false
+  private restoring = false
   private refreshTools?: (pos: Cell) => void
   private readonly previews = new Map<HTMLTableCellElement, AbortController>()
   private readonly lifetime: AbortController
@@ -132,7 +133,7 @@ export class TableGrid {
   }
 
   private sync(pos: Cell, update: ViewUpdate) {
-    if ((!update.docChanged && !update.selectionSet) || this.editing?.editor !== update.view || !this.live()) return
+    if (this.restoring || (!update.docChanged && !update.selectionSet) || this.editing?.editor !== update.view || !this.live()) return
     const { state } = update
     const before = this.view.state.doc, raw = this.raw
     if (update.docChanged) this.model.write(pos.row, pos.col, state.doc.toString())
@@ -407,11 +408,17 @@ export class TableGrid {
   private leave(before: boolean) {
     const { state } = this.view
     const number = state.doc.lineAt(before ? this.from : this.to).number + (before ? -1 : 1)
-    // Keep motion non-mutating at a document boundary.
-    const anchor = number < 1 ? 0 : number > state.doc.lines ? state.doc.length : state.doc.line(number).from
+    if (number < 1) return
     this.deselect()
     this.stopEditing()
-    this.view.dispatch({ selection: { anchor }, scrollIntoView: true })
+    if (number > state.doc.lines) {
+      // The note ends at the grid. Create a place to type below it.
+      this.view.dispatch({ changes: { from: state.doc.length, insert: Text.of(["", ""]) },
+        selection: { anchor: state.doc.length + 1 }, scrollIntoView: true,
+        annotations: isolateHistory.of("full"), userEvent: "input.table" })
+    } else {
+      this.view.dispatch({ selection: { anchor: state.doc.line(number).from }, scrollIntoView: true })
+    }
     this.view.focus()
   }
 
@@ -513,33 +520,30 @@ export class TableGrid {
   }
 
   // Restore a parent selection after a history step, a search or a mode switch.
-  followSelection() {
-    const sel = this.view.state.selection.main
-    if (!this.live() || sel.from < this.from || sel.to > this.to || this.view.state.selection.ranges.length !== 1) return false
-    const first = this.view.state.doc.lineAt(this.from).number
-    const line = this.view.state.doc.lineAt(sel.head).number - first
-    const row = Math.max(0, line - 1)
-    if (!this.model.rows[row]) return false
-    for (let col = 0; col < this.model.width; col++) {
-      const cell = { row, col }
-      const start = this.from + this.model.offset(cell, 0)
-      const text = cellText(this.text(cell))
-      if (sel.from < start || sel.to > this.from + this.model.offset(cell, text.length)) continue
-      const offset = (target: number) => {
-        let low = 0, high = text.length
-        while (low < high) {
-          const mid = (low + high) >> 1
-          if (this.from + this.model.offset(cell, mid) < target) low = mid + 1
-          else high = mid
-        }
-        return low
-      }
-      const anchor = offset(sel.anchor), head = offset(sel.head)
-      this.enter(cell, anchor)
-      if (anchor !== head) this.editing?.editor.dispatch({ selection: { anchor, head } })
+  followSelection(backwards = false) {
+    const { state } = this.view, { main } = state.selection
+    if (!this.live() || main.from < this.from || main.to > this.to || state.selection.ranges.length !== 1) return false
+    const line = state.doc.lineAt(main.head)
+    if (main.from < line.from) return false
+    const index = line.number - state.doc.lineAt(this.from).number
+    const target = this.model.locate(index, main.anchor - line.from, main.head - line.from)
+    if (!target) {
+      // A pipe or alignment rule has no editable text. Enter from the
+      // near side just as for an arrow across the rendered block.
+      if (!main.empty) return false
+      this.enter({ row: backwards ? this.rowCount - 1 : 0, col: 0 }, backwards ? "lastLine" : 0)
       return true
     }
-    return false
+    // Preserve the original Markdown offsets even inside cell padding,
+    // a backslash escape, or <br> until the user actually moves the caret.
+    this.restoring = true
+    try {
+      this.enter(target.pos, null)
+      this.editing?.editor.dispatch({ selection: { anchor: target.anchor, head: target.head } })
+    } finally {
+      this.restoring = false
+    }
+    return true
   }
 
   // Read offsets in the rendered label before revealing its delimiters.

@@ -464,6 +464,83 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), raw)
   })
 
+  await t.test("a Source range in one cell restores its direction through pipes, padding and breaks", async () => {
+    const doc = "intro\n\n| A | B |\n| --- | --- |\n| [[n\\|X]]<br>cd | two |\n\nend"
+    const start = doc.indexOf("[[")
+    const positions = [[-1,0],[0,0],[1,1],[2,2],[3,3],[4,3],[5,4],[6,5],[7,6],
+      [8,7],[9,7],[10,7],[11,7],[12,8],[13,9],[14,10],[15,10]]
+    await mount("", doc)
+    for (const [pos, offset] of positions) {
+      await page.evaluate(() => mode("source"))
+      await select(start + pos)
+      await page.evaluate(() => mode("live"))
+      assert.deepEqual(await current(), [1,0,"[[n|X]]\ncd",offset,offset,true], String(pos))
+      assert.equal(await page.evaluate(() => parentSelection().head), start + pos)
+    }
+    await select(start + 14, start + 5)
+    assert.deepEqual(await current(), [1,0,"[[n|X]]\ncd",10,4,true])
+    await select(start + 5, start + 17)
+    assert.equal(await current(), null)
+    assert.equal(await page.evaluate(() => parentSelection().anchor), start + 5)
+    assert.equal(await page.evaluate(() => parentSelection().head), start + 17)
+    await select(doc.indexOf("---"))
+    assert.deepEqual(await current(), [1,0,"[[n|X]]\ncd",8,8,true])
+    await select(0)
+    await select(doc.indexOf("---"))
+    assert.deepEqual(await current(), [0,0,"A",0,0,true])
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("selection does not jump into a header when typing the separator", async () => {
+    const header = "intro\n\n| one | two |\n"
+    await mount("", header)
+    await select(header.length)
+    await page.keyboard.type("| --- | --- |")
+    assert.equal(await read(), header + "| --- | --- |")
+    assert.equal(await current(), null)
+    await press("Enter")
+    assert.equal(await read(), header + "| --- | --- |\n")
+    await page.keyboard.type("|")
+    assert.deepEqual(await current(), [1,0,"",0,0,true])
+    await page.keyboard.type("abc")
+    assert.equal(await cell(0,0).textContent(), "one")
+    assert.deepEqual(await current(), [1,0,"abc",3,3,true])
+  })
+
+  await t.test("Backspace below a grid selects it first and one undo restores all Markdown", async () => {
+    const start = original.indexOf("|"), after = original.indexOf("\n\nAfter") + 1
+    for (const [pos, key] of [[start-2, "Delete"], [start-1, "Delete"], [start-1, "Backspace"]]) {
+      await mount()
+      await select(pos)
+      await press(key)
+      assert.equal(await read(), original)
+      assert.equal(await page.evaluate(() => parentSelection().head), key === "Delete" ? pos : pos - 1)
+    }
+    await mount()
+    await select(after)
+    await press("Backspace")
+    assert.deepEqual(await page.evaluate(() => [parentSelection().anchor, parentSelection().head]), [after, start])
+    assert.equal(await get(".cm-lp-table-selected").count(), 1)
+    assert.equal(await read(), original)
+    await press("Backspace")
+    assert.equal(await read(), original.slice(0,start) + original.slice(after))
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), original)
+    assert.equal(await get("tr").count(), 3)
+  })
+
+  await t.test("an arrow down from the final row creates an undoable line at EOF", async () => {
+    const doc = original.slice(0, original.lastIndexOf("|") + 1)
+    await mount("", doc)
+    await cell(2,1).click()
+    await press("ArrowDown")
+    assert.equal(await current(), null)
+    assert.equal(await read(), doc + "\n")
+    assert.equal(await page.evaluate(() => parentSelection().head), doc.length + 1)
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), doc)
+  })
+
   await t.test("page and document shortcuts leave the cell and extend from its Markdown position", async () => {
     const mac = process.platform === "darwin"
     const up = ["ControlOrMeta+Home", "PageUp", ...mac ? ["Meta+ArrowUp", "Control+ArrowUp"] : []]

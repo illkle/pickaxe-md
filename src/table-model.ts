@@ -43,6 +43,25 @@ export function cellText(raw: string) {
   return raw.trim().replace(/\\\|/g, "|").replace(/<br\s*\/?>/gi, "\n")
 }
 
+// An escaped pipe and an HTML line break each occupy one position in
+// the cell document. A source caret inside either stays before it.
+function cellStep(text: string, index: number) {
+  if (text.startsWith("\\|", index)) return 2
+  if (text[index] === "<") return /^<br\s*\/?>/i.exec(text.slice(index))?.[0].length ?? 1
+  return 1
+}
+
+function cellOffset(raw: string, offset: number) {
+  const text = raw.trim()
+  const end = Math.min(text.length, offset - (raw.length - raw.trimStart().length))
+  let position = 0
+  for (let i = 0; i < end;) {
+    i += cellStep(text, i)
+    if (i <= end) position++
+  }
+  return position
+}
+
 function delimiter(align: Alignment) {
   return align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---"
 }
@@ -209,15 +228,25 @@ export function tableModel(raw: string) {
     const padding = raw.length - raw.trimStart().length
     const text = raw.slice(padding)
     let i = 0
-    while (at-- > 0 && i < text.length) {
-      if (text.startsWith("\\|", i)) i += 2
-      else if (text[i] === "<") i += /^<br\s*\/?>/i.exec(text.slice(i))?.[0].length ?? 1
-      else i++
-    }
+    while (at-- > 0 && i < text.length) i += cellStep(text, i)
     return start + padding + i
+  }
+  // Map both endpoints together. A range crossing a delimiter belongs
+  // to the note and must never be reduced to the contents of one cell.
+  function locate(lineIndex: number, anchor: number, head: number) {
+    if (lineIndex === 1) return
+    const row = lineIndex ? lineIndex - 1 : 0
+    const line = rows[row]
+    if (!line) return
+    let at = line.before.length
+    for (const [col, raw] of line.values.entries()) {
+      if (Math.min(anchor, head) >= at && Math.max(anchor, head) <= at + raw.length)
+        return { pos: { row, col }, anchor: cellOffset(raw, anchor - at), head: cellOffset(raw, head - at) }
+      at += raw.length + 1
+    }
   }
   function serialize() { return rows.length && width() ? lines().map(stringify).join("\n") : "" }
   return { rows, get width() { return width() }, getAlignment, alignment: (c: number) => getAlignment(c) ?? "left",
-    write, edit, move, remove, read, paste, offset, serialize }
+    write, edit, move, remove, read, paste, offset, locate, serialize }
 }
 export type TableModel = ReturnType<typeof tableModel>

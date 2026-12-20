@@ -55,6 +55,72 @@ const sourceTable = StateField.define<{ from: number, to: number } | null>({
   },
 })
 
+// A search result, Source mode switch or word movement can place the
+// parent selection in a cell without an arrow key or click on the grid.
+// Focus the nested editor after CM finishes applying the parent update.
+const follow = EditorView.updateListener.of(update => {
+  const { view, state, startState } = update
+  if (!update.selectionSet && !update.focusChanged && !update.transactions.some(tr => tr.effects.some(e => e.is(setPreviewMode)))) return
+  if (!view.hasFocus || state.readOnly || view.composing || previewMode(state) !== "live" ||
+      state.selection.ranges.length !== 1) return
+  const { main } = state.selection
+  const row = state.doc.lineAt(main.head)
+  if (main.from < row.from || !row.text.includes("|")) return
+  const grid = visibleGrids(view).find(g => main.from >= g.from && main.to <= g.to)
+  if (!grid) return
+  // Finishing a separator must not redirect the next typed character to
+  // the first header. The parent still owns the line ending and Enter.
+  if (update.docChanged && update.transactions.some(tr => tr.isUserEvent("input")) &&
+      (grid.rowCount === 1 && main.head === grid.to || main.head === grid.from)) return
+  const backwards = startState.selection.main.head > main.head
+  queueMicrotask(() => {
+    if (view.hasFocus && !view.composing && state.doc === view.state.doc && state.selection === view.state.selection)
+      grid.followSelection(backwards)
+  })
+})
+
+// A table needs a boundary above it. Deleting the only separator would
+// turn its rows into prose. Backspace below the table first selects the
+// block so that a second press can remove it in one undoable edit.
+const boundaries = Prec.highest(EditorView.domEventHandlers({
+  beforeinput(event, view) {
+    // At the end of a new table the browser can anchor the native caret
+    // in the *preceding* paragraph. Keep typing at the Markdown offset,
+    // including the next column of a partially typed separator.
+    if (event.inputType !== "insertText" || !event.data || event.isComposing || view.composing) return false
+    const { state } = view, { main, ranges } = state.selection
+    if (state.readOnly || ranges.length !== 1 || !main.empty) return false
+    const row = state.doc.lineAt(main.head)
+    if (row.to !== main.head || !row.text.includes("|")) return false
+    if (!visibleGrids(view).some(g => g.to === main.head)) return false
+    view.dispatch(state.replaceSelection(event.data), { userEvent: "input.type", scrollIntoView: true })
+    return true
+  },
+  keydown(event, view) {
+    if (event.key !== "Backspace" && event.key !== "Delete") return false
+    const { state } = view, { main, ranges } = state.selection
+    if (state.readOnly || view.composing || event.isComposing || ranges.length !== 1 || !main.empty) return false
+    const backward = event.key === "Backspace"
+    const line = state.doc.lineAt(main.head)
+    if (main.head !== (backward ? line.from : line.to)) return false
+    const grids = visibleGrids(view)
+    if (backward) {
+      const above = grids.find(g => g.to + 1 === main.head)
+      if (above) {
+        view.dispatch({ selection: { anchor: main.head, head: above.from }, userEvent: "select", scrollIntoView: true })
+        return true
+      }
+    }
+    const before = grids.some(g => g.from === line.to + 1)
+    if (line.length === 0 && before && line.number > 1 && state.doc.line(line.number - 1).length) {
+      if (backward)
+        view.dispatch({ selection: { anchor: main.head - 1 }, userEvent: "select", scrollIntoView: true })
+      return true
+    }
+    return !backward && !!line.length && (before || grids.some(g => g.from === line.to + 2))
+  },
+}))
+
 const navigation = Prec.high(EditorView.domEventHandlers({
   keydown(event, view) {
     const { state } = view
@@ -168,7 +234,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0])
     ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
   })
-  return { syntax: tableSyntax, source: true, theme: [sourceTable, display, navigation, theme, cellTheme, menuTheme,
+  return { syntax: tableSyntax, source: true, theme: [sourceTable, display, follow, boundaries, navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
     decorate(node, state, ranges) {
       if (previewMode(state) !== "source") return
