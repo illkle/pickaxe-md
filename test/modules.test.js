@@ -36,8 +36,8 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       external: ["@codemirror/*", "@lezer/*", "dompurify", "turndown"],
     })
     const allowed = new Set(["<stdin>", "dist/index.js", "dist/" + name + ".js"])
-    if (["html","callouts","tables"].includes(name)) allowed.add("dist/preview-blocks.js")
-    if (["footnotes","internal","picker","callouts","html","tables"].includes(name)) allowed.add("dist/markers.js")
+    if (["html","callouts","tables","images"].includes(name)) allowed.add("dist/preview-blocks.js")
+    if (["footnotes","internal","picker","callouts","html","tables","images"].includes(name)) allowed.add("dist/markers.js")
     if (["picker","tables"].includes(name)) allowed.add("dist/menu.js")
     if (name === "picker") allowed.add("dist/colors.js")
     if (name === "html") allowed.add("dist/paste.js")

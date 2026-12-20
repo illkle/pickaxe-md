@@ -6,7 +6,8 @@ import { previewMode } from "./index.js"
 import { renderedLine } from "./markers.js"
 
 // Multi-line replacements must be direct decorations so CM can compute its viewport.
-export function previewBlocks(type: string, render: (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[]) => void) {
+export function previewBlocks(type: string | readonly string[], render: (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[]) => void) {
+  const types = new Set(typeof type === "string" ? [type] : type)
   const cache = new WeakMap<Tree, SyntaxNode[]>()
   function build(state: EditorState) {
     if (previewMode(state) === "source") return { decorations: Decoration.none, wrappers: BlockWrapper.set([]) }
@@ -17,7 +18,7 @@ export function previewBlocks(type: string, render: (node: SyntaxNode, state: Ed
     if (!nodes) {
       const found: SyntaxNode[] = []
       tree.iterate({ enter(n) {
-        if (n.name === type) found.push(n.node)
+        if (types.has(n.name)) found.push(n.node)
         if (n.name === "FencedCode" || n.name === "CodeBlock") return false
       } })
       cache.set(tree, nodes = found)

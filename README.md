@@ -125,7 +125,7 @@ export const extensions = [
 | `internal` | Add `internalLinks(options)`. Type `[[` for suggestions. Tab fills the path and keeps the cursor inside the brackets for a heading, block or alias. Enter accepts the suggestion. Providers can return files, heading chains or block targets. Use `displayLabel` for menu text and `label` for an alias in the document. Use `format: "markdown"` for Markdown link insertion. Click the rendered label to open the target, or use middle-click or Ctrl/Cmd-click from the source. For a local fragment the editor looks up the heading or block in the current document. |
 | `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. |
 | `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. |
-| `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. Focus the image to zoom or select its path for editing. Escape closes the enlarged view. |
+| `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. Click once or move onto the image with an arrow to select it. Press Enter to edit the path, Tab for the label or Escape to finish. Use `+`, `-`, `0` or drag the corner to resize. Space opens the gallery. |
 | `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for approved HTML blocks and paired inline elements, including `<kbd>`, `<em>` and `<mark>`. The display allowlist excludes attributes, scripts and external resources. Click a block to select the HTML source. Move the caret into an inline element to reveal it. |
 | `tables` | Add `tables` to `features` and run `insertTable(view)` to insert a grid. Click to place the caret. Tab and Shift-Tab select adjacent cells, Enter selects the cell below, and Shift-Enter inserts a break stored as `<br>`. Arrow keys cross cell boundaries. Escape keeps focus in the cell. Select a cell and use the table menu to change alignment, add, move, remove or sort rows and columns. Choose Edit Markdown to reveal the source. |
 
@@ -147,6 +147,12 @@ export const extensions = core({
 The demo indexes headings and block IDs in the local drafts. In the extended example, type `[[co`, press Tab, type `#`, then press Enter on a heading. Ctrl/Cmd-click the link to open that heading in the other note. The sample SVG is bundled locally.
 
 Tables support top-level pipe tables. Each row occupies one Markdown line. The grid displays escaped pipes as ordinary pipes while editing. Embedded files in cells show a label. Rich paste converts common inline formatting, tasks, lists, language-tagged code and simple HTML tables. It discards arbitrary styles. Unapproved or incomplete HTML stays editable as text.
+
+### Image selection and editing
+
+The editor keeps each image intact when selecting surrounding text. Another arrow moves past the selected image. Shift with an arrow selects its complete Markdown. Copy, cut and delete work on that Markdown. Reset dimensions with `0` or double-click the resize handle. Dragging commits the new width on release.
+
+Click a selected image or press Space to zoom. Left and Right cycle through loaded images in the current editor viewport. Use `+` and `-` to zoom, drag a zoomed image to pan and Escape or Space to close. The resolver receives an `AbortSignal` when a request becomes obsolete. The host chooses which URLs to allow.
 
 ### Table selection and context menus
 

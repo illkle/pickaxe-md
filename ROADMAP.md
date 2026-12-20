@@ -39,7 +39,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 3 | [Heading and block references][links] | ✅ Done | Resolve local heading chains and block IDs. Send the path, headings and block ID to the host for cross-note links. |
 | 3 | [Footnotes][syntax] | ✅ Done | Connect named and numeric references to definitions with indented continuations. Support inline notes and Ctrl/Cmd-click navigation. |
 | 3 | [Callout formatting][callouts] | ✅ Done | Render types, icons, formatted or default titles, and title-only callouts. Insert a callout around selected lines. |
-| 3 | [Images][embeds] | ✅ Done | Resolve Markdown and wiki images with optional width and height via the host. Support zoom, path selection, missing images, delayed delivery and cancellation. |
+| 3 | [Images][embeds] | ✅ Done | Resolve Markdown and wiki images with optional width and height via the host. Select pictures with the keyboard or mouse, edit a path or label, resize or reset, copy, cut and zoom. Handle missing images, delayed delivery and cancellation. |
 | 3 | [Properties display][properties] | ⚪ Not planned | Distinguish frontmatter from ordinary Markdown and support visible, hidden, and raw YAML modes. |
 | 4 | [Nested and foldable callouts][callouts] | ✅ Done | Click the title to toggle. Keep the parent background and padding around nested blocks. Click the body to select the outer Markdown. Keep independent fold states with initial + and - markers and preserve them when text moves. |
 | 4 | [Internal link suggestions][links] | ✅ Done | Query a host index for files, headings and blocks after `[[`. Use Tab to continue inside the brackets or Enter to insert a wiki or Markdown link. |
