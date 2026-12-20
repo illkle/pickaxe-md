@@ -2,6 +2,7 @@ import { keymap } from "@codemirror/view"
 import type { MarkdownExtension } from "@lezer/markdown"
 import { indentUnit } from "@codemirror/language"
 import { listPaste, pasteSupport } from "./paste.js"
+import { paragraph } from "./paragraph.js"
 import { orderedLists, pasteList } from "./list-editing.js"
 import { markdown } from "@codemirror/lang-markdown"
 import { Prec, type Extension } from "@codemirror/state"
@@ -47,7 +48,7 @@ export function core(options: CoreOptions = {}): Extension {
   const externalLinks = links(options)
   let nested: Extension | undefined
   return [
-    options.shortcuts === false ? [] : [Prec.high(keymap.of(listKeys)), indentUnit.of("\t"), orderedLists],
+    options.shortcuts === false ? [] : [Prec.high(keymap.of([...listKeys, { key: "Mod-l", run: view => paragraph(view, "taskList") }])), indentUnit.of("\t"), orderedLists],
     parser, pasteSupport, listPaste.of(pasteList),
     livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode,
       sourceFeatures: [headings, sourceText, ...extra.filter(f => f.source)] }),

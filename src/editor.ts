@@ -1,6 +1,6 @@
-import { formatInline } from "./format.js"
-import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
-import { defaultKeymap, history, historyKeymap, simplifySelection } from "@codemirror/commands"
+import { formatInline, insertLink } from "./format.js"
+import { closeBrackets, closeBracketsKeymap, insertBracket } from "@codemirror/autocomplete"
+import { defaultKeymap, deleteLine, history, historyKeymap, simplifySelection } from "@codemirror/commands"
 import { indentParts } from "./indent.js"
 import { EditorSelection, EditorState, type Extension, type Range } from "@codemirror/state"
 import { Decoration, EditorView, keymap, layer, lineNumbers, RectangleMarker, rectangularSelection, ViewPlugin, type ViewUpdate } from "@codemirror/view"
@@ -17,37 +17,6 @@ export interface EditorOptions {
   shortcuts?: boolean
 }
 
-// Only remove closers inserted by the immediately preceding input. An identical
-// run of characters in an existing document is ordinary editable Markdown.
-const freshPair = new WeakMap<EditorState, string>()
-
-function deleteFreshPair(view: EditorView) {
-  const { state } = view
-  const pair = freshPair.get(state)
-  if (!pair || state.readOnly || view.composing) return false
-  const { head } = state.selection.main
-  if (state.doc.sliceString(head - pair.length, head + pair.length) !== pair + pair) return false
-  view.dispatch({
-    changes: { from: head - pair.length, to: head + pair.length },
-    selection: { anchor: head - pair.length },
-    userEvent: "delete.backward",
-  })
-  return true
-}
-
-function toggleEmphasis(delimiter: "*" | "**") {
-  return (view: EditorView) => {
-    const { state } = view
-    if (state.readOnly) return false
-    const size = delimiter.length
-    if (freshPair.get(state) === delimiter) return deleteFreshPair(view)
-    if (!formatInline(view, size === 1 ? "italic" : "bold")) return false
-    if (state.selection.ranges.length === 1 && state.selection.main.empty &&
-        view.state.doc.length === state.doc.length + size * 2) freshPair.set(view.state, delimiter)
-    return true
-  }
-}
-
 const pairedCharacters = ["(", "[", "{", "'", '"', "*", "_", "`"]
 const autoPair = EditorState.languageData.of(() => [{ closeBrackets: { brackets: pairedCharacters } }])
 
@@ -57,12 +26,24 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
   const { state } = view
   const { main, ranges } = state.selection
   if (state.readOnly || view.compositionStarted || from !== main.from || to !== main.to || char.length !== 1) return false
+  // Passing a generated closer is a cursor move. Recording an identical
+  // replacement would merge the next typed word into the previous undo step.
+  if (")]}'\"*_`".includes(char) && ranges.every(r => r.empty && state.doc.sliceString(r.head, r.head + 1) === char)) {
+    const skip = insertBracket(state, char)
+    if (skip?.selection && skip.newDoc.eq(state.doc)) {
+      view.dispatch({ selection: skip.selection, scrollIntoView: true, userEvent: "select" })
+      return true
+    }
+  }
   const wrapOnly = "=~%$".includes(char)
   if (wrapOnly ? ranges.some(r => r.empty) : !pairedCharacters.includes(char)) return false
-  let custom = false
+  const multilineSelection = ranges.some(range => range.to > state.doc.lineAt(range.from).to)
+  const mixed = multilineSelection && ranges.some(range => range.empty)
+  let custom = mixed
   const changes = state.changeByRange(range => {
     const { from, to } = range
     const literal = () => ({ changes: { from, to, insert: char }, range: EditorSelection.cursor(from + 1) })
+    if (mixed) return literal()
     const line = state.doc.lineAt(from)
     const prefix = line.text.slice(0, from - line.from)
     const triple = char === "`" && prefix.endsWith("``") && !prefix.endsWith("```")
@@ -79,13 +60,13 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
       return { changes: [{ from, insert: left }, { from: to, insert: right }],
         range: EditorSelection.range(range.anchor + shift, range.head + shift) }
     }
-    if (!range.empty && (wrapOnly || multiline)) {
+    if (!range.empty && (wrapOnly || multilineSelection)) {
       custom = true
-      if (!wrapOnly && char !== "`") {
-        const close = ")]}"[["(", "[", "{"].indexOf(char)] ?? char
+      const close = ")]}"[["(", "[", "{"].indexOf(char)] ?? char
+      if (multiline && !wrapOnly && char !== "`") {
         return { changes: { from, to, insert: char + close }, range: EditorSelection.cursor(from + 1) }
       }
-      return { changes: [{ from, insert: char }, { from: to, insert: char }],
+      return { changes: [{ from, insert: char }, { from: to, insert: close }],
         range: EditorSelection.range(range.anchor + 1, range.head + 1) }
     }
     // Markdown punctuation next to a word, an escape or another mark stays
@@ -210,10 +191,13 @@ export function editorOptions(options: EditorOptions = {}): Extension {
     rectangularSelection({ eventFilter: e => e.button === 1 || e.altKey && e.shiftKey }),
     keymap.of([{ key: "Escape", run: simplifySelection }]),
   )
-  if (options.autoPair !== false) extensions.push(autoPair, markdownPairs, closeBrackets(), keymap.of([{ key: "Backspace", run: deleteFreshPair }, ...closeBracketsKeymap]))
+  if (options.autoPair !== false) extensions.push(autoPair, markdownPairs, closeBrackets(), keymap.of(closeBracketsKeymap))
   if (options.shortcuts !== false) extensions.push(history(), keymap.of([
-    { key: "Mod-b", run: toggleEmphasis("**") },
-    { key: "Mod-i", run: toggleEmphasis("*") },
+    { key: "Mod-b", run: view => formatInline(view, "bold") },
+    { key: "Mod-i", run: view => formatInline(view, "italic") },
+    { key: "Mod-k", run: view => insertLink(view) },
+    { key: "Mod-/", run: view => formatInline(view, "comment") },
+    { key: "Mod-d", run: deleteLine },
     ...historyKeymap, ...defaultKeymap,
   ]))
   return extensions

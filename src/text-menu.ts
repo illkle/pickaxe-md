@@ -1,7 +1,6 @@
-import { EditorSelection } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
 import { palette } from "./colors.js"
-import { formatInline, formatLabels, isFormat, type FormatCommand } from "./format.js"
+import { formatInline, formatLabels, insertLink, isFormat, type FormatCommand } from "./format.js"
 import { menuIcon } from "./menu-icons.js"
 import type { MenuItem } from "./menu.js"
 import { pasteData } from "./paste.js"
@@ -45,12 +44,7 @@ export function runTextCommand(view: EditorView, command: TextCommand, pasteCell
   if (command === "selectAll") {
     view.dispatch({ selection: { anchor: 0, head: state.doc.length }, userEvent: "select" })
   } else if (command === "link" || command === "externalLink") {
-    const local = command === "link"
-    view.dispatch(state.changeByRange(({ from, to }) => {
-      const text = state.doc.sliceString(from, to)
-      const insert = local ? "[[" + text + "]]" : "[" + text + "]()"
-      return { changes: { from, to, insert }, range: EditorSelection.cursor(to + (local ? 2 : text ? 3 : 1)) }
-    }), { userEvent: "input.link", scrollIntoView: true })
+    return insertLink(view, command === "link")
   } else {
     const doc = view.dom.ownerDocument, clipboard = doc.defaultView?.navigator.clipboard
     const current = () => view.dom.isConnected && !view.composing && view.state.doc === state.doc &&

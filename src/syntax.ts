@@ -5,7 +5,7 @@ const tag = /#[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\
 
 const syntax: MarkdownConfig = {
   defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment", "OpenCode",
-    "OpenStrong", "OpenItalic", "OpenBoth", "OpenStrike", "OpenHighlight", "OpenMark",
+    "OpenStrong", "OpenItalic", "OpenBoth", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun",
     { name: "BlockComment", block: true }],
   parseInline: [{
     // Code spans end at the line break even if another line has a matching
@@ -36,8 +36,31 @@ const syntax: MarkdownConfig = {
       let end = start + 1
       while (text[end] === char) end++
       const size = end - start
-      if (size > 3 || end === text.length || /\s/.test(text[end])) return -1
       const emph = char === "*" || char === "_"
+      // In Live Preview a run of three or more equals signs or tildes
+      // forms one boundary. Keep an isolated run literal while typing.
+      if (!emph && size >= 2) {
+        const pair = char + char
+        const close = text.indexOf(pair, end)
+        const canOpen = end < text.length && !/\s/.test(text[end])
+        if (!canOpen && size > 2 && !text.slice(0, start).includes(pair))
+          return cx.addElement(cx.elt("LiteralRun", pos, cx.offset + end))
+        if (canOpen && close > end && (size > 2 || text[close + 2] === char || /\s/.test(text[close - 1])) &&
+            !/[`\\]/.test(text.slice(end, close))) {
+          let finish = close + 2
+          while (text[finish] === char) finish++
+          const type = char === "=" ? "Highlight" : "Strikethrough"
+          return cx.addElement(cx.elt(type, pos, cx.offset + finish, [
+            cx.elt(type + "Mark", pos, cx.offset + end),
+            ...cx.parser.parseInline(text.slice(end, close), cx.offset + end),
+            cx.elt(type + "Mark", cx.offset + close, cx.offset + finish),
+          ]))
+        }
+        if (size > 2 && canOpen && close < 0 && !text.slice(0, start).includes(pair))
+          return cx.addElement(cx.elt(char === "=" ? "OpenHighlight" : "OpenStrike", pos, cx.end,
+            [cx.elt("OpenMark", pos, cx.offset + end), ...cx.parser.parseInline(text.slice(end), cx.offset + end)]))
+      }
+      if (size > 3 || end === text.length || /\s/.test(text[end])) return -1
       if (!emph && size !== 2 || char === "_" && start && /[\p{L}\p{N}]/u.test(text[start - 1])) return -1
       const mark = text.slice(start, end)
       let next = text.indexOf(mark, end)
@@ -47,8 +70,9 @@ const syntax: MarkdownConfig = {
         if ((next - left) % 2 === 0) break
         next = text.indexOf(mark, next + 1)
       }
+      if (char === "_" && next >= 0 && /[\p{L}\p{N}]/u.test(text[next + size] ?? "")) next = -1
       if (next >= 0) {
-        if (next + size !== text.length || !/\s/.test(text[next - 1])) return -1
+        if (text.slice(next + size).trim() || !/\s/.test(text[next - 1])) return -1
         if (!emph) {
           const type = char === "=" ? "Highlight" : "Strikethrough"
           const last = cx.end - size
@@ -88,9 +112,9 @@ const syntax: MarkdownConfig = {
     parse(cx, ch, pos) {
       if (ch !== 37 || cx.char(pos + 1) !== 37) return -1
       const end = cx.text.indexOf("%%", pos + 2 - cx.offset)
-      if (end < 0 || cx.slice(pos, end + cx.offset).includes("\n")) return -1
-      const content = cx.parser.parseInline(cx.slice(pos + 2, end + cx.offset), pos + 2)
-      return cx.addElement(cx.elt("InlineComment", pos, end + cx.offset + 2, content))
+      const stop = end < 0 ? cx.end : end + cx.offset
+      const content = cx.parser.parseInline(cx.slice(pos + 2, stop), pos + 2)
+      return cx.addElement(cx.elt("InlineComment", pos, end < 0 ? stop : stop + 2, content))
     },
   }, {
     name: "Hashtag",

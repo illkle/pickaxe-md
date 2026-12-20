@@ -34,7 +34,7 @@ test("Document context menu in Chrome", async t => {
             editorMenu({...options, insert:kind==="bare"?undefined:insert}),EditorState.readOnly.of(kind==="locked")] })
         view.focus()
       }
-      window.select = (...ranges) => view.dispatch({selection:EditorSelection.create(ranges.map(([a,b=a])=>EditorSelection.range(a,b)))})
+      window.select = (...ranges) => view.dispatch({selection:EditorSelection.create(ranges.map(([a,b=a])=>EditorSelection.range(a,b)),ranges.length-1)})
       window.run = cmd => cmd === "undo" ? undo(view) : runEditorCommand(view,cmd,insert)
       window.source = () => view.dispatch({effects:setPreviewMode.of("source")})
       window.snapshot = () => [view.state.sliceDoc(), ...view.state.selection.ranges.map(r=>[r.anchor,r.head])]
@@ -176,6 +176,102 @@ test("Document context menu in Chrome", async t => {
     await select([0, 3], [4, 7])
     assert.ok(await run("link"))
     assert.deepEqual(await read(), ["[[one]]\n[[two]]", [5, 5], [13, 13]])
+  })
+
+  await t.test("word commands, task status, deletion and undo use the preset shortcuts", async () => {
+    await mount("one word end")
+    await select([5])
+    await key.press("ControlOrMeta+/")
+    assert.deepEqual(await read(), ["one %%word%% end", [6, 10]])
+    await key.press("ControlOrMeta+/")
+    assert.deepEqual(await read(), ["one word end", [4, 8]])
+    await key.press("ControlOrMeta+k")
+    assert.deepEqual(await read(), ["one [word]() end", [11, 11]])
+    await mount("one\ntwo\nthree")
+    await select([5])
+    await key.press("ControlOrMeta+l")
+    assert.deepEqual(await read(), ["one\n- [ ] two\nthree", [11, 11]])
+    await key.press("ControlOrMeta+l")
+    assert.deepEqual(await read(), ["one\n- [x] two\nthree", [11, 11]])
+    await key.press("ControlOrMeta+d")
+    assert.equal((await read())[0], "one\nthree")
+    assert.ok(await run("undo"))
+    // Consecutive task changes and the adjacent deletion form one history event.
+    assert.deepEqual(await read(), ["one\ntwo\nthree", [5, 5]])
+  })
+
+  await t.test("formatting boundaries, color changes and clearing only touched tokens", async () => {
+    for (const [command, text, before, result, after] of [
+      ["highlightGreen", "abc", [0], "==🟢abc==", [0, 0]],
+      ["highlightGreen", "==abc==", [3], "==🟢abc==", [5, 5]],
+      ["highlightGreen", "==🟢abc==", [5], "abc", [1, 1]],
+      ["highlight", "==🟣abc==", [0], "abc", [0, 0]],
+      ["highlight", "a ==🟢hi== b", [0, 12], "==🟢a hi b==", [4, 10]],
+      ["highlight", "abc\ndef", [7, 0], "==abc==\n==def==", [13, 2]],
+      ["clearFormatting", "**word**", [3, 5], "**word**", [3, 5]],
+      ["clearFormatting", "**word**", [2, 6], "word", [0, 4]],
+      ["clearFormatting", "# **word**", [0, 10], "word", [0, 4]],
+      ["clearFormatting", "[text](url)", [0, 11], "texturl", [0, 7]],
+      ["comment", "one\ntwo", [0, 7], "%%one\ntwo%%", [2, 9]],
+      ["comment", "one %%two%% three", [0, 17], "%%one two three%%", [2, 15]],
+      ["bold", "> [!info] name\n> hi", [0, 19], "> [!info] **name**\n> **hi**", [0, 25]],
+    ]) {
+      await mount(text)
+      await select(before)
+      await run(command)
+      assert.deepEqual(await read(), [result, after], command + " on " + text)
+      if (text !== result) {
+        assert.ok(await run("undo"))
+        assert.equal((await read())[0], text)
+      }
+    }
+  })
+
+  await t.test("rapid formatting, passing a closing mark, undo and redo keep the caret in the right place", async () => {
+    await mount("one word here")
+    await select([6])
+    await key.press("ControlOrMeta+b")
+    assert.deepEqual(await read(), ["one **word** here", [8, 8]])
+    await key.press("ControlOrMeta+b")
+    assert.deepEqual(await read(), ["one word here", [6, 6]])
+    await mount("")
+    await key.type("**bold**")
+    assert.deepEqual(await read(), ["**bold**", [8, 8]])
+    await key.press("ControlOrMeta+z")
+    assert.deepEqual(await read(), ["**", [2, 2]])
+    await key.press("ControlOrMeta+Shift+z")
+    assert.deepEqual(await read(), ["**bold**", [8, 8]])
+    await mount("")
+    await key.type("(abc)")
+    await key.press("ControlOrMeta+z")
+    await key.press("ControlOrMeta+Shift+z")
+    assert.deepEqual(await read(), ["(abc)", [4, 4]])
+    await mount("")
+    await key.press("ControlOrMeta+b")
+    await key.press("Backspace")
+    assert.deepEqual(await read(), ["**", [1, 1]])
+  })
+
+  await t.test("multiple selections agree on formatting, preserve ranges and skip blank task lines", async () => {
+    await mount("one **two**")
+    await select([1], [7])
+    await key.press("ControlOrMeta+b")
+    assert.deepEqual(await read(), ["**one** **two**", [3, 3], [11, 11]])
+    assert.equal(await page.evaluate(() => view.state.selection.mainIndex), 0)
+    await key.press("Escape")
+    assert.deepEqual(await read(), ["**one** **two**", [3, 3]])
+    await mount("one %%two%%")
+    await select([1], [7])
+    await key.press("ControlOrMeta+/")
+    assert.deepEqual(await read(), ["%%one%% %%two%%", [2, 5], [11, 11]])
+    await mount("a\n\nb")
+    await select([0], [2], [4])
+    await key.press("ControlOrMeta+l")
+    assert.deepEqual(await read(), ["- [ ] a\n\n- [ ] b", [0, 0], [8, 8], [16, 16]])
+    await mount("abc\ndef\nghi\njkl")
+    await select([0, 3], [5, 9])
+    await key.type("[")
+    assert.deepEqual(await read(), ["[abc]\nd[]hi\njkl", [1, 4], [8, 8]])
   })
 
   assert.deepEqual(errors, [])

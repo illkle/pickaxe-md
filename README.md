@@ -62,7 +62,7 @@ export function dispose() {
 }
 ```
 
-Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves selection and folds and adds no undo step. Source displays the syntax itself with heading sizes, emphasis, links, highlights, comments, lists and the installed code or table styles. The preset includes history and key bindings. Ctrl/Cmd+B and Ctrl/Cmd+I toggle bold and italic on the current word or selection. At the end of a formatted span, repeat the shortcut to continue writing outside it. Multi-line selections preserve heading and list markers. Pressing Backspace immediately after inserting an empty Markdown pair removes the generated pair. The same keystroke inside an existing note keeps normal deletion behavior.
+Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves selection and folds and adds no undo step. Source displays the syntax itself with heading sizes, emphasis, links, highlights, comments, lists and the installed code or table styles. The preset includes history and key bindings. Ctrl/Cmd+B and Ctrl/Cmd+I toggle bold and italic on the current word or selection. At the end of a formatted span, repeat the shortcut to continue writing outside it. Multi-line selections preserve heading and list markers. Ctrl/Cmd+K inserts a Markdown link. Ctrl/Cmd+/ toggles a comment on the word or selection. Ctrl/Cmd+L creates a task or toggles its status. Ctrl/Cmd+D deletes the selected lines. Browser and system shortcuts may intercept these commands before they reach the editor. Backspace between matching delimiters removes one character on each side. Typing a generated closer moves the caret past it without replacing the character.
 
 ## Configure editing
 
@@ -79,7 +79,7 @@ Pass these options directly to `core()`. Except for `appearance`, the display an
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
 | `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. The preset also handles Markdown links and list prefixes on paste. |
 
-Enter continues a list or quote. Shift-Enter adds a continuation aligned with the label. Tab and Shift-Tab indent and outdent lines, moving nested items with their parent. Numbered siblings update in the same undo step. Home moves to the start of a list label and then to the line start. On macOS, Option-Up and Option-Down move to line boundaries. Hold Shift to extend a selection.
+Enter continues a list or quote. Shift-Enter adds a continuation aligned with the label. Tab and Shift-Tab indent and outdent lines, moving nested items with their parent. Numbered siblings update in the same undo step. Consecutive edits to adjacent text can share a history event. Home moves to the start of a list label and then to the line start. On macOS, Option-Up and Option-Down move to line boundaries. Hold Shift to extend a selection.
 
 Paste a URL over a single-line selection to turn it into a link. With multiple selections, paste one URL for all labels or one URL per line. Pasting items at the start of a list label reuses the existing bullet and keeps task states. Plain paste bypasses these transformations.
 

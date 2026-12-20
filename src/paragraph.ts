@@ -16,13 +16,14 @@ export type ParagraphCommand = keyof typeof paragraphLabels
 export function paragraph(view: EditorView, command: ParagraphCommand) {
   const { state } = view
   if (state.readOnly || view.composing) return false
+  const single = state.selection.ranges.length === 1
   const lines: Line[] = []
   for (const range of state.selection.ranges) {
     const first = state.doc.lineAt(range.from), last = state.doc.lineAt(range.to)
     for (let i = first.number; i <= last.number; i++) {
       if (i === lines.at(-1)?.number) continue
       const line = state.doc.line(i)
-      if (command === "quote" || first.number === last.number || line.text.trim()) lines.push(line)
+      if (command === "quote" || single && first.number === last.number || line.text.trim()) lines.push(line)
     }
   }
   const items = lines.map(line => {
@@ -79,14 +80,14 @@ export function paragraph(view: EditorView, command: ParagraphCommand) {
   const changes = state.changes(edits)
   const ranges = state.selection.ranges.map(r => {
     if (r.empty) {
-      const delta = deltas.get(r.head) ?? 0
+      const delta = single ? deltas.get(r.head) ?? 0 : 0
       return EditorSelection.cursor(changes.mapPos(moved.get(r.head) ?? r.head, -1) + Math.max(0, delta))
     }
     const a = changes.mapPos(r.from, 1), b = changes.mapPos(r.to, -1)
     return r.head < r.anchor ? EditorSelection.range(b, a) : EditorSelection.range(a, b)
   })
   view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex),
-    userEvent: "input.paragraph", scrollIntoView: true })
+    userEvent: "input.type.paragraph", scrollIntoView: true })
   return true
 }
 

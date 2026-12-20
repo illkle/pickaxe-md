@@ -101,7 +101,7 @@ function newline(soft: boolean): Command {
       }
       if (!item.marker) return split(item.lead)
       const rest = linePrefix(tail)
-      if (!tail) {
+      if (!tail && state.selection.ranges.length === 1) {
         const child = neighbor(doc, line.number, 1)
         const next = child && linePrefix(child.text)
         if (next?.marker && next.quotes === item.quotes && next.depth > item.depth) {
@@ -206,7 +206,7 @@ function originalStart(doc: Text, row: Line, item: Prefix) {
 
 export const orderedLists = EditorState.transactionFilter.of(tr => {
   if (!tr.docChanged || tr.isUserEvent("input.type.compose") ||
-      !["input.type", "input.paragraph", "input.indent", "input.paste", "input.rule", "input.callout",
+      !["input.type", "input.indent", "input.paste", "input.rule", "input.callout",
         "input.footnote", "input.link", "input.insertTable", "input.code", "delete"].some(event => tr.isUserEvent(event))) return tr
   const doc = tr.newDoc, before = tr.startState.doc
   const changed = new Map<number, boolean>()
