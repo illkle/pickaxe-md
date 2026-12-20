@@ -56,7 +56,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.js",
     "prepack": "npm run build",
-    "test:browser": "npm run build && node --test test/browser.mjs"
+    "test:browser": "npm run build && node --test test/browser.mjs",
+    "demo": "npm run build && node demo/serve.mjs"
   },
   "peerDependencies": {
     "@codemirror/autocomplete": "^6.7.1",

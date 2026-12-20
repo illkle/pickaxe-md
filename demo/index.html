@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>pickaxe-md · Редактор</title>
+<style>
+  * { box-sizing:border-box }
+  :root { color-scheme:light dark; --bg:light-dark(#fff,#1e1e1e); --fg:light-dark(#222,#dadada);
+    --muted:light-dark(#64646c,#aaa9af); --soft:light-dark(#f2f2f5,#303033); --border:light-dark(#e8e8ec,#353539);
+    --accent:light-dark(#7145d8,#b59afc); background:var(--bg); color:var(--fg); font:14px system-ui,sans-serif }
+  body { margin:0; height:100dvh; display:flex; flex-direction:column }
+  header,footer { display:flex; align-items:center; gap:12px; padding:12px 4vw; border-bottom:1px solid var(--border) }
+  strong { display:flex; align-items:center; gap:9px; font-size:16px; letter-spacing:-.4px; margin-right:auto }
+  svg { stroke:currentColor; stroke-width:1.75; stroke-linejoin:round; stroke-linecap:round; fill:none; width:19px; height:19px }
+  strong svg { width:24px; height:24px; color:var(--accent) }
+  nav { padding:3px; border-radius:10px; background:var(--soft); display:flex }
+  button { background:none; cursor:pointer; padding:7px 12px; border:0; color:var(--muted); font:inherit; font-size:13px;
+    font-weight:500; border-radius:7px; display:grid; place-items:center }
+  button:hover { color:var(--accent) }
+  button[aria-pressed=true] { color:var(--fg); background:var(--bg); box-shadow:0 1px 3px #0002 }
+  button:focus-visible { outline:2px solid var(--accent) }
+  main { flex:1; min-height:0; padding:0 max(12px,3vw) }
+  .cm-editor { height:100% }
+  .cm-editor.cm-focused { outline:none }
+  .cm-editor .cm-content { padding-block:5vh 30vh }
+  footer { font-size:12px; color:var(--muted); border-top:1px solid var(--border); border-bottom:0; padding-block:8px }
+  output { margin-left:auto }
+  footer button { font-size:12px; padding:5px }
+  @media(max-width:550px) { header,footer { gap:5px; padding-inline:10px } button { padding:8px } strong {font-size:14px;gap:4px} output {display:none} footer button {margin-left:auto} }
+</style>
+<header>
+  <strong><svg viewBox="0 0 24 24"><path d="M3 5Q12 1 21 20Q19 8 11 4Q7 3 3 5ZM12 9L2 19L5 22L15 12M14 6L17 3L20 6L17 9"/></svg>pickaxe-md</strong>
+  <nav aria-label="Режим"><button id="live" aria-pressed="true">Live Preview</button><button id="source" aria-pressed="false">Source</button></nav>
+  <button id="theme" title="Сменить тему" aria-label="Сменить тему"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg></button>
+</header>
+<main></main>
+<footer><span id="status"></span><output></output><button id="reset">Вернуть пример</button></footer>
+<script type="module" src="/editor.js"></script>
+</html>
