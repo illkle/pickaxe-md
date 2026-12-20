@@ -727,6 +727,40 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("paste in a cell keeps ordinary text, URLs, converted HTML and structured rectangles distinct", async () => {
+    const doc = "x\n\n| A | B |\n| --- | --- |\n| 2 | keep |\n| 3 | stay |"
+    const paste = data => page.evaluate(data => {
+      const transfer = new DataTransfer()
+      for (const [mime, value] of Object.entries(data)) transfer.setData(mime, value)
+      document.activeElement.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }))
+    }, data)
+    for (const [data, value] of [
+      [{ "text/plain": "a\tb\nc\td" }, "a\tb\nc\td"],
+      [{ "text/plain": "https://example.org" }, "[2](https://example.org)"],
+      [{ "text/plain": "fallback", "text/html": "<b>Rich</b>" }, "**Rich**"],
+      [{ "text/plain": "fallback", "text/html": "<table><tr><th>One</th><th>B</th></tr><tr><td><strong>red</strong></td><td>12</td></tr></table>" },
+        "|One|B|\n|---|---|\n|**red**|12|"],
+    ]) {
+      await mount(doc)
+      await get("td").first().click()
+      await key.press("ControlOrMeta+a")
+      await paste(data)
+      assert.equal((await page.evaluate(() => cellState()))[0], value)
+      assert.ok((await read()).endsWith("| keep |\n| 3 | stay |"))
+      await run("undo")
+      assert.equal(await read(), doc)
+    }
+    await mount(doc)
+    await get("td").first().click()
+    await key.press("End")
+    await key.press("Shift+ArrowRight")
+    await key.press("Shift+ArrowDown")
+    await paste({ "obsidian/table": JSON.stringify({ rows: [["A","B"],["C","D"]], alignment: [null,null] }) })
+    assert.deepEqual(await page.evaluate(() => cellState()), ["D",0,0])
+    assert.equal(await get("td[aria-selected=true]").count(), 4)
+    assert.equal(await read(), doc.replace("| 2 | keep |\n| 3 | stay |", "| A | B |\n| C | D |"))
+  })
+
   await t.test("table pointer, Tab, Enter, arrows, escaped aliases and soft breaks", async () => {
     await mount(example)
     const selection = () => page.evaluate(() => cellState())
@@ -761,7 +795,7 @@ test("Extended Live Preview in Chrome", async t => {
     assert.deepEqual(await selection(), ["\nx10", 2, 2])
     assert.equal(await read(), example.replace(" 10 ", " <br>x10 "))
     await key.press("Tab")
-    assert.equal(await get(".cm-lp-table td > br").count(), 1)
+    assert.equal(await get(".cm-lp-table td .cm-lp-cell-text > br").count(), 1)
     await key.press("Enter")
     assert.deepEqual(await selection(), ["", 0, 0])
     assert.equal(await get(".cm-lp-table td").count(), 9)
@@ -791,7 +825,7 @@ test("Extended Live Preview in Chrome", async t => {
       "alignRight", "ascending", "descending", "columnsAscending", "columnsDescending", "removeColumn", "addColumn"]) {
       await mount(example)
       const index = action === "ascending" ? 2 : action === "up" ? 3 : action === "alignCenter" || action === "alignRight" ? 0 : 1
-      await table.locator("td").nth(index).focus()
+      await table.locator("td").nth(index).click({ position: { x: 4, y: 7 } })
       await table.locator("select").selectOption(action)
       const changed = await read()
       assert.notEqual(changed, example, action)

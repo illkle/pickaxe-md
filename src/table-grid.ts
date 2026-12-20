@@ -22,7 +22,7 @@ export function visibleGrids(view: EditorView) {
 export class TableGrid {
   readonly box: HTMLElement
   readonly table: HTMLTableElement
-  readonly model
+  private model
   private current = { row: 0, col: 0 }
   private editing?: { pos: Cell, editor: EditorView }
   private area?: { anchor: Cell, head: Cell, bounds: TableSelection }
@@ -54,6 +54,11 @@ export class TableGrid {
       }
     })
     if (view.state.readOnly) return
+    // A single focus boundary lets the native drag cross cell edges.
+    table.tabIndex = -1
+    table.onkeydown = event => {
+      if (event.target === table && this.key(event, this.current)) event.preventDefault()
+    }
     this.tools()
     for (const type of ["copy", "cut", "paste"] as const) {
       box.addEventListener(type, event => this.clipboard(event), true)
@@ -64,6 +69,7 @@ export class TableGrid {
       this.stopEditing()
     }))
   }
+  get rowCount() { return this.model.rows.length }
   get from() { return this.view.posAtDOM(this.box) }
   get to() { return this.from + this.raw.length }
   private cell({ row, col }: Cell) { return this.table.rows[row]?.cells[col] }
@@ -107,11 +113,25 @@ export class TableGrid {
   private sync(pos: Cell, update: ViewUpdate) {
     if ((!update.docChanged && !update.selectionSet) || this.editing?.editor !== update.view || !this.live()) return
     const { state } = update
+    const before = this.view.state.doc, raw = this.raw
     if (update.docChanged) this.model.write(pos.row, pos.col, state.doc.toString())
     const offset = (at: number) => this.from + this.model.offset(pos, at)
     const selection = EditorSelection.create(state.selection.ranges.map(r =>
       EditorSelection.range(offset(r.anchor), offset(r.head))), state.selection.mainIndex)
-    this.commit(update.docChanged ? this.model.serialize() : this.raw, selection, true)
+    const next = update.docChanged ? this.model.serialize() : raw
+    this.commit(next, selection, true)
+    // An outer change filter may reject a child edit. Roll back the optimistic
+    // model immediately and restore the child after its update completes.
+    if (raw !== next && this.view.state.doc === before && this.editing?.editor === update.view) {
+      this.raw = raw
+      this.model = tableModel(raw)
+      queueMicrotask(() => {
+        if (this.editing?.editor === update.view && update.view.state.doc === state.doc && this.live()) {
+          update.view.setState(update.startState)
+          update.view.focus()
+        }
+      })
+    }
   }
 
   // Send only the changed slice to the outer editor. Typing keeps the active
@@ -223,7 +243,12 @@ export class TableGrid {
 
   private paste(pos: Cell, data: TableData) {
     const model = tableModel(this.raw)
-    this.change(model, model.paste(pos, data))
+    const rows = Math.max(model.rows.length, pos.row + data.rows.length)
+    const columns = Math.max(model.width, pos.col + data.alignment.length)
+    if (rows * columns > 100_000 && rows * columns > model.rows.length * model.width) return
+    const area = this.area, start = this.from
+    this.change(model, model.paste(pos, data), 0)
+    if (area) visibleGrids(this.view).find(g => g.from === start)?.select(area.anchor, area.head, true)
   }
 
   private clipboard(event: ClipboardEvent) {
@@ -234,7 +259,7 @@ export class TableGrid {
       const block = parseCells(data)
       const pos = area ? { row: area.top, col: area.left } : this.current
       if (block) this.paste(pos, block)
-      else if (area && data.getData("text/plain")) {
+      else if (area && !this.editing && data.getData("text/plain")) {
         this.paste(pos, { rows: [[data.getData("text/plain")]], alignment: [null] })
       } else return
     } else {
@@ -445,13 +470,31 @@ export class TableGrid {
     return false
   }
 
-  private bind(cell: HTMLTableCellElement, pos: Cell) {
-    cell.tabIndex = -1
-    cell.onfocus = () => { this.current = pos; this.refreshTools?.(pos) }
-    cell.onpointerenter = () => this.refreshTools?.(pos)
-    cell.onkeydown = event => {
-      if (event.target === cell && this.key(event, pos)) event.preventDefault()
+  // A drag begins on rendered text. Translate its visual endpoints to
+  // Markdown only after the mouse is released and the cell editor is laid out.
+  private finishDrag(origin: Cell) {
+    const area = this.area
+    if (same(this.editing?.pos, origin) || !this.live()) return
+    const selection = this.box.ownerDocument.getSelection()
+    if (!area && (!selection || selection.isCollapsed || !this.table.contains(selection.anchorNode))) return
+    const rects = selection?.rangeCount && this.table.contains(selection.anchorNode)
+      ? selection.getRangeAt(0).getClientRects() : []
+    const start = rects[0], end = rects[rects.length - 1]
+    const before = area && (area.head.row < origin.row || area.head.row === origin.row && area.head.col < origin.col)
+    this.enter(origin, before ? 0 : Infinity)
+    const editor = this.editing?.editor
+    if (start && end && editor) {
+      const first = { x: start.left, y: start.top + start.height / 2 }
+      const last = { x: end.right, y: end.top + end.height / 2 }
+      const anchor = editor.posAtCoords(first, false), head = editor.posAtCoords(last, false)
+      editor.dispatch({ selection: { anchor: Math.min(anchor, head), head: Math.max(anchor, head) } })
     }
+    if (area) this.select(area.anchor, area.head, true)
+    this.ignoreClick = true
+  }
+
+  private bind(cell: HTMLTableCellElement, pos: Cell) {
+    cell.onpointerenter = () => this.refreshTools?.(pos)
     cell.oncontextmenu = event => this.menu(event, pos)
     cell.onauxclick = event => {
       if (event.button === 1 && !(event.target as Element).closest(".cm-lp-cell-editor")) activateLink(this.view, event)
@@ -461,17 +504,20 @@ export class TableGrid {
       this.ignoreClick = false
       const extend = event.shiftKey && (this.editing || this.area) && !same(this.editing?.pos, pos)
       const origin = extend ? this.area?.anchor ?? this.current : pos
-      if (!same(this.editing?.pos, pos)) event.preventDefault()
       if (extend) {
+        event.preventDefault()
         this.select(origin, pos)
         this.ignoreClick = true
       } else this.deselect()
       if (event.pointerType === "touch") return
+      let moved = false
       this.drag(event, next => {
+        moved = true
         if (same(pos, next) && !this.ignoreClick) return
         this.ignoreClick = true
-        if (!this.editing) this.cell(origin).focus({ preventScroll: true })
         this.select(origin, next)
+      }, () => {
+        if (!extend && moved) this.finishDrag(origin)
       })
     }
     cell.onclick = event => {
@@ -557,7 +603,8 @@ export class TableGrid {
       const handle = button(axis + "-handle", byRow ? "Select or move row" : "Select or move column", "⠿")
       const choose = (pos: Cell) => {
         const first = byRow ? { row: pos.row, col: 0 } : { row: 0, col: pos.col }
-        this.cell(first).focus({ preventScroll: true })
+        this.current = first
+        this.table.focus({ preventScroll: true })
         this.select(first, byRow ? { row: pos.row, col: lastCol } : { row: lastRow, col: pos.col }, true)
       }
       handle.onpointerdown = event => {

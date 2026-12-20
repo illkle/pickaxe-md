@@ -156,7 +156,7 @@ Click a selected image or press Space to zoom. Left and Right cycle through load
 
 ### Table selection and context menus
 
-Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click a row or column grip to select it, or drag the grip to reorder. Copy and cut include Markdown, HTML and structured cell data. Pasting a rectangle can grow the grid. **Clear cells** keeps the grid dimensions. **Delete cells** removes whole rows or columns when fully selected. A document selection that covers a table keeps the grid visible.
+Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click a row or column grip to select it, or drag the grip to reorder. Copy and cut include Markdown, HTML and structured cell data. Pasting structured cell data can grow the grid. Plain text, including tabs and Markdown pipes, stays in the active cell. Editors with `richPaste()` can also paste converted HTML into cells. **Clear cells** keeps the grid dimensions. **Delete cells** removes whole rows or columns when fully selected. A document selection that covers a table keeps the grid visible.
 
 Use `tables` for the defaults. To customize right-click and Shift+F10, use `createTables(options)` in its place. The factory and all table types are exported by `pickaxe-md/tables`. The built-in menu accepts nested commands, disabled items and separators. Use `context.kind` to choose between the three menus.
 

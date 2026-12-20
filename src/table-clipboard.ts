@@ -1,4 +1,5 @@
-import { cellText, escapeCell, tableModel, type TableData } from "./table-model.js"
+import { paint } from "./table-cell.js"
+import { escapeCell, tableModel, type TableData } from "./table-model.js"
 
 export function markdown(data: TableData) {
   const { rows, alignment } = data
@@ -23,12 +24,20 @@ export function copyCells(clipboard: DataTransfer, data: TableData, doc: Documen
   clipboard.setData("text/markdown", text)
   clipboard.setData("obsidian/table", JSON.stringify(data))
   const table = doc.createElement("table")
+  const head = table.createTHead(), body = table.createTBody()
   data.rows.forEach((row, r) => {
-    const tr = table.insertRow()
+    const tr = (r ? body : head).insertRow()
     row.forEach((value, col) => {
       const el = doc.createElement(r ? "td" : "th")
-      el.textContent = cellText(value)
-      el.style.textAlign = data.alignment[col] ?? ""
+      // Build the clipboard HTML from the same safe inline renderer as
+      // the cell. Never interpret the source as HTML or copy editor chrome.
+      paint(el, value)
+      el.replaceChildren(...Array.from(el.firstElementChild!.childNodes))
+      for (const elem of Array.from(el.querySelectorAll("*"))) {
+        for (const attribute of Array.from(elem.attributes)) elem.removeAttribute(attribute.name)
+      }
+      const align = data.alignment[col]
+      if (align) el.setAttribute("align", align)
       tr.append(el)
     })
   })
@@ -50,7 +59,10 @@ export function parseCells(clipboard: DataTransfer): TableData | undefined {
       if (validate(data)) return data
     } catch { /* try the portable representation */ }
   }
-  return parseText(clipboard.getData("text/markdown") || clipboard.getData("text/plain"))
+  // Ordinary Markdown and tab-delimited text belong to the active editor.
+  // Only an explicit tabular clipboard format should overwrite other cells.
+  const tsv = clipboard.getData("text/tab-separated-values")
+  if (tsv) return parseText(tsv)
 }
 
 export function parseText(text: string): TableData | undefined {

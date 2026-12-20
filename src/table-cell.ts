@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common"
 import { EditorView, type ViewUpdate } from "@codemirror/view"
 import { EditorSelection, Prec } from "@codemirror/state"
 import { inlineEditor } from "./inline-editor.js"
+import { htmlPaste, pasteSupport } from "./paste.js"
 import type { Cell } from "./table-model.js"
 import { externalDestination } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
@@ -115,7 +116,10 @@ export function paint(cell: HTMLElement, raw: string) {
     }
     literal(el, pos, node.to)
   }
-  append(cell, inlineParser.parse(text).topNode)
+  const content = doc.createElement("div")
+  content.className = "cm-lp-cell-text"
+  append(content, inlineParser.parse(text).topNode)
+  cell.append(content)
 }
 
 export type Placement = number | "all" | "lastLine"
@@ -140,7 +144,8 @@ export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, t
       Prec.highest(EditorView.domEventHandlers({ keydown: onKey })),
       EditorView.contentAttributes.of({ "aria-label": "Row " + (pos.row + 1) + ", column " + (pos.col + 1) }),
       EditorView.editorAttributes.of({ class: "cm-lp-cell-editor" }),
-      EditorView.lineWrapping,
+      EditorView.lineWrapping, pasteSupport,
+      parent.state.facet(htmlPaste).map(convert => htmlPaste.of(convert)),
       parent.state.facet(inlineEditor).map(make => make()),
       EditorView.updateListener.of(onUpdate),
     ],

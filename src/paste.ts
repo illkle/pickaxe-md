@@ -50,7 +50,7 @@ export const pasteSupport = Prec.highest(EditorView.domEventHandlers({
     const text = data.getData("text/plain")
     const list = view.state.facet(listPaste).at(0)
     const markdown = data.getData("text/markdown") || view.state.facet(htmlPaste).at(0)?.(view, data)
-    if (!markdown && list && linkSelection(view, text)) return true
+    if (!markdown && linkSelection(view, text)) return true
     if (list?.(view, markdown || text)) return true
     if (!markdown) return false
     view.dispatch(view.state.replaceSelection(markdown), { userEvent: "input.paste", scrollIntoView: true })

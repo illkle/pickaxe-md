@@ -80,7 +80,7 @@ const navigation = Prec.high(EditorView.domEventHandlers({
         if (horizontal ? main.head !== (up ? line.from : line.to) :
           line.length && view.moveToLineBoundary(main, !up, true).head !== (up ? line.from : line.to)) continue
       }
-      grid.enter({ row: up ? grid.model.rows.length - 1 : 0, col: 0 }, up ? "lastLine" : 0)
+      grid.enter({ row: up ? grid.rowCount - 1 : 0, col: 0 }, up ? "lastLine" : 0)
       return true
     }
     return false
@@ -91,7 +91,7 @@ const theme = EditorView.baseTheme({
   ".cm-content.cm-lp-tables": { paddingInlineStart: "16px" },
   ".cm-lp-table": {
     overflowX: "auto", padding: "1em", marginInline: "calc(6px - 1em) 2px",
-    position: "relative", whiteSpace: "normal", userSelect: "none", scrollbarWidth: "thin",
+    position: "relative", whiteSpace: "normal", userSelect: "text", scrollbarWidth: "thin",
     "--cm-lp-table-tint": "color-mix(in srgb, var(--cm-lp-interactive,#8b5cf6) 10%, transparent)",
   },
   ".cm-lp-table-body": { position: "relative", width: "fit-content" },
@@ -106,20 +106,23 @@ const theme = EditorView.baseTheme({
   ".cm-lp-table [data-edges~=bottom]::after": { borderBottomWidth: "2px" },
   ".cm-lp-table th": { fontWeight: "600" },
   ".cm-lp-table td, .cm-lp-table th": {
-    minWidth: "4em", padding: "4px 8px", position: "relative", verticalAlign: "top",
+    minWidth: "4em", padding: "0", position: "relative", verticalAlign: "top", userSelect: "text",
     border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "anywhere", boxSizing: "border-box",
   },
-  ".cm-lp-table :is(td,th):empty::before": { content: "'\u00a0'" },
+  ".cm-lp-cell-text, .cm-lp-table .cm-lp-cell-editor": { padding: "4px 8px", boxSizing: "border-box", whiteSpace: "break-spaces" },
+  ".cm-lp-table [aria-selected=true] .cm-lp-cell-text": { userSelect: "none" },
+  ".cm-lp-cell-text:empty::before": { content: "'\u00a0'" },
   ".cm-lp-table u": { color: "var(--cm-lp-accent,#9870ea)" },
-  ".cm-lp-table :is(td,th):focus": { outline: "none" },
+  ".cm-lp-table table:focus, .cm-lp-table :is(td,th):focus": { outline: "none" },
   ".cm-lp-table table:not(.cm-lp-has-selection) :is(td,th):focus-within": {
     outline: "2px solid var(--cm-lp-interactive,#9870ea)", outlineOffset: "-1px", zIndex: "1",
   },
   ".cm-lp-has-selection .cm-content": { caretColor: "transparent !important" },
   ".cm-lp-has-selection .cm-cursorLayer": { display: "none" },
-  ".cm-lp-table .cm-lp-has-selection .cm-content ::selection, .cm-lp-table .cm-lp-has-selection .cm-content::selection": {
+  ".cm-lp-table .cm-lp-has-selection ::selection, .cm-lp-table-selected table ::selection": {
     background: "transparent",
   },
+  ".cm-lp-table-tools": { userSelect: "none" },
   ".cm-lp-table-tools :is(select,button)": {
     position: "absolute", padding: "0", font: "14px/1 system-ui,sans-serif", textAlign: "center",
     color: "var(--cm-lp-muted,#888)", background: "transparent", border: 0, borderRadius: "4px", cursor: "pointer",

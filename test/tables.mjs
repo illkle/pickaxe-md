@@ -35,7 +35,7 @@ test("Table interactions in Chrome", async t => {
         } : {}
         window.view = new EditorView({ parent: document.body, doc,
           extensions: [core({appearance:"dark", features:[createTables(options),internalLinks()]}),
-            EditorState.readOnly.of(kind === "readOnly")] })
+            EditorState.readOnly.of(kind === "readOnly"), kind === "filtered" ? EditorState.changeFilter.of(tr => !tr.newDoc.toString().includes("!")) : []] })
         view.focus()
       }
       window.read = () => view.state.sliceDoc()
@@ -356,6 +356,38 @@ test("Table interactions in Chrome", async t => {
     await drag(get(".cm-lp-column-handle"), cell(0,0))
     assert.match(await read(), /\| Qty \| Name \| Ref \|\n\| ---: \| :--- \| :---: \|/)
     await checkUndo()
+  })
+
+  await t.test("a host change filter can reject a cell edit without leaving the cell out of sync", async () => {
+    await mount("filtered")
+    await cell(1,1).click()
+    await press("End")
+    await page.keyboard.type("!")
+    assert.equal(await read(), original)
+    assert.deepEqual(await current(), [1,1,"2",1,1,true])
+    await page.keyboard.type("a")
+    assert.equal(await read(), original.replace("| 2 |", "| 2a |"))
+    await checkUndo()
+  })
+
+  await t.test("a drag activates its starting cell and a text paste keeps the rectangle", async () => {
+    await mount()
+    await drag(cell(1,1), cell(2,2))
+    assert.equal(await count(), 4)
+    assert.deepEqual(await current(), [1,1,"2",1,1,true])
+    await page.evaluate(() => clip("paste", { "text/plain": "a\tb\nc\td" }))
+    assert.equal(await read(), original.replace("| 2 |", "| 2a\tb<br>c\td |"))
+    assert.equal(await count(), 4)
+    await checkUndo()
+    await mount()
+    const { x, y } = await cell(0,0).boundingBox()
+    await page.mouse.move(x + 45, y + 10)
+    await page.mouse.down()
+    await page.mouse.move(x + 10, y + 10, { steps: 6 })
+    await page.mouse.up()
+    assert.deepEqual((await current()).slice(0,4), [0,0,"Name",0])
+    assert.ok((await current())[4] > 1)
+    assert.equal(await read(), original)
   })
 
   await t.test("inline editing shares parent history, leaves unknown text untouched and restores Source offsets", async () => {
