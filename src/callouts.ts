@@ -1,6 +1,6 @@
 import { previewSelection } from "./index.js"
-import { Text, StateEffect, StateField, type ChangeSpec, type EditorState } from "@codemirror/state"
-import { BlockWrapper, Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
+import { EditorSelection, EditorState, Text, StateEffect, StateField, type ChangeSpec } from "@codemirror/state"
+import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewBlocks } from "./preview-blocks.js"
 
@@ -135,6 +135,8 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
   }
   wrappers.push(BlockWrapper.create({ tagName: "div", rank: Math.max(0, 100 - depth), attributes: {
     class: "cm-lp-callout-box", style: "--lp-tint:" + color,
+    ...(depth === 1 ? { contenteditable: "false", tabindex: "-1",
+      "data-from": String(outer.from), "data-to": String(outer.to) } : {}),
   } }).range(line.from, hidden ? line.to : node.to))
   ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
   ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
@@ -142,22 +144,75 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
   if (hidden && line.to < node.to) ranges.push(Decoration.replace({ renderedLine: true }).range(line.to, node.to))
 })
 
-const toggleTitle = EditorView.domEventHandlers({
-  mousedown(event, view) {
-    if (event.button || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
-    const target = event.target as Element
-    if (target.closest("button,a,input,select,[data-lp-target],.cm-lp-callout-arrow")) return false
-    const toggle = target.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>("button.cm-lp-callout-icon")
-    if (toggle) { toggle.click(); return true }
-    const box = target.closest(".cm-lp-callout-box")
-    const edit = box?.closest(".cm-content > .cm-lp-callout-box")?.querySelector<HTMLButtonElement>(".cm-lp-callout-edit")
-    if (!edit || view.composing) return false
-    edit.click()
-    return true
-  },
+// A drag starting in a rendered callout belongs to the browser. A drag
+// coming from the editor treats the whole box as a single block, with
+// its top and bottom halves corresponding to the two Markdown boundaries.
+const outerBox = ".cm-lp-callout-box[data-from]"
+const interactive = "button,a,input,select,[data-lp-target],[data-lp-url],[data-lp-tag],.cm-lp-callout-arrow"
+const edges = new WeakMap<EditorState, number>()
+const blockEdges = EditorState.transactionFilter.of(tr => {
+  if (!tr.selection || tr.docChanged || !tr.isUserEvent("select.pointer")) return tr
+  const head = edges.get(tr.startState)
+  if (head == null) return tr
+  const { main } = tr.newSelection
+  return [tr, { selection: tr.newSelection.replaceRange(EditorSelection.range(main.anchor, head)) }]
 })
 
-export const callouts = [expanded, display, toggleTitle, EditorView.baseTheme({
+const gestures = ViewPlugin.fromClass(class {
+  readonly controller: AbortController
+  private pending?: number
+  constructor(readonly view: EditorView) {
+    const doc = view.dom.ownerDocument, win = doc.defaultView!
+    this.controller = new win.AbortController()
+    const options = { capture: true, signal: this.controller.signal }
+    const cancel = () => win.clearTimeout(this.pending)
+    doc.addEventListener("mousedown", cancel, options)
+    doc.addEventListener("keydown", cancel, options)
+    win.addEventListener("blur", cancel, { signal: this.controller.signal })
+    view.contentDOM.addEventListener("mousedown", event => {
+      edges.delete(view.state)
+      if (event.button !== 0 || view.composing) return
+      const target = event.target as Element
+      const box = target.closest<HTMLElement>(outerBox)
+      if (!box || target.closest(interactive)) return
+      if (event.shiftKey) {
+        const { anchor } = view.state.selection.main
+        const from = Number(box.dataset.from), to = Number(box.dataset.to)
+        view.dispatch({ selection: { anchor, head: anchor < from ? from : to }, userEvent: "select.pointer" })
+        event.preventDefault()
+      }
+      event.stopPropagation()
+    }, options)
+    view.contentDOM.addEventListener("mousemove", event => {
+      if (!(event.buttons & 1) || !view.hasFocus) return
+      const box = (event.target as Element).closest<HTMLElement>(outerBox)
+      if (!box) { edges.delete(view.state); return }
+      const rect = box.getBoundingClientRect()
+      edges.set(view.state, Number(event.clientY < rect.top + rect.height / 2 ? box.dataset.from : box.dataset.to))
+    }, options)
+    view.contentDOM.addEventListener("click", event => {
+      if (event.button || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return
+      const target = event.target as Element
+      if (target.closest(interactive)) return
+      const box = target.closest<HTMLElement>(outerBox)
+      if (!box || view.composing || !doc.getSelection()?.isCollapsed) return
+      const toggle = target.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>("button.cm-lp-callout-icon")
+      if (toggle) { toggle.click(); return }
+      if (event.detail > 1) return
+      const before = view.state.doc
+      this.pending = win.setTimeout(() => {
+        if (box.isConnected && view.state.doc === before && !view.composing && doc.getSelection()?.isCollapsed)
+          box.querySelector<HTMLButtonElement>(".cm-lp-callout-edit")?.click()
+      }, 150)
+    }, options)
+  }
+  destroy() {
+    this.controller.abort()
+    this.view.dom.ownerDocument.defaultView?.clearTimeout(this.pending)
+  }
+})
+
+export const callouts = [expanded, display, gestures, blockEdges, EditorView.baseTheme({
   ".cm-content > .cm-lp-callout-box": { marginInline: "6px 2px" },
   ".cm-content > .cm-lp-callout-box:hover": { outline: "1px solid var(--cm-lp-border,#8885)" },
   ".cm-lp-callout-box": {
@@ -165,7 +220,10 @@ export const callouts = [expanded, display, toggleTitle, EditorView.baseTheme({
     backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",
   },
   ".cm-lp-callout-box:has(> :nth-child(2))": { paddingBlockEnd: "1.75em" },
-  ".cm-lp-callout-box > .cm-lp-callout-box": { marginBlockStart: "1em" },
+  // A wrapper margin changes the visible positions below the block but
+  // is absent from CM's line height map. Charge this space to the prior line.
+  ".cm-lp-callout-box > .cm-line:has(+ .cm-lp-callout-box)": { paddingBlockEnd: "1em" },
+  ".cm-lp-callout-box > .cm-line.cm-lp-callout-title:has(+ .cm-lp-callout-box)": { paddingBlockEnd: "1.65625em" },
   ".cm-lp-callout-box > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0", textIndent: "0" },
   ".cm-lp-callout-box .cm-lp-quote-row::after": { display: "none" },
   ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".65625em" },

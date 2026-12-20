@@ -1,5 +1,5 @@
 import { Facet, type EditorState, type Line, type Range } from "@codemirror/state"
-import { Decoration, EditorView } from "@codemirror/view"
+import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import type { SyntaxNodeRef } from "@lezer/common"
 import { literalRanges, previewSelection } from "./index.js"
 
@@ -90,8 +90,59 @@ export function activateLink(view: EditorView, event: MouseEvent) {
   return false
 }
 
+export const referenceType = "text/x-pickaxe-md-reference"
+
+// Preserve native dragging of a rendered destination. CodeMirror's
+// default dragstart copies the current editor selection, which may be
+// unrelated to the link and must never be moved as part of this gesture.
+const linkDrag = ViewPlugin.fromClass(class {
+  readonly controller: AbortController
+  constructor(view: EditorView) {
+    const win = view.dom.ownerDocument.defaultView!
+    this.controller = new win.AbortController()
+    const options = { capture: true, signal: this.controller.signal }
+    function target(event: MouseEvent) {
+      const node = (event.target as Element).closest<HTMLElement>("[draggable=true][data-lp-url],[draggable=true][data-lp-target]")
+      return node?.closest(".cm-editor") === view.dom ? node : null
+    }
+    view.contentDOM.addEventListener("mousedown", event => {
+      if (event.button || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || view.composing) return
+      const link = target(event)
+      if (!link) return
+      // An editable descendant starts a native text selection before Chrome
+      // sees the drag. Make just the pressed label a drag handle for now.
+      link.contentEditable = "false"
+      event.stopPropagation()
+      const pressed = new win.AbortController()
+      const release = () => {
+        pressed.abort()
+        link.removeAttribute("contenteditable")
+        this.controller.signal.removeEventListener("abort", release)
+      }
+      this.controller.signal.addEventListener("abort", release)
+      for (const type of ["mouseup", "dragend", "blur"])
+        win.addEventListener(type, release, { signal: pressed.signal, capture: type !== "blur" })
+    }, options)
+    view.contentDOM.addEventListener("dragstart", event => {
+      const link = target(event), data = event.dataTransfer
+      if (!link || !data || event.defaultPrevented) return
+      const reference = link.dataset.lpTarget
+      let text = reference ?? link.dataset.lpUrl!
+      if (!reference) {
+        try { text = new URL(text).href } catch { /* Leave unusual spellings as text. */ }
+      }
+      event.stopPropagation()
+      data.effectAllowed = "copyLink"
+      data.setData("text/plain", text)
+      if (!reference && /^(?:https?:|mailto:)/i.test(text)) data.setData("text/uri-list", text)
+      if (reference) data.setData(referenceType, reference)
+    }, options)
+  }
+  destroy() { this.controller.abort() }
+})
+
 export function linkGestures(resolve: LinkResolver) {
-  return [linkResolvers.of(resolve), EditorView.domEventHandlers({
+  return [linkDrag, linkResolvers.of(resolve), EditorView.domEventHandlers({
     mousedown(event, view) {
       if (event.button > 1 || view.composing) return false
       const force = event.button === 1 || event.metaKey || event.ctrlKey

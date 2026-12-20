@@ -6,7 +6,7 @@ import type { SyntaxNode } from "@lezer/common"
 import { inlineKeys, owner } from "./inline-editor.js"
 import { previewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
-import { conceal, linkGestures, linkText, revealLink, touchesInline } from "./markers.js"
+import { conceal, linkGestures, linkText, referenceType, revealLink, touchesInline } from "./markers.js"
 
 export interface Reference {
   path: string
@@ -49,6 +49,8 @@ export interface LinkSuggestion {
 }
 export interface InternalOptions {
   open?: (ref: Reference, view: EditorView, event: MouseEvent) => void
+  /** Supply Markdown for a dropped internal link. The fallback is the target as plain text. */
+  dropText?: (ref: Reference, view: EditorView) => string | undefined
   suggest?: (query: string, signal: AbortSignal) => readonly LinkSuggestion[] | Promise<readonly LinkSuggestion[]>
   format?: "wiki" | "markdown"
   preview?: (ref: Reference, signal: AbortSignal) => string | undefined | Promise<string | undefined>
@@ -170,6 +172,20 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
         ".cm-lp-id": { fontSize: ".8em", verticalAlign: "text-top", color: "var(--cm-lp-muted,#888)" },
         ".cm-lp-preview": { maxWidth: "28em", padding: "1em", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
       }),
+      EditorView.domEventHandlers({
+        drop(event, view) {
+          const raw = event.dataTransfer?.getData(referenceType)
+          if (!raw || event.defaultPrevented) return false
+          if (view.state.readOnly || view.composing) return true
+          const at = view.posAtCoords(event, false)
+          if (at == null) return false
+          const text = view.state.toText(options.dropText?.(parseReference(raw), owner(view)) ?? raw)
+          view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length },
+            userEvent: "input.drop", scrollIntoView: true })
+          view.focus()
+          return true
+        },
+      }),
       linkGestures((view, event, force) => {
         const element = (event.target as Element).closest<HTMLElement>("[data-lp-target]")
         if (!force && (!element || element.hasAttribute("data-lp-editing"))) return
@@ -230,7 +246,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       const active = touchesInline(ref, state)
       if (active) revealLink(ref, ranges)
       else conceal(ranges, ref.from, link.from, link.to, ref.to)
-      ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target, ...(active && { "data-lp-editing": "" }) } }).range(link.from, link.to))
+      ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target, ...(active ? { "data-lp-editing": "" } : (options.open || options.dropText || link.target.startsWith("#")) && { draggable: "true", tabindex: "-1" }) } }).range(link.from, link.to))
     },
   }
 }

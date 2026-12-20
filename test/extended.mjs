@@ -30,6 +30,10 @@ test("Extended Live Preview in Chrome", async t => {
         window.events = []
         const host = {
           format: opts.format,
+          dropText: opts.drop ? (ref, owner) => {
+            events.push([ref, owner === view])
+            return "[[" + ref.path + "]]"
+          } : undefined,
           open: target => events.push(target),
           suggest: query => query.startsWith("My") ? [{target: "My Note#Title", label: "Alias"}]
             : query.includes("#") ? [{target: "Compare#Heading **bold**", displayLabel: "Heading **bold**", detail: "H1"}]
@@ -45,7 +49,7 @@ test("Extended Live Preview in Chrome", async t => {
           },
         }
         window.view = new EditorView({ parent: document.body, doc,
-          extensions: [extensions({}, host).map(ext => ext === folding && opts.folding
+          extensions: [extensions({ onOpenLink: url => events.push(url) }, host).map(ext => ext === folding && opts.folding
             ? createFolding(opts.folding) : ext), EditorState.readOnly.of(!!opts.readOnly)] })
         view.focus()
       }
@@ -445,6 +449,7 @@ test("Extended Live Preview in Chrome", async t => {
     await nested.locator(".cm-lp-callout-title").click()
     await measure(218, 101)
     await nested.getByText("Hidden content").click()
+    await nested.waitFor({ state: "detached" })
     assert.equal(await selected(), example.slice(example.indexOf("> [!tip]"), example.indexOf("\n\n> [!info]")))
     await cursor(0)
     await measure(218, 101)
@@ -454,6 +459,57 @@ test("Extended Live Preview in Chrome", async t => {
     await outer.locator(".cm-lp-callout-title").first().click()
     await measure(218, 101)
     assert.equal(await read(), example)
+  })
+
+  await t.test("callout text selection stays native and drags from outside snap to the block edges", async () => {
+    const doc = "above\n\n> [!info] Title\n> Body one\n> Body two\n\nbelow"
+    const callout = get(".cm-lp-callout-box").first()
+    const point = (word, ratio = .5) => page.evaluate(([word, ratio]) => {
+      const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const node = walker.currentNode, i = node.nodeValue.indexOf(word)
+        if (i === -1) continue
+        const range = document.createRange()
+        range.setStart(node, i)
+        range.setEnd(node, i + word.length)
+        const box = range.getBoundingClientRect()
+        return [box.left + box.width * ratio, box.top + box.height / 2]
+      }
+      throw new Error("Missing " + word)
+    }, [word, ratio])
+    const drag = async (from, to) => {
+      await page.mouse.move(...from)
+      await page.mouse.down()
+      await page.mouse.move(...to, { steps: 5 })
+      await page.mouse.up()
+    }
+    await mount(doc)
+    await drag(await point("Body one", .25), await point("Body two", .75))
+    await page.waitForTimeout(210)
+    assert.equal(await selected(), "")
+    assert.match(await page.evaluate(() => getSelection().toString()), /one\nBody/)
+    assert.equal(await callout.count(), 1)
+    assert.equal(await read(), doc)
+    await mount(doc)
+    await page.mouse.dblclick(...await point("Body one", .2))
+    await page.waitForTimeout(210)
+    assert.equal(await page.evaluate(() => getSelection().toString()), "Body")
+    assert.equal(await selected(), "")
+    for (const [start, end, position] of [
+      ["above", "Title", doc.indexOf(">")], ["above", "Body two", doc.indexOf("\n\nbelow")],
+      ["below", "Title", doc.indexOf(">")], ["below", "Body two", doc.indexOf("\n\nbelow")],
+    ]) {
+      await mount(doc)
+      await drag(await point(start), await point(end))
+      await callout.waitFor({ state: "detached" })
+      assert.equal(await head(), position, start + " to " + end)
+      assert.equal(await read(), doc)
+    }
+    const nested = "above\n\n> [!tip]+ Try\n> Body\n> > [!warning]- Details\n> > nested\n\nbelow more text\n\nend"
+    await mount(nested)
+    await page.mouse.click(...await point("below", .43))
+    assert.equal(await head(), nested.indexOf("below") + 2)
+    assert.equal(await read(), nested)
   })
 
   await t.test("language tokens, disclosure, named and inline notes, images and exact Source", async () => {
@@ -635,6 +691,36 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), "==🟢old== and ==🔵blue==")
   })
 
+  await t.test("drag a rendered link without moving a previous selection or opening it", async () => {
+    for (const [label, insert, opts] of [
+      ["[site](https://example.org)", "https://example.org/", {}],
+      ["<https://example.org>", "https://example.org/", {}],
+      ["[[File|Alias]]", "File", {}],
+      ["[relative](File.md)", "File.md", {}],
+      ["[[File#Heading#^block|Alias]]", "[[File]]", { drop: true }],
+      ["[[File|Alias]]", "", { readOnly: true }],
+      ["[site](https://example.org)", "", { readOnly: true }],
+    ]) {
+      const doc = "above\n\n" + label + "\n\nbelow"
+      await mount(doc, opts)
+      await page.evaluate(() => selectRanges([1, 4]))
+      const source = await get("[draggable=true][data-lp-target],[draggable=true][data-lp-url]").boundingBox()
+      const target = await page.evaluate(() => view.coordsAtPos(view.state.doc.length - 3))
+      await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(target.left, (target.top + target.bottom) / 2, { steps: 6 })
+      await page.mouse.up()
+      assert.equal(await read(), doc.slice(0, -3) + insert + "low", label)
+      assert.deepEqual(await page.evaluate(() => events), opts.drop
+        ? [[{path: "File", headings: ["Heading"], block: "block"}, true]] : [])
+      if (opts.readOnly) continue
+      assert.equal(await selected(), insert.startsWith("https") ? insert : "")
+      assert.equal(await head(), doc.length - 3 + insert.length)
+      await run("undo")
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("internal targets, title chains, hover cancellation and completions", async () => {
     const doc = "Start\n\n# Parent\n\n## Child\n\nline ^x\n\n[[#Parent#Child|head]] [[#^x]] [alias](My%20Note.md#^id)"
     await mount(doc)
@@ -731,6 +817,30 @@ test("Extended Live Preview in Chrome", async t => {
     await cursor(0)
     assert.equal(await spans.count(), 4)
     assert.equal(await read(), doc)
+  })
+
+  await t.test("drags across inline HTML keep the original anchor and the complete source", async () => {
+    const tag = "<em>hello world</em>", doc = "above\n\na " + tag + " end\n\nbelow"
+    const from = doc.indexOf(tag), to = from + tag.length
+    for (const [a, b] of [[from, to], [to, from], [to, 2], [from, doc.length - 2]]) {
+      await mount(doc)
+      const box = await get(".cm-lp-html-inline em").boundingBox()
+      const point = async pos => {
+        if (pos === from || pos === to)
+          return [box.x + (pos === from ? .75 : box.width - .75), box.y + box.height / 2]
+        const target = await page.evaluate(pos => view.coordsAtPos(pos), pos)
+        return [target.left, (target.top + target.bottom) / 2]
+      }
+      await page.mouse.move(...await point(a))
+      await page.mouse.down()
+      await page.mouse.move(...await point(b), { steps: 6 })
+      assert.equal(await get(".cm-lp-html-inline").count(), 1)
+      await page.mouse.up()
+      await get(".cm-lp-html-source").waitFor()
+      await page.waitForTimeout(170)
+      assert.deepEqual(await page.evaluate(() => [view.state.selection.main.anchor, view.state.selection.main.head]), [a,b])
+      assert.equal(await read(), doc)
+    }
   })
 
   await t.test("an edge click selects the entire inline HTML fragment, unless typing starts first", async () => {

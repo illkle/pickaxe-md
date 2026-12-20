@@ -21,6 +21,17 @@ function clean(doc: Document, html: string, paste = false) {
 class HTMLPreview extends WidgetType {
   constructor(readonly raw: string, readonly block: boolean) { super() }
   eq(other: HTMLPreview) { return this.raw === other.raw && this.block === other.block }
+  ignoreEvent(event: Event) {
+    // At either boundary the browser places its caret outside the widget.
+    // Use CM's drag tracking there so revealing the HTML doesn't reset
+    // the anchor. A drag inside the element selects rendered text natively.
+    if (this.block || event.type !== "mousedown") return true
+    const mouse = event as MouseEvent
+    if (mouse.button || mouse.detail !== 1 || mouse.shiftKey) return true
+    const box = (mouse.target as Element).closest(".cm-lp-html-inline")
+    const point = box?.ownerDocument.caretPositionFromPoint?.(mouse.clientX, mouse.clientY)
+    return !box || !point || box.contains(point.offsetNode)
+  }
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument, win = doc.defaultView!
     const box = doc.createElement(this.block ? "div" : "span")

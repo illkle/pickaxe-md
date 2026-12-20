@@ -84,6 +84,11 @@ function options(mode) {
       if (ref.block) parts.push("^" + ref.block)
       location.hash = [file, ...parts.map(encodeURIComponent)].join("#")
     },
+    dropText({ path, headings, block }) {
+      if (!targetState(path)) return
+      const target = [path, ...headings, ...(block ? ["^" + block] : [])].join("#")
+      return "[[" + target + "]]"
+    },
     suggest,
     preview(ref) {
       const state = targetState(ref.path)

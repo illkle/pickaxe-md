@@ -101,7 +101,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         const parent = ref.node.parent?.name
         if (parent && ["Link", "Image", "Autolink", "LinkReference"].includes(parent)) return
         const url = destination(state.doc.sliceString(ref.from, ref.to), true)
-        if (url) ranges.push(linkMark(url, touchesInline(ref, state), true).range(ref.from, ref.to))
+        if (url) ranges.push(linkMark(url, touchesInline(ref, state), true, !!options.onOpenLink).range(ref.from, ref.to))
         return
       }
       if (ref.name !== "Link" && ref.name !== "Autolink") return
@@ -117,7 +117,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       const value = raw && destination(raw, ref.name === "Autolink")
       if (!value && !placeholder) return
       const active = touchesInline(ref, state)
-      const mark = value ? linkMark(value, active, ref.name === "Autolink") : Decoration.mark({ class: "cm-lp-link" })
+      const mark = value ? linkMark(value, active, ref.name === "Autolink", !!options.onOpenLink) : Decoration.mark({ class: "cm-lp-link" })
       ranges.push(mark.range(left.to, right.from))
       if (active || state.doc.lineAt(right.from).to < ref.to) {
         revealLink(ref, ranges)
@@ -128,9 +128,9 @@ export function links(options: LinkOptions = {}): PreviewFeature {
   }
 }
 
-function linkMark(value: string, active: boolean, bare = false) {
+function linkMark(value: string, active: boolean, bare: boolean, draggable: boolean) {
   return Decoration.mark({
     class: "cm-lp-link" + (bare ? " cm-lp-destination" : ""),
-    attributes: { "data-lp-url": value, title: value, ...(active && { "data-lp-editing": "" }) },
+    attributes: { "data-lp-url": value, title: value, ...(active ? { "data-lp-editing": "" } : draggable && { draggable: "true", tabindex: "-1" }) },
   })
 }

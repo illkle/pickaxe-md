@@ -85,7 +85,7 @@ Paste a URL over a single-line selection to turn it into a link. With multiple s
 
 Use `core({ onOpenLink, onTagClick })` for host actions. A click on a rendered HTTP(S) or mailto link, bare web address or email calls `onOpenLink(url, view, event)`. Clicking a tag calls `onTagClick(tag, view, event)` with its original spelling, excluding the hash. Middle-click and Ctrl/Cmd-click also work on revealed markup and in Source. Use the `MouseEvent` to decide where to open a target. The host validates destinations and decides whether to open or search. The core preset never initiates a request.
 
-Shift-click extends the selection. Plain clicks inside revealed links place the caret. During a drag, markers stay in their original positions until just after release. Double-clicking an entire formatted word selects its paired delimiters too. Triple-click selects a line without its final newline.
+Shift-click extends the selection. Plain clicks inside revealed links place the caret. During a text drag, markers stay in their original positions until just after release. With `onOpenLink` installed, drag a rendered link to copy its URL. The original link and any previous selection remain in the document. Double-clicking an entire formatted word selects its paired delimiters too. Triple-click selects a line without its final newline.
 
 ## Add optional modules
 
@@ -109,6 +109,11 @@ const links = internalLinks({
     return [...notes.keys()].filter(path => path.includes(query)).map(target => ({ target }))
   },
   preview: ({ path }) => notes.get(path),
+  dropText({ path, headings, block }) {
+    if (!notes.has(path)) return
+    const target = [path, ...headings, ...(block ? ["^" + block] : [])].join("#")
+    return "[[" + target + "]]"
+  },
   open: ({ path, headings, block }) => console.log(path, headings, block),
 })
 
@@ -123,7 +128,7 @@ export const extensions = [
 | `folding` | Hover over a heading or a line with indented children to reveal its arrow. Click the arrow to collapse, or click the ellipsis to reopen. Call `toggleFold(view)` for the current line, `foldMore(view)` or `foldLess(view)` to step through enclosing levels, and `foldAll(view)` or `unfoldAll(view)` for the whole note. Folds stay in place across mode changes. |
 | `code` | Add `codeBlocks` to `features` and install `@lezer/highlight@1`. Supply `codeLanguages` as a language lookup or a CodeMirror language description array. Click the language label to copy the code. Moving into the body reveals both fences. Without a matching language the block retains monospace styling. |
 | `picker` | Add `highlightPicker`. Enter a highlight and use the color swatch. On an uncolored highlight, hover over the opening markers to reveal it. Default removes the color prefix. |
-| `internal` | Add `internalLinks(options)`. Type `[[` for suggestions. Tab fills the path and keeps the cursor inside the brackets for a heading, block or alias. Enter accepts the suggestion. Providers can return files, heading chains or block targets. Use `displayLabel` for menu text and `label` for an alias in the document. Use `format: "markdown"` for Markdown link insertion. Click the rendered label to open the target, or use middle-click or Ctrl/Cmd-click from the source. For a local fragment the editor looks up the heading or block in the current document. |
+| `internal` | Add `internalLinks(options)`. Type `[[` for suggestions. Tab fills the path and keeps the cursor inside the brackets for a heading, block or alias. Enter accepts the suggestion. Providers can return files, heading chains or block targets. Use `displayLabel` for menu text and `label` for an alias in the document. Use `format: "markdown"` for Markdown link insertion. Click the rendered label to open the target, or use middle-click or Ctrl/Cmd-click from the source. For a local fragment the editor looks up the heading or block in the current document. With `open` or `dropText` installed, drag a label to copy its target. The optional `dropText(ref, view)` callback can generate Markdown from a host index. Returning `undefined` inserts the plain path and fragment. |
 | `context-menu` | Install `editorMenu(options)` alongside the preset to add the document context menu. Call `runEditorCommand(view, name)` to trigger a command from a toolbar or shortcut. |
 | `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. Use `insertFootnote(view)` to add a numbered reference and append a definition. |
 | `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. |
