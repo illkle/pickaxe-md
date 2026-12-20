@@ -19,6 +19,7 @@ const number = Decoration.mark({ class: "cm-lp-number" })
 const hidden = Decoration.replace({})
 
 export const lists: PreviewFeature = {
+  reveal: "never",
   theme: EditorView.baseTheme({
     ".cm-lp-bullet, .cm-lp-number": { opacity: "0.75" },
     ".cm-lp-number": { fontVariantNumeric: "tabular-nums" },
@@ -26,13 +27,16 @@ export const lists: PreviewFeature = {
   decorate(ref, state, ranges) {
     if (ref.name !== "ListMark") return
     const marker = ref.node
+    const next = marker.nextSibling
+    const task = next?.name === "Task" && next.from <= state.doc.lineAt(ref.to).to
+    const end = task ? next.firstChild?.to ?? ref.to : ref.to
+    if (state.selection.ranges.some(r => r.from <= end && r.to >= ref.from)) return
     if (marker.parent?.parent?.name === "OrderedList") {
       ranges.push(number.range(ref.from, ref.to))
       return
     }
     // A task already has a visible marker. Keep its original indentation.
-    const next = marker.nextSibling
-    if (next?.name === "Task" && next.from <= state.doc.lineAt(ref.to).to) {
+    if (task) {
       ranges.push(hidden.range(ref.from, next.from))
     } else {
       ranges.push(bullet.range(ref.from, ref.to))

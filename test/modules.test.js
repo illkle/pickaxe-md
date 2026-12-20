@@ -2,24 +2,24 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { build } from "esbuild"
 
-const pkg = "pickaxe-md"
-for (const feature of [null, "headings", "inline", "tasks", "lists", "core"]) {
+const modules = ["headings", "inline", "tasks", "lists", "blocks", "links", "syntax", "editor"]
+for (const feature of [null, ...modules, "core"]) {
   test(`bundle with ${feature ?? "engine only"} does not import unrelated modules`, async () => {
+    const name = feature === "syntax" ? "coreSyntax" : feature === "editor" ? "editorOptions" : feature
     const source = [
-      `export { livePreview } from "${pkg}"`,
-      feature ? `export { ${feature} } from "${pkg}/${feature}"` : "",
+      'export { livePreview } from "pickaxe-md"',
+      feature ? `export { ${name} } from "pickaxe-md/${feature}"` : "",
     ].join("\n")
+    const external = ["@codemirror/view", "@codemirror/language", "@codemirror/state"]
+    if (feature === "core" || feature === "syntax") external.push("@lezer/markdown")
+    if (feature === "core" || feature === "editor") external.push("@codemirror/commands", "@codemirror/autocomplete")
+    if (feature === "core") external.push("@codemirror/lang-markdown")
     const result = await build({
       stdin: { contents: source, resolveDir: process.cwd() },
-      format: "esm",
-      bundle: true,
-      write: false,
-      metafile: true,
-      external: ["@codemirror/view", "@codemirror/language", "@codemirror/state",
-        ...(feature === "core" ? ["@codemirror/lang-markdown", "@lezer/markdown"] : [])],
+      format: "esm", bundle: true, write: false, metafile: true, external,
     })
     const expected = ["dist/index.js", "<stdin>"]
-    if (feature === "core") expected.push("dist/headings.js", "dist/inline.js", "dist/lists.js", "dist/tasks.js")
+    if (feature === "core") expected.push(...modules.map(m => `dist/${m}.js`))
     if (feature) expected.push(`dist/${feature}.js`)
     assert.deepEqual(Object.keys(result.metafile.inputs).sort(), expected.sort())
   })

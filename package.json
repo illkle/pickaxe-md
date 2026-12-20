@@ -34,27 +34,48 @@
     "./lists": {
       "types": "./dist/lists.d.ts",
       "import": "./dist/lists.js"
+    },
+    "./blocks": {
+      "types": "./dist/blocks.d.ts",
+      "import": "./dist/blocks.js"
+    },
+    "./links": {
+      "types": "./dist/links.d.ts",
+      "import": "./dist/links.js"
+    },
+    "./syntax": {
+      "types": "./dist/syntax.d.ts",
+      "import": "./dist/syntax.js"
+    },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.js",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:browser": "npm run build && node --test test/browser.mjs"
   },
   "peerDependencies": {
+    "@codemirror/autocomplete": "^6.7.1",
+    "@codemirror/commands": "^6.7.1",
+    "@codemirror/lang-markdown": "^6.0.0",
     "@codemirror/language": "^6.10.0",
     "@codemirror/state": "^6.4.0",
     "@codemirror/view": "^6.26.0",
     "@lezer/common": "^1.2.0",
-    "@codemirror/lang-markdown": "^6.0.0",
     "@lezer/markdown": "^1.0.0"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "^6.7.1",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@lezer/markdown": "^1.8.3",
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2"
   },
   "peerDependenciesMeta": {
@@ -62,6 +83,12 @@
       "optional": true
     },
     "@lezer/markdown": {
+      "optional": true
+    },
+    "@codemirror/commands": {
+      "optional": true
+    },
+    "@codemirror/autocomplete": {
       "optional": true
     }
   }

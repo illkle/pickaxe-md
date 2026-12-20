@@ -53,7 +53,7 @@ test("all ATX levels, closing hashes and nested emphasis, including at the end o
 test("independent features and Lezer delimiters, including literal code and escapes", t => {
   const doc = "\n# **A** _B_ ``c`d`` `**raw**` \\*raw\\*\n- [ ] todo"
   const onlyInline = editor(t, doc, { features: [inline] })
-  assert.deepEqual(lines(onlyInline), ["", "# A B c`d **raw** \\*raw\\*", "- [ ] todo"])
+  assert.deepEqual(lines(onlyInline), ["", "# A B c`d **raw** *raw*", "- [ ] todo"])
   const onlyHeadings = editor(t, doc, { features: [headings] })
   assert.equal(lines(onlyHeadings)[1], doc.split("\n")[1].slice(2))
   const onlyTasks = editor(t, doc, { features: [tasks] })
@@ -61,7 +61,7 @@ test("independent features and Lezer delimiters, including literal code and esca
   assert.ok(onlyTasks.contentDOM.querySelector("input"))
 })
 
-test("all selected lines reveal their source, even at line ends and with multiple cursors", t => {
+test("multiple selections reveal touched spans and leave task labels editable", t => {
   const doc = "# first\n**two**\n_three_\n`four`\n- [ ] five"
   const view = editor(t, doc)
   assert.deepEqual(lines(view), ["# first", "two", "three", "four", "-  five"])
@@ -69,7 +69,7 @@ test("all selected lines reveal their source, even at line ends and with multipl
     EditorSelection.range(doc.indexOf("two"), doc.indexOf("_three")),
     EditorSelection.cursor(doc.length),
   ]) })
-  assert.deepEqual(lines(view), ["first", "**two**", "_three_", "four", "- [ ] five"])
+  assert.deepEqual(lines(view), ["first", "**two**", "_three_", "four", "-  five"])
   assert.equal(view.state.doc.toString(), doc)
 })
 
@@ -160,7 +160,10 @@ test("core installs a Markdown parser, all basic features and a shared mode swit
   view.contentDOM.querySelector(".cm-lp-task").click()
   assert.equal(view.state.sliceDoc(), doc.replace("[ ]", "[x]"))
   view.dispatch({ selection: { anchor: doc.indexOf("test") } })
-  assert.equal(lines(view)[5], "  + [x] `test`")
+  assert.equal(lines(view)[5], "   `test`")
+  assert.ok(view.contentDOM.querySelector(".cm-lp-task"))
+  view.dispatch({ selection: { anchor: doc.indexOf("[ ]") + 1 } })
+  assert.equal(lines(view)[5], "  + [x] test")
   view.dispatch({ effects: setPreviewMode.of("source") })
   assert.deepEqual(lines(view), doc.replace("[ ]", "[x]").split("\n"))
 })
@@ -182,4 +185,108 @@ test("coreFeatures works with a host parser and keeps line breaks before tasks",
   assert.deepEqual(lines(view), ["", "•", "   on next line"])
   view.contentDOM.querySelector(".cm-lp-task").click()
   assert.equal(view.state.sliceDoc(), doc.replace("[ ]", "[x]"))
+})
+
+function preset(t, doc, options = {}) {
+  const view = new EditorView({ parent: document.body, doc, extensions: core(options) })
+  t.after(() => view.destroy())
+  return view
+}
+
+test("inline reveal is scoped to the span at each cursor and preserves its formatting", t => {
+  const doc = "\n**bold** and *italic* then ~~strike~~ and ==🔵color==."
+  const view = preset(t, doc)
+  assert.equal(lines(view)[1], "bold and italic then strike and color.")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-highlight").style.getPropertyValue("--cm-lp-color"), "#2196f366")
+  view.dispatch({ selection: EditorSelection.create(["bold", "color"].map(word =>
+    EditorSelection.cursor(doc.indexOf(word) + 1))) })
+  assert.equal(lines(view)[1], "**bold** and italic then strike and ==🔵color==.")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-strong").textContent, "bold")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-strike").textContent, "strike")
+  view.dispatch({ effects: setPreviewMode.of("source") })
+  assert.deepEqual(lines(view), doc.split("\n"))
+  assert.equal(view.contentDOM.querySelector(".cm-lp-strong"), null)
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("comments remain editable across blank lines, with Markdown after the closing marker", t => {
+  const doc = "\nBefore %%**literal**%% after\n%% block\n\n- [x] hidden\n# literal\n%% **visible**"
+  const view = preset(t, doc)
+  assert.equal(lines(view).at(-1), "%% visible")
+  assert.equal(lines(view)[1], "Before %%**literal**%% after")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-task"), null)
+  assert.ok(view.contentDOM.querySelector(".cm-lp-comment"))
+  const from = doc.indexOf("hidden")
+  view.dispatch({ changes: { from, to: from + 6, insert: "editable" } })
+  assert.equal(view.state.sliceDoc(), doc.replace("hidden", "editable"))
+  assert.ok(undo(view))
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("escaping, code and unfinished spans protect literal text", t => {
+  const doc = "\n\\*raw\\* `==literal== #skip` ==open\n\n~~~md\n%%\n#test ~~strike~~\n~~~"
+  const view = preset(t, doc)
+  assert.equal(lines(view)[1], "*raw* ==literal== #skip ==open")
+  assert.equal(view.contentDOM.querySelector(".cm-lp-tag,.cm-lp-highlight,.cm-lp-comment,.cm-lp-strike"), null)
+  view.dispatch({ selection: { anchor: 2 } })
+  assert.ok(lines(view)[1].startsWith("\\*raw*"))
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("nested quotes, lazy continuation and dividers stay distinct from lists and Setext", t => {
+  const doc = "\n> text\n> > inner\ncontinued\n\n---\n\n- list\n\nTitle\n---\n\n* * *"
+  const view = preset(t, doc)
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-rule").length, 2)
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-bullet").length, 1)
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-quote-marker").length, 3)
+  assert.ok([...view.contentDOM.querySelectorAll(".cm-lp-quote")].some(n => n.textContent.includes("continued")))
+  view.dispatch({ selection: { anchor: doc.indexOf("---") } })
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-rule").length, 1)
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("arbitrary status symbols only change inside a task and undo restores the exact marker", t => {
+  const doc = "\n- [?] first\n- [-] second\n- [🙂] third\n- [abc] skip\n- [ ]\n\n[?] paragraph"
+  const view = preset(t, doc)
+  const boxes = () => [...view.contentDOM.querySelectorAll("input")]
+  assert.deepEqual(boxes().map(b => b.checked), [true, true, true, false])
+  boxes()[2].click()
+  assert.equal(view.state.sliceDoc(), doc.replace("🙂", " "))
+  assert.ok(undo(view))
+  assert.equal(view.state.sliceDoc(), doc)
+  boxes()[0].click()
+  assert.equal(view.state.sliceDoc(), doc.replace("[?]", "[ ]"))
+})
+
+test("modifier clicks delegate tag searches and allowed external destinations to the host", t => {
+  const events = []
+  const doc = "\n#тег/one #1984 #📕 x#no [**label**](https://example.org/a#b) <https://example.org> [local](note.md) [bad](javascript:test)"
+  const view = preset(t, doc, { onOpenLink: url => events.push(url), onTagClick: tag => events.push(tag) })
+  const tags = view.contentDOM.querySelectorAll(".cm-lp-tag")
+  assert.deepEqual([...tags].map(n => n.textContent), ["#тег/one", "#📕"])
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-link").length, 2)
+  const click = node => node.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, ctrlKey: true }))
+  click(tags[0])
+  click(view.contentDOM.querySelector(".cm-lp-strong"))
+  assert.deepEqual(events, ["тег/one", "https://example.org/a#b"])
+  view.dispatch({ selection: { anchor: doc.indexOf("label") + 1 } })
+  assert.ok(lines(view)[1].includes("[**label**](https://example.org/a#b)"))
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("display options, list guides at each parent depth, and disabling defaults", t => {
+  const doc = "top\n- parent\n  - item\n    - child"
+  const view = preset(t, doc, { tabSize: 2, lineNumbers: true, spellcheck: true, direction: "rtl", readableLineLength: 65 })
+  assert.equal(view.state.tabSize, 2)
+  assert.equal(view.contentDOM.dir, "rtl")
+  assert.equal(view.contentDOM.getAttribute("spellcheck"), "true")
+  assert.ok(view.dom.querySelector(".cm-lineNumbers"))
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-guides").length, 2)
+  const last = view.contentDOM.querySelector(".cm-line:last-child")
+  assert.equal(last.style.getPropertyValue("--cm-lp-guides").match(/linear-gradient/g).length, 2)
+  const bare = preset(t, doc, { indentationGuides: false, shortcuts: false, multipleCursors: false, autoPair: false })
+  assert.equal(bare.contentDOM.querySelector(".cm-lp-guides"), null)
+  assert.equal(bare.state.facet(EditorState.allowMultipleSelections), false)
+  bare.dispatch({ changes: { from: 0, insert: "x" } })
+  assert.equal(undo(bare), false)
 })

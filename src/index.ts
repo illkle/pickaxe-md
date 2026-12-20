@@ -5,9 +5,10 @@ import type { SyntaxNodeRef } from "@lezer/common"
 
 export type PreviewMode = "live" | "source"
 
-/** Rules may add inline decorations only. The core skips nodes being edited. */
+/** Rules may add inline and line decorations. Reveal defaults to the active line. */
 export interface PreviewFeature {
   readonly theme?: Extension
+  readonly reveal?: "line" | "span" | "never"
   decorate(node: SyntaxNodeRef, state: EditorState, ranges: Range<Decoration>[]): void
 }
 
@@ -45,8 +46,12 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
         if (node.name === "FencedCode" || node.name === "CodeBlock") return false
         // A node spanning multiple visible fragments needs only one decoration.
         if (node.from <= previousEnd) return
-        if (active.some(line => line.from < node.to && node.from <= line.to)) return
-        for (const feature of features) feature.decorate(node, state, ranges)
+        const onLine = active.some(line => line.from < node.to && node.from <= line.to)
+        const inSpan = onLine && state.selection.ranges.some(r => r.from <= node.to && node.from <= r.to)
+        for (const feature of features) {
+          if (feature.reveal === "span" ? inSpan : feature.reveal !== "never" && onLine) continue
+          feature.decorate(node, state, ranges)
+        }
       },
     })
     previousEnd = to

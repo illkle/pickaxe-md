@@ -14,23 +14,23 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 1 | [Bold and italic][syntax] | ✅ Done | Both asterisk and underscore forms, including nested emphasis. |
 | 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. |
 | 1 | [Headings][syntax] | ✅ Done | Render six ATX levels and hide optional closing hashes. |
-| 1 | [Escaped punctuation][syntax] | 🟡 Partial | Lezer prevents escaped markers from triggering formatting. The backslash stays visible. |
-| 1 | [Strikethrough][syntax] | 🔵 Planned | Recognize paired `~~` markers and style their contents. |
-| 1 | [Horizontal rules][syntax] | 🔵 Planned | Draw a divider for recognized breaks without confusing them with list items. |
-| 1 | [Editor display options][settings] | 🔵 Planned | The host configures line numbers, readable width, tab width, text direction, and spellcheck. |
+| 1 | [Escaped punctuation][syntax] | ✅ Done | Hide the escape backslash in preview and show it when the cursor touches the escape. |
+| 1 | [Strikethrough][syntax] | ✅ Done | Render text between paired `~~` markers with a line through it. |
+| 1 | [Horizontal rules][syntax] | ✅ Done | Replace parsed thematic breaks with dividers. List markers and Setext underlines stay distinct. |
+| 1 | [Editor display options][settings] | ✅ Done | Configure line numbers, readable width in characters, tab width, direction, and spellcheck. |
 | 1 | [Source mode][modes] | ✅ Done | Toggle all preview rules while retaining the document and selection. |
-| 2 | [Live Preview reveal][modes] | 🟡 Partial | Currently reveals whole selected lines. Narrow the reveal to the formatted span under the cursor where appropriate. |
-| 2 | [Multiple cursors][cursors] | 🟡 Partial | Every selection participates in reveal. The host enables multiple selections and binds the gestures. |
+| 2 | [Live Preview reveal][modes] | ✅ Done | Reveal markers for the selected inline spans while keeping adjacent formatting and task labels in preview. |
+| 2 | [Multiple cursors][cursors] | ✅ Done | Alt/Option-click to add cursors, Shift-Alt-drag for a rectangle, and Escape to simplify the selection. |
 | 2 | [Bulleted, numbered, and nested lists][syntax] | ✅ Done | Preview bullets and explicit numbers, keeping the original nesting. Editing commands are tracked separately. |
-| 2 | [Task list checkboxes][syntax] | 🟡 Partial | Toggle space, `x`, or `X` with undo support. Other completion marks such as `[?]` and `[-]` still need parser support. |
-| 2 | [Highlights][syntax] | 🔵 Planned | Recognize `==text==` including the optional color emoji. |
-| 2 | [Inline and block comments][syntax] | 🔵 Planned | Distinguish `%%` comments in the editor and keep their text editable across lines. |
-| 2 | [Blockquotes][syntax] | 🔵 Planned | Style quoted lines, nested quotes, and continuation lines. |
-| 2 | [Tags][tags] | 🔵 Planned | Recognize valid tags and nested paths such as `#research/books`. Delegate search to the host. |
-| 2 | [External links][syntax] | 🔵 Planned | Preview the link label, reveal the destination for editing, and pass activation to the host. |
-| 2 | [Automatic pairing][settings] | 🔵 Planned | Pair brackets, quotes, and Markdown delimiters around a cursor or selection. |
-| 2 | [Indentation guides][settings] | 🔵 Planned | Show the relationship between parent and child items across wrapped lines. |
-| 2 | [Basic editing shortcuts][shortcuts] | 🔵 Planned | The host configures history, clipboard, navigation, and selection commands through the editor keymap. |
+| 2 | [Task list checkboxes][syntax] | ✅ Done | Toggle one Unicode status character. Space is unchecked. Other characters, including `?` and `-`, are checked. Undo restores the original marker. |
+| 2 | [Highlights][syntax] | ✅ Done | Render `==text==` with a default color or a red, orange, yellow, green, blue, or purple circle prefix. |
+| 2 | [Inline and block comments][syntax] | ✅ Done | Keep `%%` comments visible and editable across blank lines. Their contents are styled as literal text. |
+| 2 | [Blockquotes][syntax] | ✅ Done | Style quoted text, nesting, and continuation lines. Reveal quote markers on the active line. |
+| 2 | [Tags][tags] | ✅ Done | Recognize Unicode and nested tags, exclude numeric-only tags, and pass Ctrl/Cmd-clicks to the host. |
+| 2 | [External links][syntax] | ✅ Done | Show link labels, reveal destinations for editing, and delegate Ctrl/Cmd-clicks on HTTP(S) and mailto links to the host. |
+| 2 | [Automatic pairing][settings] | ✅ Done | Pair brackets, quotes, and Markdown delimiters when typing or wrapping a selection. |
+| 2 | [Indentation guides][settings] | ✅ Done | Draw a vertical guide for each parent list level across wrapped lines. |
+| 2 | [Basic editing shortcuts][shortcuts] | ✅ Done | Use CodeMirror history, navigation and editing keymaps with native clipboard handling. Hosts can opt out. |
 | 3 | [Smart lists][settings] | 🟡 Partial | The preset includes CodeMirror’s Markdown keymap. Check continuation, indentation, exiting lists, and numbering against Obsidian. |
 | 3 | [Heading and list folding][folding] | 🔵 Planned | Toggle individual sections and fold or unfold all sections. |
 | 3 | [Code blocks][syntax] | 🟡 Partial | Preview skips code contents. Add block styling and language-aware highlighting with optional language support. |
@@ -63,7 +63,11 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 
 ## Verification
 
-The current suite checks document preservation, selection reveal, task edits and undo, parser integration, and module isolation. For new features, test incomplete input, keyboard access, IME composition, large documents, and behavior when an optional provider is unavailable. Check the packed ESM files and type declarations in a clean consumer.
+Run `npm test` for document preservation, parser integration, selection reveal, task edits, and module isolation. Run `npm run test:browser` with Google Chrome installed for typing, multiple cursors, link activation, undo, and mode switching.
+
+Spot checks in Obsidian 1.15.1 on macOS covered adjacent formatting, color highlights, nested quotes, comments, and task states. The table tracks the specific behavior in each row. Visual details and some interactions can still differ. For example, pickaxe-md treats Markdown inside block comments as literal text, while Obsidian can style a heading inside a dimmed comment.
+
+For new features, test incomplete input, keyboard access, IME composition, large documents, and behavior when an optional provider is unavailable. Check the packed ESM files and type declarations in a clean consumer.
 
 [modes]: https://obsidian.md/help/edit-and-read
 [ofm]: https://obsidian.md/help/obsidian-flavored-markdown

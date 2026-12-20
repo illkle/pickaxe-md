@@ -2,12 +2,12 @@ import { Decoration, WidgetType, type EditorView } from "@codemirror/view"
 import type { PreviewFeature } from "./index.js"
 
 class Checkbox extends WidgetType {
-  constructor(readonly checked: boolean, readonly readOnly: boolean) {
+  constructor(readonly checked: boolean, readonly readOnly: boolean, readonly size: number) {
     super()
   }
 
   eq(other: Checkbox) {
-    return this.checked === other.checked && this.readOnly === other.readOnly
+    return this.checked === other.checked && this.readOnly === other.readOnly && this.size === other.size
   }
 
   toDOM(view: EditorView) {
@@ -24,7 +24,7 @@ class Checkbox extends WidgetType {
       // CodeMirror can reuse this DOM node after edits above the task.
       const from = view.posAtDOM(box) + 1
       view.dispatch({
-        changes: { from, to: from + 1, insert: this.checked ? " " : "x" },
+        changes: { from, to: from + this.size, insert: this.checked ? " " : "x" },
         userEvent: "input.task",
       })
     })
@@ -34,10 +34,14 @@ class Checkbox extends WidgetType {
 
 /** Requires a Markdown parser configured with TaskList from @lezer/markdown. */
 export const tasks: PreviewFeature = {
+  reveal: "never",
   decorate(ref, state, ranges) {
     if (ref.name !== "TaskMarker") return
-    const checked = state.doc.sliceString(ref.from + 1, ref.from + 2) !== " "
-    const widget = new Checkbox(checked, state.readOnly)
+    const line = state.doc.lineAt(ref.from)
+    const start = Math.max(line.from, ref.node.parent?.parent?.from ?? ref.from)
+    if (state.selection.ranges.some(r => r.from <= ref.to && r.to >= start)) return
+    const checked = state.doc.sliceString(ref.from + 1, ref.to - 1) !== " "
+    const widget = new Checkbox(checked, state.readOnly, ref.to - ref.from - 2)
     ranges.push(Decoration.replace({ widget }).range(ref.from, ref.to))
   },
 }

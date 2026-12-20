@@ -2,7 +2,7 @@
 
 A Markdown editor toolkit for CodeMirror 6. Our goal is feature and interaction parity with [Obsidian’s Markdown editor](https://obsidian.md/help/edit-and-read). We want typing, selecting text, and switching between Live Preview and Source to feel as close to Obsidian as possible.
 
-Today, `core()` covers headings, bold, italics, inline code, lists, and checkboxes. Live Preview reveals the Markdown on every line touched by a cursor or selection. Source shows the whole document as written. See the [parity table](https://github.com/illkle/pickaxe-md/blob/main/ROADMAP.md) for current limits and missing features.
+The `core()` preset includes inline formatting, headings, lists, tasks, blockquotes, dividers, comments, tags, and external links. Move a cursor into a formatted span to edit its markers while adjacent spans stay formatted. Source shows the whole document as written. See the [parity table](https://github.com/illkle/pickaxe-md/blob/main/ROADMAP.md) for current limits and missing features.
 
 ## Install from a local archive
 
@@ -11,6 +11,7 @@ In the library checkout, use Node.js 26 and npm to build and test the package.
 ```sh
 npm ci
 npm test
+npm run test:browser  # requires a local installation of Google Chrome
 npm pack
 ```
 
@@ -19,10 +20,11 @@ In your application, replace the path below with the archive you just built.
 ```sh
 npm install /path/to/pickaxe-md-0.1.0.tgz \
   @codemirror/state@6 @codemirror/view@6 @codemirror/language@6 \
+  @codemirror/commands@6 @codemirror/autocomplete@6 \
   @codemirror/lang-markdown@6 @lezer/common@1 @lezer/markdown@1
 ```
 
-The package is private and ships as ESM with TypeScript declarations. Keep one copy of each CodeMirror package in your app. The Markdown peers are required for `pickaxe-md/core` and optional for the individual rules.
+The package is private and ships as ESM with TypeScript declarations. Keep one copy of each CodeMirror package in your app. Install all the peers above for `pickaxe-md/core`. The root engine only requires state, view, language, and Lezer common. The editor helpers use commands and autocomplete. The syntax extension uses Lezer Markdown.
 
 ## Start with one preset
 
@@ -55,7 +57,22 @@ export function dispose() {
 }
 ```
 
-Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves the selection and adds no undo step. The host can install history and key bindings separately.
+Call `dispose()` when removing the editor. Use `core({ mode: "source" })` to start in Source mode. Switching modes preserves the selection and adds no undo step. The preset includes history and key bindings.
+
+## Configure editing
+
+Pass these options directly to `core()`. The display and input settings also work with the standalone `editorOptions()` extension.
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `lineNumbers`, `readableLineLength` | Off | Show the gutter and optionally limit the content width in `ch`, for example `72`. |
+| `direction`, `spellcheck`, `tabSize` | CodeMirror defaults | Set `"ltr"` or `"rtl"`, browser spellcheck, and tab width in columns. |
+| `indentationGuides` | On | Draw vertical guides at parent list markers, including wrapped lines. |
+| `multipleCursors` | On | Alt/Option-click to add a cursor, Shift-Alt-drag for a rectangle, Escape to simplify the selection. |
+| `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
+| `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. CodeMirror handles clipboard events. |
+
+Use `core({ onOpenLink, onTagClick })` for host actions. Ctrl/Cmd-click a previewed HTTP(S) or mailto link to call `onOpenLink(url, view)`. The same gesture on a tag calls `onTagClick(tag, view)` with the original spelling, excluding the hash. Ordinary clicks edit the source. The host validates destinations and decides whether to open or search. The library never initiates a request.
 
 ## Choose individual features
 
@@ -72,27 +89,30 @@ export const extensions = [markdown(), livePreview({ features: [headings] })]
 | Import | Export | What it does |
 | --- | --- | --- |
 | `pickaxe-md/headings` | `headings` | Styles ATX headings H1–H6 and hides opening and optional closing hashes. |
-| `pickaxe-md/inline` | `inline` | Renders bold, italic, nested emphasis, and inline code. |
+| `pickaxe-md/inline` | `inline` | Renders emphasis, inline code, strikethrough, escaped punctuation, and highlights such as `==🔵blue==`. |
 | `pickaxe-md/lists` | `lists` | Shows bullets, keeps explicit numbering and indentation, and removes redundant bullets before task markers. |
-| `pickaxe-md/tasks` | `tasks` | Turns `[ ]`, `[x]`, and `[X]` in task lists into checkboxes. Each click edits one character. Read-only editors disable them. |
+| `pickaxe-md/tasks` | `tasks` | Toggles a single status character. Space is unchecked. Other symbols, including `?` and `-`, are checked. Read-only editors disable toggling. |
+| `pickaxe-md/blocks` | `blocks` | Styles nested quotes, horizontal rules, and editable inline and block comments. |
+| `pickaxe-md/links` | `links(options)` | Styles external links and tags and accepts the same callbacks as the preset. |
+| `pickaxe-md/syntax` | `coreSyntax` | Supplies Markdown parser extensions independently of the editor. |
+| `pickaxe-md/editor` | `editorOptions(options)` | Adds display settings, guides, input behavior, and shortcuts independently of preview. |
 
-If your app already configures Markdown, use `coreFeatures` with that parser. Include Lezer’s `TaskList` extension for checkboxes. Install only one Markdown language and one preview engine per editor.
+If your app already configures Markdown, use `coreFeatures` with that parser. Include `coreSyntax` for the extra Lezer nodes used by highlights, strikethrough, comments, tags, and tasks. Install only one Markdown language and one preview engine per editor.
 
 ```ts
 import { markdown } from "@codemirror/lang-markdown"
-import { TaskList } from "@lezer/markdown"
 import { livePreview } from "pickaxe-md"
-import { coreFeatures } from "pickaxe-md/core"
+import { coreFeatures, coreSyntax } from "pickaxe-md/core"
 
 export const extensions = [
-  markdown({ extensions: TaskList, addKeymap: false }),
+  markdown({ extensions: coreSyntax, addKeymap: false }),
   livePreview({ features: coreFeatures }),
 ]
 ```
 
-To add your own rule, implement `PreviewFeature` from `pickaxe-md`. Its `decorate(node, state, ranges)` method can append inline CodeMirror decorations to `ranges`. The engine visits visible syntax nodes and skips nodes being edited. Avoid retaining the Lezer cursor, adding block widgets, or replacing text across line breaks.
+To add your own rule, implement `PreviewFeature` from `pickaxe-md`. Its `decorate(node, state, ranges)` method can append inline CodeMirror decorations to `ranges`. The engine visits visible syntax nodes. Rules skip active lines by default. Set `reveal: "span"` to skip only selected spans or `reveal: "never"` to manage disclosure inside the rule. Avoid retaining the Lezer cursor, adding block widgets, or replacing text across line breaks.
 
-Override the default theme with `.cm-lp-heading`, `.cm-lp-h1` through `.cm-lp-h6`, `.cm-lp-strong`, `.cm-lp-em`, `.cm-lp-code`, `.cm-lp-bullet`, `.cm-lp-number`, and `.cm-lp-task`.
+Override the default theme with `.cm-lp-heading`, `.cm-lp-h1` through `.cm-lp-h6`, `.cm-lp-strong`, `.cm-lp-em`, `.cm-lp-code`, `.cm-lp-bullet`, `.cm-lp-number`, `.cm-lp-task`, `.cm-lp-strike`, `.cm-lp-highlight`, `.cm-lp-quote`, `.cm-lp-rule`, `.cm-lp-comment`, `.cm-lp-tag`, and `.cm-lp-link`.
 
 ## Save the original Markdown
 
