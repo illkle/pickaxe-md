@@ -24,3 +24,19 @@ for (const feature of [null, ...modules, "core"]) {
     assert.deepEqual(Object.keys(result.metafile.inputs).sort(), expected.sort())
   })
 }
+
+for (const name of ["folding", "code", "picker", "internal", "callouts", "footnotes", "images", "html", "tables"]) {
+  test("optional import isolation for " + name, async () => {
+    const result = await build({
+      stdin: { contents: "export * from 'pickaxe-md/" + name + "'", resolveDir: process.cwd() },
+      format: "esm", bundle: true, write: false, metafile: true,
+      external: ["@codemirror/*", "@lezer/*", "dompurify", "turndown"],
+    })
+    const allowed = new Set(["<stdin>", "dist/index.js", "dist/" + name + ".js"])
+    if (["html","callouts","tables"].includes(name)) allowed.add("dist/preview-blocks.js")
+    if (name === "tables") allowed.add("dist/table-model.js")
+    const modules = Object.keys(result.metafile.inputs)
+    assert.ok(modules.includes("dist/" + name + ".js"))
+    assert.deepEqual(modules.filter(m => !allowed.has(m)), [])
+  })
+}

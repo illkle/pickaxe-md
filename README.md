@@ -6,7 +6,7 @@ The `core()` preset includes inline formatting, headings, lists, tasks, blockquo
 
 ## Try the editor
 
-Run `npm ci` and `npm run demo` in the checkout, then open [the local demo](http://127.0.0.1:5303/). Set `PORT` to change the loopback port. The demo loads the same sample note as the browser tests. Edits stay in the current browser’s local storage. Switch between Live Preview and Source to compare the rendered note with its Markdown.
+Run `npm ci` and `npm run demo` in the checkout, then open [the local demo](http://127.0.0.1:5303/). Set `PORT` to change the loopback port. Use the note selector or open the [extended example](http://127.0.0.1:5303/#extended) to try the optional modules. Each sample has an independent draft. Edits stay in the current browser’s local storage. Switch between Live Preview and Source to compare the rendered note with its Markdown.
 
 ## Install from a local archive
 
@@ -78,7 +78,65 @@ Pass these options directly to `core()`. Except for `appearance`, the display an
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
 | `shortcuts` | On | Install history, default editing and navigation keys, and Markdown list keys. Disable when the host supplies them. CodeMirror handles clipboard events. |
 
-Use `core({ onOpenLink, onTagClick })` for host actions. Ctrl/Cmd-click a previewed HTTP(S) or mailto link, bare web address, or email address to call `onOpenLink(url, view)`. The same gesture on a tag calls `onTagClick(tag, view)` with the original spelling, excluding the hash. Ordinary clicks edit the source. The host validates destinations and decides whether to open or search. The library never initiates a request.
+Use `core({ onOpenLink, onTagClick })` for host actions. Ctrl/Cmd-click a previewed HTTP(S) or mailto link, bare web address, or email address to call `onOpenLink(url, view)`. The same gesture on a tag calls `onTagClick(tag, view)` with the original spelling, excluding the hash. Ordinary clicks edit the source. The host validates destinations and decides whether to open or search. The core preset never initiates a request.
+
+## Add optional modules
+
+Pass preview rules to `core({ features })`. It installs their Lezer syntax extensions alongside the preset. Put standalone CodeMirror extensions such as `folding` and `callouts` next to `core()`. The preset imports none of the modules below.
+
+```ts
+import { core } from "pickaxe-md/core"
+import { callouts } from "pickaxe-md/callouts"
+import { folding } from "pickaxe-md/folding"
+import { footnotes } from "pickaxe-md/footnotes"
+import { highlightPicker } from "pickaxe-md/picker"
+import { internalLinks } from "pickaxe-md/internal"
+import { images } from "pickaxe-md/images"
+import { tables } from "pickaxe-md/tables"
+
+const assets = new Map<string, string>() // Populate with approved object URLs.
+const notes = new Map([["Guide", "Getting started"], ["Plan", "Next steps"]])
+const links = internalLinks({
+  format: "wiki",
+  suggest(query) {
+    return [...notes.keys()].filter(path => path.includes(query)).map(target => ({ target }))
+  },
+  preview: ({ path }) => notes.get(path),
+  open: ({ path, headings, block }) => console.log(path, headings, block),
+})
+
+export const extensions = [
+  core({ features: [tables, footnotes, highlightPicker, links, images(path => assets.get(path))] }),
+  callouts, folding,
+]
+```
+
+| Module | Usage |
+| --- | --- |
+| `folding` | Click gutter arrows or run `toggleFold(view)`, `foldAll(view)` and `unfoldAll(view)`. Entering Source expands folded ranges. |
+| `code` | Add `codeBlocks` to `features` and install `@lezer/highlight@1`. Supply `codeLanguages` as a language lookup or a CodeMirror language description array. Without a matching language the block retains monospace styling. |
+| `picker` | Add `highlightPicker`. Enter a highlight and use the color swatch. Default removes the color prefix. |
+| `internal` | Add `internalLinks(options)`. Type `[[` for suggestions. Providers can return files, heading chains or block targets. Use `format: "markdown"` for Markdown link insertion. Ctrl/Cmd-click opens the target. For a local fragment the editor looks up the heading or block in the current document. |
+| `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. |
+| `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Toggle nested `[!tip]+` and `[!warning]-` blocks independently. The initial sign stays in the source. |
+| `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. |
+| `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for complete blocks approved by the host. The display allowlist excludes attributes, scripts and external resources. Double-click to edit. |
+| `tables` | Add `tables` to `features` and run `insertTable(view)` to insert a grid. Click a cell to edit its Markdown. Tab moves across columns, Enter moves down and Escape leaves the cell. Select a cell and use the table menu to change alignment, add, move, remove or sort rows and columns. Choose Edit Markdown to reveal the source. |
+
+The image resolver and the `suggest` and `preview` callbacks accept an `AbortSignal` as their second argument. Return a value or a promise. Hover previews display plain text. The host owns the index, navigation, asset lifetime and network policy. For code highlighting with JavaScript, install `@codemirror/lang-javascript` and use the following configuration.
+
+```ts
+import { javascriptLanguage } from "@codemirror/lang-javascript"
+import { core } from "pickaxe-md/core"
+import { codeBlocks } from "pickaxe-md/code"
+
+export const extensions = core({
+  features: [codeBlocks],
+  codeLanguages: name => /^(js|javascript)$/i.test(name) ? javascriptLanguage : null,
+})
+```
+
+The demo uses a small local index and a bundled illustration. Tables support top-level pipe tables and single-line cells. Embedded files in cells show a label. Rich paste supports conventional HTML formatting and does not preserve arbitrary styles. Inline HTML and incomplete HTML blocks stay editable as text.
 
 ## Choose individual features
 

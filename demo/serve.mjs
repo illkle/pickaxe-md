@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 const html = await readFile(new URL("index.html", import.meta.url))
 const bundle = await build({
   entryPoints: [fileURLToPath(new URL("editor.js", import.meta.url))],
-  bundle: true, minify: true, write: false, format: "esm", loader: { ".md": "text" },
+  bundle: true, minify: true, write: false, format: "esm", loader: { ".md": "text", ".svg": "text" },
 })
 const assets = new Map([
   ["/", ["text/html", html]],
@@ -22,7 +22,7 @@ const server = createServer((request, response) => {
     "Content-Type": asset[0] + "; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
   })
   response.end(asset[1])
 })

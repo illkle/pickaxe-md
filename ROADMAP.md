@@ -31,28 +31,28 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 2 | [Automatic pairing][settings] | ✅ Done | Pair brackets, quotes, and Markdown delimiters when typing or wrapping a selection. |
 | 2 | [Indentation guides][settings] | ✅ Done | Draw a vertical guide for each parent list level across wrapped lines. |
 | 2 | [Basic editing shortcuts][shortcuts] | ✅ Done | Use CodeMirror history, navigation and editing keymaps, bold and italic toggles, and native clipboard handling. Hosts can opt out. |
-| 3 | [Smart lists][settings] | 🟡 Partial | The preset includes CodeMirror’s Markdown keymap. Check continuation, indentation, exiting lists, and numbering against Obsidian. |
-| 3 | [Heading and list folding][folding] | 🔵 Planned | Toggle individual sections and fold or unfold all sections. |
-| 3 | [Code blocks][syntax] | 🟡 Partial | Preview skips code contents. Add block styling and language-aware highlighting with optional language support. |
-| 3 | [Highlight color picker][syntax] | 🔵 Planned | Show a swatch on cursor entry and update just the chosen color marker. |
-| 3 | [Internal links and display text][links] | 🔵 Planned | Support Wikilinks and Markdown paths, custom labels, and host-controlled navigation. |
-| 3 | [Heading and block references][links] | 🔵 Planned | Handle nested headings, `^id` definitions, and targets like `[[Note#^id]]`. |
-| 3 | [Footnotes][syntax] | 🔵 Planned | Connect named and numbered references to multiline definitions and support inline notes. |
-| 3 | [Callout formatting][callouts] | 🔵 Planned | Render types, icons, custom titles, and title-only callouts. Support inserting a callout around a selection. |
-| 3 | [Images][embeds] | 🔵 Planned | Support Markdown and embedded images with width and height hints. Handle missing resources and delayed loads. |
+| 3 | [Smart lists][settings] | ✅ Done | Enter continues bullets, numbers and tasks, or exits an empty item. Tab and Shift-Tab move list items and renumber consecutive siblings. |
+| 3 | [Heading and list folding][folding] | ✅ Done | Click gutter arrows or use toggle, fold-all and unfold-all commands. Switching to Source expands folds. |
+| 3 | [Code blocks][syntax] | ✅ Done | Style fenced and indented blocks. Highlight tokens with a host-supplied language. The demo supplies JavaScript. |
+| 3 | [Highlight color picker][syntax] | ✅ Done | Show the swatch on cursor entry. Change or remove just the color prefix with one undoable edit. |
+| 3 | [Internal links and display text][links] | ✅ Done | Render wiki aliases and relative Markdown paths. Ctrl/Cmd-click delegates note navigation to the host. |
+| 3 | [Heading and block references][links] | ✅ Done | Resolve local heading chains and block IDs. Send the path, headings and block ID to the host for cross-note links. |
+| 3 | [Footnotes][syntax] | ✅ Done | Connect named and numeric references to definitions with indented continuations. Support inline notes and Ctrl/Cmd-click navigation. |
+| 3 | [Callout formatting][callouts] | ✅ Done | Render types, icons, formatted or default titles, and title-only callouts. Insert a callout around selected lines. |
+| 3 | [Images][embeds] | ✅ Done | Resolve Markdown and wiki images with optional width and height via the host. Handle missing images, delayed delivery and cancellation. |
 | 3 | [Properties display][properties] | ⚪ Not planned | Distinguish frontmatter from ordinary Markdown and support visible, hidden, and raw YAML modes. |
-| 4 | [Nested and foldable callouts][callouts] | 🔵 Planned | Preserve nested Markdown and independent fold states, including the initial open or closed marker. |
-| 4 | [Internal link suggestions][links] | 🔵 Planned | Suggest files, headings, and blocks from the host index and insert the chosen link in the configured format. |
-| 4 | [Linked file previews][links] | 🔵 Planned | Request preview content from the host on hover and cancel stale requests. |
-| 4 | [HTML paste and drop][settings] | 🔵 Planned | Convert rich clipboard or dropped content to Markdown and allow plain paste. |
-| 4 | [HTML in notes][html] | 🔵 Planned | Respect HTML block boundaries and render only sanitized content under the host’s policy. |
+| 4 | [Nested and foldable callouts][callouts] | ✅ Done | Retain nested Markdown. Keep independent fold states with initial + and - markers and preserve them when text moves. |
+| 4 | [Internal link suggestions][links] | ✅ Done | Query a host index for files, headings and blocks after `[[`. Insert the chosen wiki or Markdown link. |
+| 4 | [Linked file previews][links] | ✅ Done | Show plain text from the host on hover. Abort stale requests when the tooltip closes. |
+| 4 | [HTML paste and drop][settings] | ✅ Done | Convert common rich HTML to Markdown and allow plain paste. Preserve ordinary text when HTML is unavailable. |
+| 4 | [HTML in notes][html] | ✅ Done | Render complete, approved HTML blocks through a restricted DOMPurify allowlist. Keep incomplete and inline markup as source. |
 | 4 | [Math][advanced] | ⚪ Not planned | Render inline and display math through an optional renderer. Reveal source and handle incomplete expressions. |
 | 4 | [Mermaid diagrams][advanced] | ⚪ Not planned | Render fenced diagrams with an optional renderer, including internal links and invalid input handling. |
 | 4 | [Audio and PDF embeds][embeds] | ⚪ Not planned | Support playback and PDF page and height parameters through host-provided resources. |
-| 4 | [Table display][advanced] | 🔵 Planned | Parse alignment, empty cells, inline formatting, and escaped pipes in links or embeds. Keep source accessible. |
+| 4 | [Table display][advanced] | ✅ Done | Render top-level pipe tables with alignment, empty cells, inline formatting and escaped pipes in wiki links and embed labels. Reveal Markdown on demand. |
 | 5 | [Embedded notes and fragments][embeds] | ⚪ Not planned | Show live content from another note, heading, list, or block. Refresh on changes and guard against recursive embeds. |
 | 5 | [Typed property editing][properties] | ⚪ Not planned | Edit text, lists, numbers, checkboxes, dates, date-times, and tags with keyboard navigation and localized YAML edits. |
-| 5 | [Visual table editing][advanced] | 🔵 Planned | Insert tables, edit cells, change alignment, add, remove, move, and sort rows or columns. Preserve selection and undo across structural edits. |
+| 5 | [Visual table editing][advanced] | ✅ Done | Insert a grid, edit single-line cells, align columns, and add, move, remove and sort rows or columns. Follow the selected cell and support undo and redo. |
 
 ## Integration boundaries
 
@@ -73,7 +73,16 @@ The comparison uses [the same Markdown note](test/fixtures/Compare.md) in both e
 | Chrome layout regression | Eight vertical positions relative to the first line must stay within 5 CSS pixels of the reference. The test also checks heading height on reveal, task visibility during label edits, theme switching, and exact Source text. |
 | Chrome interaction tests | Keyboard pairing and deletion, bold and italic shortcuts, wrapped text, rectangular selections, undo, and callbacks. These checks verify pickaxe-md behavior independently of Obsidian. |
 
-Exact font rendering varies across platforms. The light palette, keyboard edge cases, and wrapped layouts still need direct comparison with Obsidian. The host chooses how to handle links and tags. The interactive highlight color picker remains under Effort 3.
+The [extended fixture](test/fixtures/Extended.md) uses [a local image](test/fixtures/sample.svg) and links to Compare. The following checks distinguish observations in the reference editor from automated tests of this package.
+
+| Evidence | Scope |
+| --- | --- |
+| Obsidian 1.15.1 on macOS, manual | Compared Enter → Tab → Shift-Tab → Enter in a numbered list, moving into both highlights, wiki aliases and fragments, footnote layout, expanded and collapsed callouts, a title-only callout, a JavaScript fence, aligned cells with an escaped wiki alias, HTML and a missing image. |
+| Chrome, automated | Replayed the ordered list keys with cursor offsets. Tested folding and Source, task continuation, color changes, link completion, navigation, hover cancellation, footnotes, nested toggles, image sizing, HTML sanitization, paste and drop, read-only mode, table editing and undo. |
+
+Remaining verification includes direct comparison of table editing shortcuts, the color menu, rich clipboard input, the successful image load and provider-driven suggestions in Obsidian. The demo uses a native color selector, a table action menu and a small sample index. Embedded files in cells appear as labels. Complex mixed list indentation, composed input and very large tables need more testing.
+
+Exact font rendering varies across platforms. The light palette, keyboard edge cases, and wrapped layouts still need direct comparison with Obsidian. The host chooses how to handle links and tags. Done tracks the behavior in the table. It does not imply a pixel-for-pixel match or identical behavior on every keyboard layout.
 
 For new features, test incomplete input, keyboard access, IME composition, large documents, and behavior when an optional provider is unavailable. Check the packed ESM files and type declarations in a clean consumer.
 

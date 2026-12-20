@@ -1,0 +1,163 @@
+import { autocompletion, type CompletionSource } from "@codemirror/autocomplete"
+import { syntaxTree } from "@codemirror/language"
+import { EditorState } from "@codemirror/state"
+import { Decoration, EditorView, hoverTooltip } from "@codemirror/view"
+import type { SyntaxNode } from "@lezer/common"
+import { previewMode } from "./index.js"
+import type { CoreFeature } from "./core.js"
+
+export interface Reference {
+  path: string
+  headings: string[]
+  block?: string
+}
+
+export function parseReference(target: string): Reference {
+  const [path, ...parts] = target.split("#")
+  const block = parts.at(-1)?.startsWith("^") ? parts.pop()!.slice(1) : undefined
+  return { path, headings: parts, block }
+}
+
+export function findReference(state: EditorState, ref: Reference) {
+  const stack: { name: string, level: number }[] = []
+  let found: number | undefined
+  if (!ref.block && !ref.headings.length) return 0
+  syntaxTree(state).iterate({ enter(n) {
+    if (found != null || ["FencedCode", "CodeBlock", "BlockComment"].includes(n.name)) return false
+    const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
+    if (heading) {
+      const level = Number(heading[2])
+      while (stack.length && stack.at(-1)!.level >= level) stack.pop()
+      const name = state.doc.lineAt(n.from).text.replace(/^\s*#+\s+|\s+#+\s*$/g, "").trim()
+      stack.push({ name, level })
+    }
+    const matches = ref.headings.every((part, i) =>
+      part.toLowerCase() === stack[stack.length - ref.headings.length + i]?.name.toLowerCase())
+    if (matches && (ref.block ? n.name === "BlockId" && state.sliceDoc(n.from + 1, n.to) === ref.block : heading)) found = n.from
+  } })
+  return found
+}
+
+export interface LinkSuggestion {
+  target: string
+  label?: string
+  detail?: string
+}
+export interface InternalOptions {
+  open?: (ref: Reference, view: EditorView) => void
+  suggest?: (query: string, signal: AbortSignal) => readonly LinkSuggestion[] | Promise<readonly LinkSuggestion[]>
+  format?: "wiki" | "markdown"
+  preview?: (ref: Reference, signal: AbortSignal) => string | undefined | Promise<string | undefined>
+}
+
+function completion(suggest: NonNullable<InternalOptions["suggest"]>, format: InternalOptions["format"]): CompletionSource {
+  return async cx => {
+    const prefix = cx.matchBefore(/\[\[[^\[\]\n|]*/)
+    if (!prefix) return null
+    for (let n: SyntaxNode | null = syntaxTree(cx.state).resolve(prefix.from, 1); n; n = n.parent)
+      if (["InlineCode","CodeBlock","FencedCode","HTMLBlock","InlineComment","BlockComment"].includes(n.name)) return null
+    const controller = new AbortController()
+    cx.addEventListener("abort", () => controller.abort(), { onDocChange: true })
+    try {
+      const choices = await suggest(prefix.text.slice(2), controller.signal)
+      if (cx.aborted) return null
+      return { from: prefix.from, filter: false, options: choices.map(({ target, label, detail }) => ({
+        label: label || target, detail, apply(view: EditorView, _item, from, to) {
+          if (view.state.readOnly) return
+          const end = to + (/^\]{1,2}/.exec(view.state.sliceDoc(to, to + 2))?.[0].length ?? 0)
+          const insert = format === "markdown"
+            ? "[" + (label || target).replace(/\]/g, "\\]") + "](" + target.replace(/ /g, "%20").replace(/\)/g, "%29") + ")"
+            : "[[" + target + (label && label !== target ? "|" + label : "") + "]]"
+          view.dispatch({ changes: { from, to: end, insert }, selection: { anchor: from + insert.length }, userEvent: "input.complete" })
+        },
+      })) }
+    } catch { return null }
+  }
+}
+
+function destination(node: SyntaxNode, state: EditorState) {
+  if (node.name === "WikiLink") {
+    const raw = state.sliceDoc(node.from + 2, node.to - 2)
+    const [target, alias] = raw.split("|")
+    if (!target || alias === "") return
+    const from = alias ? node.from + 3 + target.length : node.from + 2 + Number(target.startsWith("#"))
+    return { target, from, to: node.to - 2 }
+  }
+  if (node.name !== "Link") return
+  const url = node.getChild("URL"), [open, close] = node.getChildren("LinkMark")
+  if (!url || !close || close.from <= open.to) return
+  let target = state.sliceDoc(url.from, url.to).replace(/^<|>$/g, "")
+  if (/^(?:[\w+.-]+:|\/\/)/.test(target)) return
+  try { target = decodeURIComponent(target) } catch { return }
+  return { target, from: open.to, to: close.from }
+}
+
+export function internalLinks(options: InternalOptions = {}): CoreFeature {
+  const source = options.suggest && completion(options.suggest, options.format)
+  return {
+    syntax: {
+      defineNodes: ["WikiLink", "BlockId"],
+      parseInline: [{
+        name: "WikiLink", before: "Link",
+        parse(cx, ch, pos) {
+          if (ch === 94 && (pos === cx.offset || /\s/.test(cx.slice(pos-1, pos)))) {
+            const id = /^\^[a-zA-Z0-9-]+(?=[ \t]*(?:\n|$))/.exec(cx.text.slice(pos - cx.offset))
+            if (id) return cx.addElement(cx.elt("BlockId", pos, pos + id[0].length))
+          }
+          if (ch !== 91 || cx.char(pos + 1) !== 91 || cx.char(pos - 1) === 33) return -1
+          const match = /^\[\[[^\[\]\n]+\]\]/.exec(cx.text.slice(pos - cx.offset))
+          return match ? cx.addElement(cx.elt("WikiLink", pos, pos + match[0].length)) : -1
+        },
+      }],
+    },
+    reveal: "never",
+    theme: [
+      EditorView.baseTheme({
+        ".cm-lp-internal": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", cursor: "pointer" },
+        ".cm-lp-id": { fontSize: ".8em", verticalAlign: "super", opacity: ".8" },
+        ".cm-lp-preview": { maxWidth: "28em", padding: "1em", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
+      }),
+      EditorView.domEventHandlers({
+        mousedown(event, view) {
+          if (!(event.metaKey || event.ctrlKey) || event.button) return false
+          const target = (event.target as Element).closest<HTMLElement>("[data-lp-target]")?.dataset.lpTarget
+          if (!target) return false
+          const link = parseReference(target)
+          const pos = !link.path ? findReference(view.state, link) : undefined
+          if (pos != null) view.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
+          else options.open?.(link, view)
+          return true
+        },
+      }),
+      source ? [EditorState.languageData.of(() => [{ autocomplete: source }]), autocompletion()] : [],
+      options.preview ? hoverTooltip((view, pos) => {
+        if (previewMode(view.state) !== "live") return null
+        let n: SyntaxNode | null = syntaxTree(view.state).resolve(pos, 1)
+        while (n && !["WikiLink", "Link"].includes(n.name)) n = n.parent
+        if (!n) return null
+        const link = destination(n, view.state)
+        if (!link) return null
+        return { pos: n.from, end: n.to, create() {
+          const controller = new AbortController()
+          const dom = view.dom.ownerDocument.createElement("div")
+          dom.className = "cm-lp-preview"
+          dom.textContent = link.target
+          Promise.resolve().then(() => options.preview!(parseReference(link.target), controller.signal)).then(text => {
+            if (text && !controller.signal.aborted) dom.textContent = text
+          }).catch(() => {})
+          return { dom, destroy: () => controller.abort() }
+        } }
+      }, { hideOnChange: true }) : [],
+    ],
+    decorate(ref, state, ranges) {
+      if (ref.name === "BlockId") ranges.push(Decoration.mark({ class: "cm-lp-id" }).range(ref.from, ref.to))
+      if (ref.name !== "WikiLink" && ref.name !== "Link") return
+      const link = destination(ref.node, state)
+      if (!link || link.from >= link.to) return
+      const active = state.selection.ranges.some(r => r.from <= ref.to && r.to >= ref.from)
+      const marker = active ? Decoration.mark({ class: "cm-lp-mark" }) : Decoration.replace({})
+      ranges.push(marker.range(ref.from, link.from), marker.range(link.to, ref.to),
+        Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target } }).range(link.from, link.to))
+    },
+  }
+}
