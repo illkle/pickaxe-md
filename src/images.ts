@@ -1,9 +1,11 @@
-import { Prec, StateEffect, StateField, type EditorState } from "@codemirror/state"
+import { Prec, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType, keymap, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { literalRanges, setPreviewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
+import { linkText, revealLink } from "./markers.js"
 import { previewBlocks } from "./preview-blocks.js"
+import { inlineImage, inlineKeys, owner, type InlineImage } from "./inline-editor.js"
 
 export type ImageResolver = (path: string, signal: AbortSignal) => string | undefined | Promise<string | undefined>
 
@@ -34,10 +36,12 @@ const focus = StateField.define<ImageFocus | null>({
 
 // Offsets relative to the image keep a widget reusable after edits above it.
 // Change only the dimensions, preserving titles, aliases and URL escaping.
-function readImage(node: SyntaxNode, state: EditorState) {
-  const raw = state.doc.sliceString(node.from, node.to)
+const wikiImage = /^!\[\[[^\]\n|]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif)(?:\|[^\]\n]+)?\]\]/i
+
+function readImage(node: SyntaxNode, raw: string) {
   if (raw.includes("\n")) return
-  const wiki = node.name === "ImageEmbed"
+  const wiki = node.name === "ImageEmbed" || node.name === "CellLink"
+  if (wiki && !wikiImage.test(raw)) return
   let path: string, pathAt: number, labelAt: number, labelEnd: number
   if (wiki) {
     pathAt = 3
@@ -48,7 +52,7 @@ function readImage(node: SyntaxNode, state: EditorState) {
   } else {
     const url = node.getChild("URL")
     if (!url) return
-    path = state.doc.sliceString(url.from, url.to).replace(/^<|>$/g, "")
+    path = raw.slice(url.from - node.from, url.to - node.from).replace(/^<|>$/g, "")
     pathAt = url.from - node.from + Number(raw[url.from - node.from] === "<")
     labelAt = 2
     labelEnd = raw.lastIndexOf("](", pathAt)
@@ -61,6 +65,36 @@ function readImage(node: SyntaxNode, state: EditorState) {
 }
 type ImageData = NonNullable<ReturnType<typeof readImage>>
 
+// Static cells have no CodeMirror document of their own until activation.
+// Render only the asset. The inline editor supplies selection and controls.
+function staticImage(resolve: ImageResolver): InlineImage {
+  return (view, node, raw, signal) => {
+    const data = readImage(node, raw)
+    if (!data) return
+    const img = view.dom.ownerDocument.createElement("img")
+    img.className = "cm-lp-cell-image"
+    img.alt = data.alt || data.path
+    img.referrerPolicy = "no-referrer"
+    img.draggable = false
+    if (data.width) img.width = data.width
+    if (data.height) img.height = data.height
+    const missing = () => {
+      if (!signal.aborted) {
+        img.replaceWith(img.alt)
+        view.requestMeasure()
+      }
+    }
+    img.onload = () => { if (!signal.aborted) view.requestMeasure() }
+    img.onerror = missing
+    Promise.resolve().then(() => !signal.aborted && resolve(data.path, signal)).then(src => {
+      if (signal.aborted) return
+      if (src) img.src = src
+      else missing()
+    }).catch(missing)
+    return img
+  }
+}
+
 function resize(view: EditorView, from: number, data: ImageData, width?: number) {
   if (view.state.readOnly || view.state.doc.sliceString(from, from + data.raw.length) !== data.raw) return
   const start = from + (data.wiki && !data.alt ? 3 + data.path.length : data.labelAt + data.alt.length)
@@ -71,7 +105,7 @@ function resize(view: EditorView, from: number, data: ImageData, width?: number)
 }
 
 function clampWidth(view: EditorView, width: number) {
-  return Math.round(Math.max(20, Math.min(view.contentDOM.clientWidth, width)))
+  return Math.round(Math.max(20, Math.min(owner(view).contentDOM.clientWidth, width)))
 }
 
 function edit(view: EditorView, from: number, data: ImageData, box: HTMLElement, label: boolean) {
@@ -199,6 +233,7 @@ class Picture extends WidgetType {
       if (request.signal.aborted) return
       if (!src) return fail()
       const img = doc.createElement("img")
+      img.referrerPolicy = "no-referrer"
       img.onload = () => { if (!request.signal.aborted) view.requestMeasure() }
       img.onerror = fail
       tools.prepend(action("⤢", "Zoom image", () => zoom(view, img, this.data.path, request.signal)))
@@ -239,7 +274,8 @@ function zoom(view: EditorView, img: HTMLImageElement, path: string, signal: Abo
   close.onclick = () => dialog.close()
   const full = doc.createElement("img")
   full.draggable = false
-  const gallery = Array.from(view.contentDOM.querySelectorAll<HTMLImageElement>(".cm-lp-image img"))
+  full.referrerPolicy = "no-referrer"
+  const gallery = Array.from(owner(view).contentDOM.querySelectorAll<HTMLImageElement>(".cm-lp-image img, img.cm-lp-cell-image[src]"))
   if (!gallery.includes(img)) return
   let index = gallery.indexOf(img), level = 0, x = 0, y = 0
   const steps = [1, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 4, 4.8, 5.8, 7, 8.4, 10]
@@ -360,7 +396,7 @@ function imageRendering(resolve: ImageResolver) {
         ranges.push(Decoration.line({ attributes: { style: "min-height:" + current.editHeight + "px" } }).range(from))
       return
     }
-    const data = readImage(node, state)
+    const data = readImage(node, state.doc.sliceString(from, to))
     if (data) {
       const widget = new Picture(data, resolve, active, state.readOnly)
       ranges.push(Decoration.replace({ widget }).range(from, to))
@@ -390,6 +426,11 @@ function imageRendering(resolve: ImageResolver) {
   const editPath = onImage((view, { box, data, range }) => edit(view, range.from, data, box, false))
   const erase = onImage((view, { range }) => remove(view, range))
   return [
+    inlineImage.of(staticImage(resolve)),
+    inlineKeys.of((view, key) => {
+      const current = view.state.field(focus)
+      return !!current && (key === "Enter" || (current.editHeight == null ? key === "Tab" : key === "Escape"))
+    }),
     focus, rendered, EditorView.atomicRanges.of(view => view.state.field(rendered).decorations),
     EditorView.contentAttributes.from(focus, value => ({ class: value && value.editHeight == null ? "cm-lp-has-image" : "" })),
     Prec.highest(keymap.of([
@@ -423,19 +464,21 @@ function imageRendering(resolve: ImageResolver) {
 
 export function images(resolve: ImageResolver): CoreFeature {
   return {
+    inline: true,
     syntax: { defineNodes: ["ImageEmbed"], parseInline: [{
       name: "ImageEmbed", before: "Image",
       parse(cx, ch, pos) {
         if (ch !== 33 || cx.char(pos + 1) !== 91) return -1
-        const match = /^!\[\[[^\]\n|]+\.(?:png|jpe?g|gif|webp|svg|bmp|avif)(?:\|[^\]\n]+)?\]\]/i.exec(cx.text.slice(pos - cx.offset))
+        const match = wikiImage.exec(cx.text.slice(pos - cx.offset))
         return match ? cx.addElement(cx.elt("ImageEmbed", pos, pos + match[0].length)) : -1
       },
     }] },
     reveal: "never",
-    theme: [imageRendering(resolve), EditorView.baseTheme({
+    theme: [linkText, imageRendering(resolve), EditorView.baseTheme({
       ".cm-lp-image": { display: "inline-flex", verticalAlign: "bottom", position: "relative",
         maxWidth: "100%", borderRadius: "8px", textAlign: "center", cursor: "default" },
       ".cm-lp-missing:only-of-type": { width: "100%", paddingBlock: ".5em", background: "#8881" },
+      ".cm-lp-cell-image": { maxWidth: "100%", verticalAlign: "middle", borderRadius: "4px" },
       ".cm-lp-image img": { display: "block", maxWidth: "100%", borderRadius: "inherit" },
       ".cm-content.cm-lp-has-image": { caretColor: "transparent" },
       ".cm-lp-image-selected": { cursor: "zoom-in" },
@@ -459,6 +502,11 @@ export function images(resolve: ImageResolver): CoreFeature {
       ".cm-lp-zoom div": { position: "absolute", zIndex: "1", top: ".7em" },
       ".cm-lp-zoom img": { maxWidth: "95vw", maxHeight: "calc(95dvh - 3rem)", objectFit: "contain", touchAction: "none" },
     })],
-    decorate() {},
+    decorate(node, state, ranges) {
+      if (node.name !== "Image" && node.name !== "ImageEmbed") return
+      const current = state.field(focus)
+      if (current?.editHeight != null && current.from === node.from && current.to === node.to)
+        revealLink(node, ranges)
+    },
   }
 }

@@ -3,9 +3,10 @@ import { syntaxTree } from "@codemirror/language"
 import { EditorState, Prec } from "@codemirror/state"
 import { Decoration, EditorView, hoverTooltip, keymap } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
+import { inlineKeys, owner } from "./inline-editor.js"
 import { previewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
-import { conceal, linkGestures, touchesInline } from "./markers.js"
+import { conceal, linkGestures, linkText, revealLink, touchesInline } from "./markers.js"
 
 export interface Reference {
   path: string
@@ -83,6 +84,8 @@ function completeLink(view: EditorView, keepOpen: boolean) {
 
 function completion(suggest: NonNullable<InternalOptions["suggest"]>, format: InternalOptions["format"]): CompletionSource {
   return async cx => {
+    // A mirrored edit in an unfocused parent must not open a second menu.
+    if (cx.view && !cx.view.hasFocus) return null
     const prefix = cx.matchBefore(/\[\[[^\[\]\n|]*/)
     if (!prefix) return null
     for (let n: SyntaxNode | null = syntaxTree(cx.state).resolve(prefix.from, 1); n; n = n.parent)
@@ -144,7 +147,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       }],
     },
     reveal: "never",
-    theme: [
+    theme: [linkText,
       EditorView.baseTheme({
         ".cm-tooltip-autocomplete:has(.cm-lp-choice)": {
           background: "light-dark(#fff, #252525)", color: "inherit", padding: "5px",
@@ -183,12 +186,17 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
         const link = parseReference(target)
         if (link.path && !options.open) return
         return { activate() {
-          const pos = !link.path ? findReference(view.state, link) : undefined
-          if (pos != null) view.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
-          else options.open?.(link, view, event)
+          const parent = owner(view)
+          const pos = !link.path ? findReference(parent.state, link) : undefined
+          if (pos != null) {
+            parent.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
+            if (parent !== view) parent.focus()
+          } else options.open?.(link, parent, event)
         } }
       }),
-      source ? [EditorState.languageData.of(() => [{ autocomplete: source }]), autocompletion({
+      source ? [
+        inlineKeys.of((view, key) => /^(?:Tab|Enter|ArrowUp|ArrowDown|Escape)$/.test(key) && !!selectedCompletion(view.state)),
+        EditorState.languageData.of(() => [{ autocomplete: source }]), autocompletion({
           optionClass: choice => wikiTarget in choice ? "cm-lp-choice" : "",
         }),
         Prec.highest(keymap.of([
@@ -220,10 +228,8 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       const link = destination(ref.node, state)
       if (!link || link.from >= link.to) return
       const active = touchesInline(ref, state)
-      if (active) {
-        const marker = Decoration.mark({ class: "cm-lp-mark" })
-        ranges.push(marker.range(ref.from, link.from), marker.range(link.to, ref.to))
-      } else conceal(ranges, ref.from, link.from, link.to, ref.to)
+      if (active) revealLink(ref, ranges)
+      else conceal(ranges, ref.from, link.from, link.to, ref.to)
       ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target, ...(active && { "data-lp-editing": "" }) } }).range(link.from, link.to))
     },
   }

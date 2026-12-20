@@ -1,9 +1,10 @@
 import { Decoration, EditorView } from "@codemirror/view"
+import { owner } from "./inline-editor.js"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import type { PreviewFeature } from "./index.js"
-import { conceal, externalDestination as destination, linkGestures, touchesInline } from "./markers.js"
+import { conceal, externalDestination as destination, linkGestures, linkText, revealLink, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
   onOpenLink?: (url: string, view: EditorView, event: MouseEvent) => void
@@ -32,11 +33,11 @@ function reference(state: EditorState, label: string) {
 export function links(options: LinkOptions = {}): PreviewFeature {
   return {
     reveal: "never",
-    theme: [
+    theme: [linkText,
       EditorView.baseTheme({
         ".cm-lp-link": { color: "var(--cm-lp-accent, #7d68d6)", textDecoration: "underline" },
         ".cm-lp-link:not([data-lp-editing]), .cm-lp-tag": { cursor: "pointer" },
-        ".cm-lp-link[data-lp-editing]": { textDecoration: "none" },
+        ".cm-lp-link[data-lp-editing]:not(.cm-lp-destination)": { textDecoration: "none" },
         ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "color-mix(in srgb, var(--cm-lp-interactive,#8a5cf5) 10%, transparent)",
           borderRadius: "1em", padding: ".25em .65em", fontSize: ".875em" },
       }),
@@ -62,8 +63,8 @@ export function links(options: LinkOptions = {}): PreviewFeature {
             }
           }
         }
-        if (url && options.onOpenLink) return { activate: () => options.onOpenLink!(url, view, event) }
-        if (tag && options.onTagClick) return { placeCaret: true, activate: () => options.onTagClick!(tag, view, event) }
+        if (url && options.onOpenLink) return { activate: () => options.onOpenLink!(url, owner(view), event) }
+        if (tag && options.onTagClick) return { placeCaret: true, activate: () => options.onTagClick!(tag, owner(view), event) }
       }),
     ],
     decorate(ref, state, ranges) {
@@ -77,7 +78,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         const parent = ref.node.parent?.name
         if (parent && ["Link", "Image", "Autolink", "LinkReference"].includes(parent)) return
         const url = destination(state.doc.sliceString(ref.from, ref.to), true)
-        if (url) ranges.push(linkMark(url, false, touchesInline(ref, state)).range(ref.from, ref.to))
+        if (url) ranges.push(linkMark(url, false, touchesInline(ref, state), true).range(ref.from, ref.to))
         return
       }
       if (ref.name !== "Link" && ref.name !== "Autolink") return
@@ -93,19 +94,18 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       const value = raw && destination(raw, ref.name === "Autolink")
       if (!value && !placeholder) return
       const active = touchesInline(ref, state)
-      const mark = value ? linkMark(value, !active && ref.name === "Link", active) : Decoration.mark({ class: "cm-lp-link" })
+      const mark = value ? linkMark(value, !active && ref.name === "Link", active, ref.name === "Autolink") : Decoration.mark({ class: "cm-lp-link" })
       ranges.push(mark.range(left.to, right.from))
       if (active || state.doc.lineAt(right.from).to < ref.to) {
-        const marker = Decoration.mark({ class: "cm-lp-mark" })
-        ranges.push(marker.range(left.from, left.to), marker.range(right.from, ref.to))
+        revealLink(ref, ranges)
       } else conceal(ranges, left.from, left.to, right.from, ref.to)
     },
   }
 }
 
-function linkMark(value: string, icon: boolean, active: boolean) {
+function linkMark(value: string, icon: boolean, active: boolean, bare = false) {
   return Decoration.mark({
-    class: icon ? "cm-lp-link cm-lp-link-icon" : "cm-lp-link",
+    class: "cm-lp-link" + (icon ? " cm-lp-link-icon" : bare ? " cm-lp-destination" : ""),
     attributes: { "data-lp-url": value, title: value, ...(active && { "data-lp-editing": "" }) },
   })
 }

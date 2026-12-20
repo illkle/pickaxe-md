@@ -36,6 +36,39 @@ export function conceal(ranges: Range<Decoration>[], from: number, start: number
   if (end < to) ranges.push(hidden.range(end, to))
 }
 
+export const linkText = EditorView.baseTheme({
+  ".cm-lp-destination": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", wordBreak: "break-all" },
+  ".cm-lp-link-label": { color: "var(--cm-lp-accent,#9870ea)", wordBreak: "break-word" },
+})
+
+// Paths wrap at any character, including while editing a long data URL.
+// Labels still wrap at word boundaries. Distinguish the brackets from both.
+export function revealLink(ref: SyntaxNodeRef, ranges: Range<Decoration>[]) {
+  const marker = Decoration.mark({ class: "cm-lp-mark" })
+  const label = Decoration.mark({ class: "cm-lp-link-label" })
+  const destination = Decoration.mark({ class: "cm-lp-destination" })
+  if (ref.name === "WikiLink" || ref.name === "ImageEmbed") {
+    const start = ref.from + (ref.name === "WikiLink" ? 2 : 3)
+    ranges.push(marker.range(ref.from, start), label.range(start, ref.to - 2), marker.range(ref.to - 2, ref.to))
+    return
+  }
+  const [left, right] = ref.node.getChildren("LinkMark")
+  if (!left || !right) return
+  ranges.push(marker.range(ref.from, left.to), marker.range(right.from, right.to))
+  if (left.to < right.from && ref.name === "Image") ranges.push(label.range(left.to, right.from))
+  if (ref.to <= right.to) return
+  const url = ref.node.getChild("URL") ?? ref.node.getChild("LinkLabel")
+  if (!url) {
+    ranges.push(marker.range(right.to, ref.to))
+    return
+  }
+  const trim = Number(url.name === "LinkLabel")
+  const from = url.from + trim, to = url.to - trim
+  ranges.push(destination.range(right.to, ref.to))
+  if (from > right.to) ranges.push(marker.range(right.to, from))
+  if (to < ref.to) ranges.push(marker.range(to, ref.to))
+}
+
 // Rendered links keep the caret in place until the click completes. A
 // plain click on revealed markup is an edit. Shift and Alt remain available
 // for extending a selection and adding cursors.

@@ -20,7 +20,7 @@ export const sourceText: PreviewFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
     ".cm-lp-raw-link, .cm-lp-raw-url": { color: "var(--cm-lp-accent,#9870ea)" },
-    ".cm-lp-raw-url": { textDecoration: "underline" },
+    ".cm-lp-raw-url": { textDecoration: "underline", wordBreak: "break-all" },
     ".cm-lp-raw-muted": { lineHeight: "1", fontFamily: "ui-monospace, monospace", color: "var(--cm-lp-muted,#888)" },
     ".cm-lp-code.cm-lp-raw-code": { paddingInline: "0" },
     ".cm-line.cm-lp-raw-item": { fontVariantNumeric: "tabular-nums", paddingBlock: ".075em", paddingInlineStart: "calc(6px + var(--cm-lp-indent))",

@@ -829,6 +829,67 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("images in a table share the parent resolver, key bindings, escaping and history", async () => {
+    const doc = "x\n\n| A | B |\n| --- | --- |\n| ![Alt\\|80x40](pic.png) | Test |\n| ![[icon.png\\|90]] | More |"
+    await mount(doc)
+    const pictures = get(".cm-lp-table .cm-lp-cell-image[src]")
+    assert.deepEqual(await pictures.evaluateAll(els => els.map(el => [el.alt, el.width, el.getAttribute("height")])),
+      [["Alt",80,"40"], ["icon.png",90,null]])
+    await pictures.first().click()
+    const active = () => page.evaluate(() => cellState())
+    const original = "![Alt|80x40](pic.png)"
+    assert.deepEqual(await active(), [original,0,0])
+    assert.ok(await page.evaluate(() => events.includes("aborted")))
+    await key.press("ArrowRight")
+    assert.equal(await get("td .cm-lp-image-selected").count(), 1)
+    await key.press("Enter")
+    assert.deepEqual(await active(), [original,13,20])
+    await key.press("Escape")
+    await key.press("Tab")
+    assert.deepEqual(await active(), [original,2,11])
+    await key.press("Escape")
+    for (const [k, label] of [["=","Alt\\|100"], ["-","Alt\\|75"], ["0","Alt"]]) {
+      await key.press(k)
+      assert.equal(await read(), doc.replace("Alt\\|80x40", label))
+    }
+    await key.press("ControlOrMeta+z")
+    assert.equal(await read(), doc.replace("80x40", "75"))
+    await mount(doc)
+    await pictures.last().click({ position: { x: 8, y: 8 } })
+    await key.press("ArrowRight")
+    await key.press("Enter")
+    assert.deepEqual(await active(), ["![[icon.png|90]]",3,11])
+    await key.press("Escape")
+    await key.press("0")
+    assert.equal(await read(), doc.replace("\\|90", ""))
+    await mode("source")
+    assert.equal(await pictures.count(), 0)
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    await mount(doc, {readOnly: true})
+    await pictures.first().waitFor()
+    await pictures.first().click()
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("completing a wiki link inside a cell and navigating to the parent document", async () => {
+    const doc = "Top\n\n| A | B |\n| --- | --- |\n|   | [[#Target]] |\n\n# Target"
+    await mount(doc)
+    await get(".cm-lp-table td").first().click()
+    await key.type("[[My")
+    const choice = get(".cm-lp-choice")
+    await choice.waitFor()
+    await key.press("Tab")
+    assert.deepEqual(await page.evaluate(() => cellState()), ["[[My Note#Title]]",15,15])
+    await choice.waitFor()
+    await key.press("Enter")
+    assert.equal(await read(), doc.replace("|   |", "| [[My Note#Title\\|Alias]] |"))
+    await key.press("Tab")
+    await get(".cm-lp-cell-editor .cm-lp-internal").click(modifier)
+    assert.equal(await head(), (await read()).lastIndexOf("# Target"))
+    assert.ok(await page.evaluate(() => view.hasFocus))
+  })
+
   await t.test("paste in a cell keeps ordinary text, URLs, converted HTML and structured rectangles distinct", async () => {
     const doc = "x\n\n| A | B |\n| --- | --- |\n| 2 | keep |\n| 3 | stay |"
     const paste = data => page.evaluate(data => {

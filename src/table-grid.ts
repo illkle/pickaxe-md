@@ -1,6 +1,7 @@
 import { isolateHistory, redo, undo } from "@codemirror/commands"
-import { EditorSelection, Text, type SelectionRange } from "@codemirror/state"
+import { EditorSelection, Text, Transaction, type SelectionRange } from "@codemirror/state"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
+import { inlineKeys, type InlineImage } from "./inline-editor.js"
 import { activateLink } from "./markers.js"
 import { formatInline, isFormat } from "./format.js"
 import { caretAt, cellFormatter, paint, place, renderedOffset, startEditing, type Placement } from "./table-cell.js"
@@ -31,9 +32,10 @@ export class TableGrid {
   private closeMenu?: () => void
   private ignoreClick = false
   private refreshTools?: (pos: Cell) => void
+  private readonly previews = new Map<HTMLTableCellElement, AbortController>()
   private readonly lifetime: AbortController
   constructor(readonly view: EditorView, public raw: string, readonly options: TableOptions,
-    private readonly reveal: (from: number, to: number) => void) {
+    readonly image: InlineImage | undefined, private readonly reveal: (from: number, to: number) => void) {
     const doc = view.dom.ownerDocument
     this.lifetime = new doc.defaultView!.AbortController()
     const box = this.box = doc.createElement("div")
@@ -50,7 +52,7 @@ export class TableGrid {
         const cell = doc.createElement(row ? "td" : "th")
         cell.style.textAlign = this.model.alignment(col)
         tr.append(cell)
-        paint(cell, line.values[col] ?? "")
+        this.paintCell(cell, line.values[col] ?? "")
         if (!view.state.readOnly) this.bind(cell, { row, col })
       }
     })
@@ -79,7 +81,20 @@ export class TableGrid {
     return this.box.isConnected && !this.view.state.readOnly &&
       this.view.state.doc.sliceString(this.from, this.to) === this.raw
   }
+  private paintCell(cell: HTMLTableCellElement, raw: string) {
+    const image = this.image
+    paint(cell, raw, image && ((node, source) => {
+      let controller = this.previews.get(cell)
+      if (!controller) {
+        controller = new this.box.ownerDocument.defaultView!.AbortController()
+        this.previews.set(cell, controller)
+      }
+      return image(this.view, node, source, controller.signal)
+    }))
+  }
   destroy() {
+    for (const controller of this.previews.values()) controller.abort()
+    this.previews.clear()
     this.lifetime.abort()
     this.closeMenu?.()
     this.cancelDrag?.()
@@ -93,7 +108,7 @@ export class TableGrid {
     if (!active) return
     this.editing = undefined
     active.editor.destroy()
-    paint(this.cell(active.pos), this.text(active.pos))
+    this.paintCell(this.cell(active.pos), this.text(active.pos))
   }
 
   enter(pos: Cell, placement: Placement = "all") {
@@ -103,6 +118,8 @@ export class TableGrid {
     if (!same(this.editing?.pos, pos)) {
       this.stopEditing()
       this.current = pos
+      this.previews.get(cell)?.abort()
+      this.previews.delete(cell)
       this.editing = { pos, editor: startEditing(this.view, cell, pos, cellText(this.text(pos)),
         (e, editor) => this.key(e, pos, editor), update => this.sync(pos, update)) }
     }
@@ -120,7 +137,7 @@ export class TableGrid {
     const selection = EditorSelection.create(state.selection.ranges.map(r =>
       EditorSelection.range(offset(r.anchor), offset(r.head))), state.selection.mainIndex)
     const next = update.docChanged ? this.model.serialize() : raw
-    this.commit(next, selection, true)
+    this.commit(next, selection, true, update.transactions.find(tr => tr.docChanged)?.annotation(Transaction.userEvent))
     // An outer change filter may reject a child edit. Roll back the optimistic
     // model immediately and restore the child after its update completes.
     if (raw !== next && this.view.state.doc === before && this.editing?.editor === update.view) {
@@ -137,7 +154,7 @@ export class TableGrid {
 
   // Send only the changed slice to the outer editor. Typing keeps the active
   // child mounted (including an in-progress composition) and shares undo history.
-  private commit(next: string, selection: EditorSelection | undefined, typing: boolean) {
+  private commit(next: string, selection: EditorSelection | undefined, typing: boolean, userEvent = "input.type") {
     const raw = this.raw
     if (raw === next) {
       if (selection && !selection.eq(this.view.state.selection)) this.view.dispatch({ selection })
@@ -149,7 +166,7 @@ export class TableGrid {
     const from = this.from + left, to = this.to - right
     if (typing) this.raw = next
     this.view.dispatch({ changes: { from, to, insert: Text.of(next.slice(left, next.length - right).split("\n")) },
-      selection, annotations: typing ? [] : isolateHistory.of("full"), userEvent: typing ? "input.type" : "input.table" })
+      selection, annotations: typing ? [] : isolateHistory.of("full"), userEvent: typing ? userEvent : "input.table" })
   }
 
   private change(model: ReturnType<typeof tableModel>, target: Cell, placement: Placement = "all") {
@@ -426,6 +443,8 @@ export class TableGrid {
     if (event.isComposing || editor?.composing || event.defaultPrevented || !this.live()) return false
     const { key, shiftKey: shift, altKey: alt, metaKey: meta, ctrlKey: ctrl } = event
     const mod = ctrl || meta
+    if (editor && !this.area && !mod && !shift && !alt &&
+        editor.state.facet(inlineKeys).some(uses => uses(editor, key))) return false
     const { row, col } = pos, { width, rows } = this.model
     if ((key === "ContextMenu" || (key === "F10" && shift)) && this.options.contextMenu !== false) {
       this.menu(new this.box.ownerDocument.defaultView!.MouseEvent("contextmenu", { cancelable: true }), pos, true)

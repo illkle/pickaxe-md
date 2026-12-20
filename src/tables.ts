@@ -9,24 +9,28 @@ import { tableModel } from "./table-model.js"
 import { TableGrid, grids, visibleGrids } from "./table-grid.js"
 import type { TableOptions } from "./table-menu.js"
 import { menuTheme } from "./menu.js"
+import { inlineImage, type InlineImage } from "./inline-editor.js"
 import { cellTheme } from "./table-cell.js"
 
 export type { TableCommand, TableContext, TableMenuItem, TableOptions } from "./table-menu.js"
 export type { TableAction, TableSelection } from "./table-model.js"
 
 class Grid extends WidgetType {
-  constructor(readonly raw: string, readonly readOnly: boolean, readonly selected: boolean, readonly options: TableOptions) { super() }
+  constructor(readonly raw: string, readonly readOnly: boolean, readonly selected: boolean,
+    readonly options: TableOptions, readonly image: InlineImage | undefined) { super() }
   eq(other: Grid) {
-    return this.raw === other.raw && this.readOnly === other.readOnly && this.selected === other.selected && this.options === other.options
+    return this.raw === other.raw && this.readOnly === other.readOnly && this.selected === other.selected &&
+      this.options === other.options && this.image === other.image
   }
   updateDOM(dom: HTMLElement) {
     const grid = grids.get(dom)
-    if (!grid || grid.raw !== this.raw || grid.options !== this.options || dom.dataset.readonly !== String(this.readOnly)) return false
+    if (!grid || grid.raw !== this.raw || grid.options !== this.options || grid.image !== this.image ||
+        dom.dataset.readonly !== String(this.readOnly)) return false
     dom.classList.toggle("cm-lp-table-selected", this.selected)
     return true
   }
   toDOM(view: EditorView) {
-    const grid = new TableGrid(view, this.raw, this.options, (from, to) => {
+    const grid = new TableGrid(view, this.raw, this.options, this.image, (from, to) => {
       view.dispatch({ effects: editSource.of({ from, to }), selection: { anchor: from + 1 }, scrollIntoView: true })
       view.focus()
     })
@@ -156,7 +160,8 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     }
     if (!raw) return
     const selected = state.selection.ranges.some(r => r.from <= node.from && r.to >= node.to)
-    ranges.push(Decoration.replace({ widget: new Grid(raw, state.readOnly, selected, options), block: true }).range(node.from, node.to))
+    const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0])
+    ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
   })
   return { syntax: Table, source: true, theme: [sourceTable, display, navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],

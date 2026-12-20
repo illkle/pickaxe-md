@@ -2,7 +2,7 @@ import { parser } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, type ViewUpdate } from "@codemirror/view"
 import { EditorSelection, Prec } from "@codemirror/state"
-import { inlineEditor } from "./inline-editor.js"
+import { inlineEditor, parentEditor } from "./inline-editor.js"
 import { htmlPaste, pasteSupport } from "./paste.js"
 import type { Cell } from "./table-model.js"
 import { externalDestination } from "./markers.js"
@@ -40,6 +40,7 @@ export function cellFormatter(command: FormatCommand) {
 
 // Offsets in the editable cell, before the parser's two-character prefix.
 const offsets = new WeakMap<Node, number>()
+const imageEnds = new WeakMap<Node, { from: number, to: number }>()
 export function renderedOffset(cell: HTMLElement, x: number, y: number) {
   const rect = cell.getBoundingClientRect()
   if (y < rect.top || y >= rect.bottom) return
@@ -49,13 +50,20 @@ export function renderedOffset(cell: HTMLElement, x: number, y: number) {
 }
 
 export function caretAt(cell: HTMLElement, event: MouseEvent) {
+  const target = event.target as HTMLElement
+  const image = imageEnds.get(target)
+  if (image) {
+    const rect = target.getBoundingClientRect()
+    return event.clientX <= rect.x + rect.width / 2 ? image.from : image.to
+  }
   const at = renderedOffset(cell, event.clientX, event.clientY)
   if (at != null) return at
   const rect = cell.getBoundingClientRect()
   return event.clientX < rect.left + rect.width / 2 ? 0 : Infinity
 }
 
-export function paint(cell: HTMLElement, raw: string) {
+export function paint(cell: HTMLElement, raw: string,
+  renderImage?: (node: SyntaxNode, raw: string) => HTMLElement | undefined) {
   // A prefix keeps a cell starting with "#" or "-" in an inline parsing context.
   const text = "x " + raw.trim().replace(/\\\|/g, "|")
   const doc = cell.ownerDocument
@@ -114,6 +122,15 @@ export function paint(cell: HTMLElement, raw: string) {
         el.append(doc.createElement("br"))
         removed += child.to - child.from - 1
       } else if (tag) {
+        if (renderImage && (child.name === "Image" || child.name === "CellLink" && text[child.from] === "!")) {
+          const image = renderImage(child, text.slice(child.from, child.to))
+          if (image) {
+            imageEnds.set(image, { from: child.from - removed, to: child.to - removed })
+            el.append(image)
+            pos = child.to
+            continue
+          }
+        }
         const part = doc.createElement(tag)
         append(part, child)
         el.append(part)
@@ -151,7 +168,7 @@ export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, t
       Prec.highest(EditorView.domEventHandlers({ keydown: onKey })),
       EditorView.contentAttributes.of({ "aria-label": "Row " + (pos.row + 1) + ", column " + (pos.col + 1) }),
       EditorView.editorAttributes.of({ class: "cm-lp-cell-editor" }),
-      EditorView.lineWrapping, pasteSupport,
+      EditorView.lineWrapping, pasteSupport, parentEditor.of(parent),
       parent.state.facet(htmlPaste).map(convert => htmlPaste.of(convert)),
       parent.state.facet(inlineEditor).map(make => make()),
       EditorView.updateListener.of(onUpdate),
