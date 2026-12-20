@@ -117,7 +117,7 @@ const theme = EditorView.baseTheme({
   ".cm-lp-table [aria-selected=true] .cm-lp-cell-text": { userSelect: "none" },
   ".cm-lp-cell-text:empty::before": { content: "'\u00a0'" },
   ".cm-lp-table u": { color: "var(--cm-lp-accent,#9870ea)" },
-  ".cm-lp-table-source": { fontFamily: "ui-monospace, monospace", fontSize: ".875em" },
+  ".cm-lp-table-source": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em" },
   ".cm-lp-table table:focus, .cm-lp-table :is(td,th):focus": { outline: "none" },
   ".cm-lp-table table:not(.cm-lp-has-selection) :is(td,th):focus-within": {
     outline: "2px solid var(--cm-lp-interactive,#9870ea)", outlineOffset: "-1px", zIndex: "1",

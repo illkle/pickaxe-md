@@ -19,10 +19,11 @@ export const inline: PreviewFeature = {
     ".cm-lp-em": { fontStyle: "italic" },
     ".cm-lp-strike": { textDecoration: "line-through" },
     ".cm-lp-highlight": { backgroundColor: "var(--cm-lp-color, light-dark(#e0ac004d,#e0de714d))" },
+    ".cm-lp-code.cm-lp-raw-code": { paddingInline: "0" },
     ".cm-lp-code": {
-      fontFamily: "ui-monospace, monospace", fontSize: "0.875em", padding: "0.15em 0.3em",
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "0.875em", padding: "0.15em 0.3em",
       backgroundColor: "light-dark(#fafafa,#232323)",
-      borderRadius: "3px",
+      borderRadius: "4px", boxDecorationBreak: "clone",
     },
   }),
   decorate(ref, state, ranges) {
@@ -54,8 +55,12 @@ export const inline: PreviewFeature = {
     })
     const active = touchesInline(ref, state)
     const closing = end < node.to && touchesInline(ref, state, end)
-    if (style === "highlight" && active) ranges.push(mark.range(ref.from, ref.to))
-    else if (start < end) ranges.push(mark.range(start, end))
+    if (style === "code" && active)
+      ranges.push(Decoration.mark({ class: "cm-lp-code cm-lp-raw-code" }).range(ref.from, ref.to))
+    else {
+      const from = active ? ref.from : start, to = closing ? ref.to : end
+      if (from < to) ranges.push(mark.range(from, to))
+    }
     if (active) ranges.push(shown.range(open.from, start))
     if (closing) ranges.push(shown.range(end, node.to))
     if (!active || !closing) conceal(ranges, open.from, active ? open.from : start, closing ? node.to : end, node.to)

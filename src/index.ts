@@ -161,7 +161,7 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
 // Keyboard navigation is calculated against the preceding visual layout.
 // Snap endpoints before exposing the new line, while we still know which
 // delimiters had zero width. Programmatic selections retain their offsets.
-function visualRange(state: EditorState, marks: DecorationSet, range: SelectionRange) {
+function visualRange(state: EditorState, marks: DecorationSet, range: SelectionRange, wrap: boolean) {
   const line = state.doc.lineAt(range.from)
   let { from, to } = range
   let sharedEnd = false
@@ -179,6 +179,10 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
       }
       const pair = spec.previewPair
       if (!pair) return
+      // At a soft wrap the leading delimiters may be at the end of
+      // the previous visual line. Respect the boundary chosen by CM.
+      if (wrap && point === range.head && (point === pair.start && pair.from > state.doc.lineAt(point).from ||
+          point === pair.end && pair.to < state.doc.lineAt(point).to)) return
       const includesText = whole || (from <= pair.start && to >= pair.end)
       if (from >= pair.from && from <= pair.start) from = includesText ? pair.from : pair.start
       else if (from >= pair.end && from <= pair.to) from = pair.to
@@ -238,7 +242,7 @@ export function livePreview(options: {
       const marks = visible.get(tr.startState)
       if (!marks?.size) return tr
       const selection = tr.newSelection
-      const ranges = selection.ranges.map(r => visualRange(tr.startState, marks, r))
+      const ranges = selection.ranges.map(r => visualRange(tr.startState, marks, r, tr.isUserEvent("select.wrap")))
       if (ranges.every((r, i) => r === selection.ranges[i])) return tr
       return [tr, { selection: EditorSelection.create(ranges, selection.mainIndex) }]
     }),

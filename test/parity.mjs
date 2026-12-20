@@ -8,22 +8,22 @@ import { chromium } from "playwright-core"
 // in the same tiny note in Obsidian 1.15.1. Plain horizontal steps default
 // to one UTF-16 unit. Shift keeps the original anchor. Live inherits Source
 // traces unless the preview changed a position. Only test data is needed.
-function traces(fixture, mode, size) {
-  const paths = {
+function traces(fixture, mode, size, wrapped) {
+  const paths = wrapped ? { ...fixture[mode] } : {
     ArrowRight: Array.from({ length: size }, (_, i) => i + 1),
     ArrowLeft: Array.from({ length: size }, (_, i) => size - i - 1),
     ...fixture.source,
     ...fixture[mode],
   }
   for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"]) {
-    paths["Shift+" + key] ??= paths[key]
+    if (paths[key]) paths["Shift+" + key] ??= paths[key]
   }
   return paths
 }
 
 const skip = process.platform !== "darwin" && "The recorded Option shortcuts and font metrics are from macOS"
 test("Obsidian navigation traces in Chrome", { skip }, async t => {
-  const fixtures = JSON.parse(await readFile(new URL("./fixtures/Navigation.json", import.meta.url), "utf8"))
+  const fixtures = async name => JSON.parse(await readFile(new URL("./fixtures/" + name + ".json", import.meta.url), "utf8"))
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), contents: `
       import { EditorView } from "@codemirror/view"
@@ -49,14 +49,18 @@ test("Obsidian navigation traces in Chrome", { skip }, async t => {
   await page.setContent("<!doctype html><body style='margin:0'></body>")
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
 
-  for (const mode of ["live", "source"]) {
-    await t.test(mode, async t => {
+  for (const name of ["Navigation", "Wrapped"]) {
+    const wrapped = name === "Wrapped"
+    const notes = await fixtures(name)
+    // 16 px for fold controls and 6 + 2 px of line padding leave a 320 px writing area.
+    await page.setViewportSize({ width: wrapped ? 344 : 720, height: 1300 })
+    for (const mode of ["live", "source"]) await t.test(name + " " + mode, async t => {
       let count = 0
-      for (const fixture of fixtures) {
+      for (const fixture of notes) {
         if (!fixture[mode]) continue
         const doc = "x\n\n" + fixture.sample + "\n\ny"
         await page.evaluate(args => setup(args), [doc, mode])
-        for (const [key, steps] of Object.entries(traces(fixture, mode, doc.length))) {
+        for (const [key, steps] of Object.entries(traces(fixture, mode, doc.length, wrapped))) {
           const start = /Left$|Up$/.test(key) ? doc.length : 0
           await page.evaluate(anchor => view.dispatch({ selection: { anchor } }), start)
           for (const [i, head] of steps.entries()) {
@@ -74,5 +78,30 @@ test("Obsidian navigation traces in Chrome", { skip }, async t => {
       t.diagnostic(count + " steps checked against the Markdown, selection anchor and head")
     })
   }
+  await t.test("soft boundaries preserve the correct side of hidden markers", async () => {
+    await page.setViewportSize({ width: 344, height: 1300 })
+    const line = (await fixtures("Wrapped"))[0].sample
+    const cases = [
+      [40, "**bold words**", 3, "End", 46],
+      [40, "**bold words**", 79, "Shift+Home", 46],
+      [40, "[[File|Alias]]", 79, "Home", 51],
+      [38, "[Link](https://link.test)", 3, "Shift+End", 67],
+      [38, "[Link](https://link.test)", 20, "ArrowDown", 86],
+      [38, "[Link](https://link.test)", 79, "Shift+ArrowUp", 14],
+      [35, "==green==", 45, "Shift+Home", 39],
+      [38, "~~strike~~", 3, "End", 50],
+    ]
+    for (const [at, text, start, key, head] of cases) {
+      const doc = "x\n\n" + line.slice(0, at) + " " + text + " " + line.slice(at) + "\n\ny"
+      await page.evaluate(args => setup(args), [doc, "live"])
+      await page.evaluate(anchor => view.dispatch({ selection: { anchor } }), start)
+      await page.keyboard.press(key)
+      const actual = await page.evaluate(() => {
+        const { anchor, head } = view.state.selection.main
+        return [view.state.sliceDoc(), anchor, head]
+      })
+      assert.deepEqual(actual, [doc, key.startsWith("Shift+") ? start : head, head], text + " " + key)
+    }
+  })
   assert.deepEqual(errors, [])
 })

@@ -51,13 +51,14 @@ export const tasks: PreviewFeature = {
       transform: "rotate(-45deg)", direction: "ltr",
     },
     "input.cm-lp-task:disabled": { cursor: "default" },
-    ".cm-lp-task-mark": { fontFamily: "ui-monospace, monospace" },
+    ".cm-lp-task-mark": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
     ".cm-lp-complete": { color: "var(--cm-lp-muted, #888)", textDecoration: "line-through" },
   }),
   decorate(ref, state, ranges) {
     if (ref.name !== "TaskMarker") return
     const symbol = state.doc.sliceString(ref.from + 1, ref.to - 1)
     const line = state.doc.lineAt(ref.from)
+    if (line.text.slice(0, ref.from - line.from).includes(">")) return
     const item = ref.node.parent?.parent
     if (item?.name === "ListItem" && item.from < line.from) return
     if (/^[xX]$/.test(symbol) && ref.to < line.to) {

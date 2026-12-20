@@ -220,7 +220,9 @@ test("inline reveal is scoped to the span at each cursor and preserves its forma
   view.dispatch({ selection: EditorSelection.create(["bold", "color"].map(word =>
     EditorSelection.cursor(doc.indexOf(word) + 1))) })
   assert.equal(lines(view)[1], "**bold** and italic then strike and ==🔵color==.")
-  assert.equal(view.contentDOM.querySelector(".cm-lp-strong").textContent, "bold")
+  const strong = view.contentDOM.querySelector(".cm-lp-strong")
+  assert.equal(strong.textContent, "**bold**")
+  assert.deepEqual([...strong.querySelectorAll(".cm-lp-mark")].map(el => el.textContent), ["**", "**"])
   assert.equal(view.contentDOM.querySelector(".cm-lp-strike").textContent, "strike")
   view.dispatch({ effects: setPreviewMode.of("source") })
   assert.deepEqual(lines(view), doc.split("\n"))

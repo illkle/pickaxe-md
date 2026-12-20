@@ -26,7 +26,7 @@ class Swatch extends WidgetType {
         swatch: item.symbol ? item.color : undefined,
         run: () => {
           if (!button.isConnected || view.state.readOnly || item.symbol === this.prefix) return
-          const from = view.posAtDOM(button)
+          const from = view.posAtDOM(button) + (this.prefix ? 0 : 2)
           view.dispatch({ changes: { from, to: from + this.prefix.length, insert: item.symbol }, userEvent: "input.color" })
           view.focus()
         },
@@ -46,7 +46,8 @@ export const highlightPicker: CoreFeature = {
     "button.cm-lp-swatch": { appearance: "none", borderRadius: "50%", width: ".9em", height: ".9em",
       fontSize: "inherit", cursor: "pointer", margin: "0", padding: "0", verticalAlign: "-.1em", border: ".1em solid transparent",
       boxSizing: "border-box", boxShadow: "inset 0 0 0 1px #8883", backgroundClip: "padding-box" },
-    ".cm-lp-swatch.cm-lp-default": { marginInlineStart: "-.9em" },
+    ".cm-lp-swatch.cm-lp-default": { position: "absolute", transform: "translate(12%, .3em)" },
+    ".cm-lp-swatch.cm-lp-default:dir(rtl)": { transform: "translate(-12%, .3em)" },
     ".cm-lp-swatch.cm-lp-default:not(:hover):not(:focus)": { opacity: "0" },
   })],
   decorate(node, state, ranges) {
@@ -56,6 +57,6 @@ export const highlightPicker: CoreFeature = {
     const prefix = highlightColor(text).symbol ? text : ""
     const widget = new Swatch(prefix)
     ranges.push(prefix ? Decoration.replace({ widget }).range(from, from + prefix.length)
-      : Decoration.widget({ widget, side: -1 }).range(from))
+      : Decoration.widget({ widget, side: 1 }).range(node.from))
   },
 }

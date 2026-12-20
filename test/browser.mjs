@@ -318,6 +318,20 @@ test("Chrome editing interactions", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("the destination icon has its own cursor position and click target", async () => {
+    const doc = "[Test](https://link.test) end"
+    const icon = page.locator(".cm-lp-link-icon")
+    for (const options of [{}, { button: "middle" }, { modifiers: ["ControlOrMeta"] }]) {
+      await mount(doc)
+      await page.evaluate(() => view.dispatch({ selection: { anchor: 28 } }))
+      assert.notEqual(await icon.evaluate(el => getComputedStyle(el).maskImage), "none")
+      await icon.click(options)
+      assert.deepEqual(await page.evaluate(() => [window.events, view.state.selection.main.head]),
+        [["https://link.test"], options.button ? 28 : 25])
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("reference note layout and marker reveal", async () => {
     const doc = await readFile(new URL("./fixtures/Compare.md", import.meta.url), "utf8")
     await page.setViewportSize({ width: 700, height: 800 })

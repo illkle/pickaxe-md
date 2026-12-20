@@ -1,5 +1,5 @@
 import { Decoration, EditorView } from "@codemirror/view"
-import { indentWidth, markerWidth } from "./indent.js"
+import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { highlightColor } from "./colors.js"
 import type { PreviewFeature } from "./index.js"
 
@@ -18,25 +18,28 @@ const punctuation = Decoration.mark({ class: "cm-lp-mark" })
 // no replacements, widgets or selection-dependent changes in these styles.
 export const sourceText: PreviewFeature = {
   reveal: "never",
-  theme: EditorView.baseTheme({
+  theme: [hangingTheme, EditorView.baseTheme({
     ".cm-lp-raw-link, .cm-lp-raw-url": { color: "var(--cm-lp-accent,#9870ea)" },
     ".cm-lp-raw-url": { textDecoration: "underline", wordBreak: "break-all" },
-    ".cm-lp-raw-muted": { lineHeight: "1", fontFamily: "ui-monospace, monospace", color: "var(--cm-lp-muted,#888)" },
-    ".cm-lp-code.cm-lp-raw-code": { paddingInline: "0" },
-    ".cm-line.cm-lp-raw-item": { fontVariantNumeric: "tabular-nums", paddingBlock: ".075em", paddingInlineStart: "calc(6px + var(--cm-lp-indent))",
-      textIndent: "calc(-1 * var(--cm-lp-indent))" },
-  }),
+    ".cm-lp-raw-muted": { lineHeight: "1", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", color: "var(--cm-lp-muted,#888)" },
+    ".cm-line.cm-lp-raw-item": { fontVariantNumeric: "tabular-nums", paddingBlock: ".075em" },
+  })],
+  decorateLine(line, tree, ranges) { continuationIndent(line, tree, ranges, true) },
   decorate(node, state, ranges) {
     const { name, from, to } = node
     if (from >= to) return
+    if (name === "ListMark" || name === "TaskMarker") {
+      const row = state.doc.lineAt(from)
+      if (row.text.slice(0, from - row.from).includes(">")) return
+    }
     const style = styles[name]
     if (style) ranges.push(Decoration.mark({ class: "cm-lp-" + style }).range(from, to))
     if (name === "ListMark") {
       const row = state.doc.lineAt(from)
-      ranges.push(Decoration.line({ class: "cm-lp-raw-item" }).range(row.from))
+      ranges.push(Decoration.line({ class: "cm-lp-raw-item cm-lp-hanging" }).range(row.from))
       const prefix = indentWidth(row.text.slice(0, from - row.from))
       const width = markerWidth(state.doc.sliceString(from, to), node.node.nextSibling?.name === "Task", true, true)
-      ranges.push(Decoration.line({ attributes: { style: `--cm-lp-indent:calc(${prefix} + ${width})` } }).range(row.from))
+      ranges.push(Decoration.line({ attributes: { style: `--cm-lp-hang:calc(${prefix} + ${width})` } }).range(row.from))
     }
     if (name === "Highlight" || name === "OpenHighlight") {
       const color = highlightColor(state.doc.sliceString(from + 2, from + 4))

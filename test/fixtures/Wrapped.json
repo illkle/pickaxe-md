@@ -1,0 +1,202 @@
+[
+  {
+    "sample": "One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,44,85,120,160,171,172,173],"ArrowUp":[171,161,121,86,45,4,2,1,0],"Shift+ArrowDown":[2,3,44,44,85,120,160,170,171,173]},
+    "source": {"ArrowDown":[2,3,44,85,120,160,171,172,173],"ArrowUp":[171,161,121,86,45,4,2,1,0]}
+  },
+  {
+    "sample": "# One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,27,56,82,105,131,152,173,174,175],"ArrowUp":[173,153,132,105,82,57,28,4,2,1,0],"Shift+ArrowDown":[2,3,27,27,51,80,104,128,152,172,173,175]},
+    "source": {"ArrowDown":[2,3,27,56,82,105,131,152,173,174,175],"ArrowUp":[173,153,132,105,82,57,28,4,2,1,0]}
+  },
+  {
+    "sample": "## One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,32,57,83,106,136,163,174,175,176],"ArrowUp":[174,164,137,106,83,58,33,4,2,1,0],"Shift+ArrowDown":[2,3,32,32,57,83,106,135,163,173,174,176]},
+    "source": {"ArrowDown":[2,3,32,57,83,106,136,163,174,175,176],"ArrowUp":[174,164,137,106,83,58,33,4,2,1,0]}
+  },
+  {
+    "sample": "### One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,35,68,100,133,164,175,176,177],"ArrowUp":[175,165,134,101,69,36,4,2,1,0],"Shift+ArrowDown":[2,3,35,35,68,99,131,164,174,175,177]},
+    "source": {"ArrowDown":[2,3,35,68,100,133,164,175,176,177],"ArrowUp":[175,165,134,101,69,36,4,2,1,0]}
+  },
+  {
+    "sample": "###### One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,38,82,122,157,178,179,180],"ArrowUp":[178,168,123,83,39,4,2,1,0],"Shift+ArrowDown":[2,3,38,38,76,116,157,177,178,180]},
+    "source": {"ArrowDown":[2,3,38,82,122,157,178,179,180],"ArrowUp":[178,158,123,83,39,4,2,1,0]}
+  },
+  {
+    "sample": "- One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,5,46,87,122,162,173,174,175],"ArrowUp":[173,163,123,88,47,6,2,1,0],"Shift+ArrowDown":[2,5,46,46,87,122,162,172,173,175]},
+    "source": {"ArrowDown":[2,3,46,87,122,162,173,174,175],"ArrowUp":[173,162,122,87,46,4,2,1,0]}
+  },
+  {
+    "sample": "- [ ] One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,9,37,75,109,149,177,178,179],"ArrowUp":[177,150,110,76,38,10,2,1,0],"Shift+ArrowDown":[2,9,37,37,66,102,136,171,177,179]},
+    "source": {"ArrowDown":[2,3,37,75,109,144,177,178,179],"ArrowUp":[177,144,109,75,37,4,2,1,0]}
+  },
+  {
+    "sample": "- [x] One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,9,37,75,109,149,177,178,179],"ArrowUp":[177,150,110,76,38,10,2,1,0],"Shift+ArrowDown":[2,9,37,37,66,102,136,171,177,179]},
+    "source": {"ArrowDown":[2,3,37,75,109,144,177,178,179],"ArrowUp":[177,144,109,75,37,4,2,1,0]}
+  },
+  {
+    "sample": "    - One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,37,70,102,139,171,177,178,179],"ArrowUp":[177,171,139,102,70,37,5,2,1,0],"Shift+ArrowDown":[2,3,37,37,70,102,136,171,176,177,179]},
+    "source": {"ArrowDown":[2,3,37,70,102,139,171,177,178,179],"ArrowUp":[177,171,139,102,70,37,5,2,1,0]}
+  },
+  {
+    "sample": "    - [x] One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,39,74,106,143,175,181,182,183],"ArrowUp":[181,175,143,106,74,39,5,2,1,0],"Shift+ArrowDown":[2,3,39,39,74,106,142,175,180,181,183]},
+    "source": {"ArrowDown":[2,3,39,74,106,143,175,181,182,183],"ArrowUp":[181,175,143,106,74,39,5,2,1,0]}
+  },
+  {
+    "sample": "1. One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,6,34,72,106,146,174,175,176],"ArrowUp":[174,147,107,73,35,7,2,1,0],"Shift+ArrowDown":[2,6,34,34,63,99,133,173,174,176]},
+    "source": {"ArrowDown":[2,3,47,88,123,163,174,175,176],"ArrowUp":[174,163,123,88,47,4,2,1,0]}
+  },
+  {
+    "sample": "28. One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,7,35,73,107,142,175,176,177],"ArrowUp":[175,143,108,74,36,8,2,1,0],"Shift+ArrowDown":[2,7,35,35,64,100,134,169,175,177]},
+    "source": {"ArrowDown":[2,3,35,73,107,147,175,176,177],"ArrowUp":[175,147,107,73,35,4,2,1,0]}
+  },
+  {
+    "sample": "\t2. One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,35,68,100,137,169,175,176,177],"ArrowUp":[175,169,137,100,68,35,3,2,1,0],"Shift+ArrowDown":[2,3,35,35,68,100,135,169,174,175,177]},
+    "source": {"ArrowDown":[2,3,35,68,100,137,169,175,176,177],"ArrowUp":[175,169,137,100,68,35,3,2,1,0]}
+  },
+  {
+    "sample": "> One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,46,87,122,162,173,174,175],"ArrowUp":[173,162,122,87,46,4,2,1,0],"Shift+ArrowDown":[2,3,46,46,87,122,162,172,173,175]},
+    "source": {"ArrowDown":[2,3,46,87,122,162,173,174,175],"ArrowUp":[173,162,122,87,46,4,2,1,0]}
+  },
+  {
+    "sample": "> > One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,35,73,107,147,175,176,177],"ArrowUp":[175,147,107,73,35,4,2,1,0],"Shift+ArrowDown":[2,3,35,35,65,100,134,174,175,177]},
+    "source": {"ArrowDown":[2,3,35,73,107,147,175,176,177],"ArrowUp":[175,147,107,73,35,4,2,1,0]}
+  },
+  {
+    "sample": "> - One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,7,35,73,107,147,175,176,177],"ArrowUp":[175,148,108,74,36,8,2,1,0],"Shift+ArrowDown":[2,7,35,35,64,100,134,174,175,177]},
+    "source": {"ArrowDown":[2,3,35,73,107,147,175,176,177],"ArrowUp":[175,147,107,73,35,4,2,1,0]}
+  },
+  {
+    "sample": "> - [ ] One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,11,39,77,111,146,179,180,181],"ArrowUp":[179,147,112,78,40,12,2,1,0],"Shift+ArrowDown":[2,11,39,39,68,104,138,173,179,181]},
+    "source": {"ArrowDown":[2,3,39,77,111,146,179,180,181],"ArrowUp":[179,146,111,77,39,4,2,1,0]}
+  },
+  {
+    "sample": "> 1. One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,8,36,74,108,148,176,177,178],"ArrowUp":[176,149,109,75,37,9,2,1,0],"Shift+ArrowDown":[2,8,36,36,65,101,135,175,176,178]},
+    "source": {"ArrowDown":[2,3,36,74,108,148,176,177,178],"ArrowUp":[176,148,108,74,36,4,2,1,0]}
+  },
+  {
+    "sample": "\tOne line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,32,65,97,134,166,172,173,174],"ArrowUp":[172,166,134,97,65,32,3,2,1,0],"Shift+ArrowDown":[2,3,32,32,64,97,129,166,171,172,174]},
+    "source": {"ArrowDown":[2,3,32,65,97,134,166,172,173,174],"ArrowUp":[172,166,134,97,65,32,3,2,1,0]}
+  },
+  {
+    "sample": "    One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,35,68,100,137,169,175,176,177],"ArrowUp":[175,169,137,100,68,35,5,2,1,0],"Shift+ArrowDown":[2,3,35,35,67,100,132,169,174,175,177]},
+    "source": {"ArrowDown":[2,3,35,68,100,137,169,175,176,177],"ArrowUp":[175,169,137,100,68,35,5,2,1,0]}
+  },
+  {
+    "sample": "One line with content and a continuation that will naturally wrap after some more w **bold words** and `a little code` rds at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,44,87,129,131,173,206,207,208],"ArrowUp":[206,174,132,90,45,4,2,1,0],"Shift+ArrowDown":[2,3,44,44,85,130,205,206,208]},
+    "source": {"ArrowDown":[2,3,44,87,126,168,206,207,208],"ArrowUp":[206,170,127,88,45,4,2,1,0]}
+  },
+  {
+    "sample": "**One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.**",
+    "live": {"ArrowDown":[2,3,33,77,117,152,175,176,177],"ArrowUp":[175,163,118,78,34,4,2,1,0],"Shift+ArrowDown":[2,3,33,33,64,104,148,174,175,177]},
+    "source": {"ArrowDown":[2,3,33,77,117,152,175,176,177],"ArrowUp":[175,153,118,78,34,4,2,1,0]}
+  },
+  {
+    "sample": "---\nOne line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,7,48,89,124,164,175,176,177],"ArrowUp":[175,165,125,90,49,8,4,2,1,0],"Shift+ArrowDown":[2,3,7,48,48,89,124,164,174,175,177]},
+    "source": {"ArrowDown":[2,3,7,48,89,124,164,175,176,177],"ArrowUp":[175,165,125,90,49,8,4,2,1,0]}
+  },
+  {
+    "sample": "`One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.`",
+    "live": {"ArrowDown":[2,3,32,65,97,134,166,173,174,175],"ArrowUp":[173,166,135,98,66,33,4,2,1,0],"Shift+ArrowDown":[2,3,32,32,61,94,126,163,172,173,175]},
+    "source": {"ArrowDown":[2,3,32,65,97,134,166,173,174,175],"ArrowUp":[173,167,135,98,66,33,4,2,1,0]}
+  },
+  {
+    "sample": "Some _One line with content and a continuation that will naturally wrap after some more w_ more ==🔴rds at a narrow width, even on a desktop. The last part of the paragraph ends here.==",
+    "live": {"ArrowDown":[2,3,37,81,126,162,189,190,191],"ArrowUp":[189,167,120,82,38,4,2,1,0],"Shift+ArrowDown":[2,3,37,37,74,118,154,188,189,191]},
+    "source": {"ArrowDown":[2,3,37,81,119,162,189,190,191],"ArrowUp":[189,163,120,82,38,4,2,1,0]}
+  },
+  {
+    "sample": "Hello [[path#Heading|One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.]] there.",
+    "live": {"ArrowDown":[2,3,52,90,131,171,201,202,203],"ArrowUp":[201,172,132,91,47,4,2,1,0],"Shift+ArrowDown":[2,3,52,90,90,131,171,200,201,203]},
+    "source": {"ArrowDown":[2,3,46,90,131,171,201,202,203],"ArrowUp":[201,172,132,91,47,4,2,1,0]}
+  },
+  {
+    "sample": "[Long link label](https://website.example.com/folder/folder/folder/folder/folder/folder/folder/folder/folder/folder/folder/folder/another-page.html) and more text",
+    "live": {"ArrowDown":[2,3,47,94,140,166,167,168],"ArrowUp":[166,5,2,1,0],"Shift+ArrowDown":[2,3,47,47,94,140,165,166,168]},
+    "source": {"ArrowDown":[2,3,47,94,140,166,167,168],"ArrowUp":[166,141,95,48,4,2,1,0]}
+  },
+  {
+    "sample": "Visit https://website.example.com/folder/folder/folder/folder/folder/folder/folder/folder/folder/folder/folder/folder/another-page.html today",
+    "live": {"ArrowDown":[2,3,47,95,139,145,146,147],"ArrowUp":[145,140,96,48,4,2,1,0],"Shift+ArrowDown":[2,3,47,47,94,139,144,145,147]},
+    "source": {"ArrowDown":[2,3,47,95,139,145,146,147],"ArrowUp":[145,140,96,48,4,2,1,0]}
+  },
+  {
+    "sample": "Some #tags and #other-tags One line with content and a continuation that will naturally wrap after some more w in a list.",
+    "live": {"ArrowDown":[2,3,39,81,125,126,127],"ArrowUp":[125,82,40,4,2,1,0],"Shift+ArrowDown":[2,3,39,39,81,123,125,127]},
+    "source": {"ArrowDown":[2,3,39,81,125,126,127],"ArrowUp":[125,82,40,4,2,1,0]}
+  },
+  {
+    "sample": "1. intro\n    One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.\n2. end",
+    "live": {"ArrowDown":[2,6,16,44,82,116,151,187,191,192,193],"ArrowUp":[191,188,152,117,83,45,17,8,2,1,0],"Shift+ArrowDown":[2,6,16,44,44,73,109,143,178,190,191,193]},
+    "source": {"ArrowDown":[2,3,12,44,82,116,151,184,191,192,193],"ArrowUp":[191,185,151,116,82,44,14,4,2,1,0]}
+  },
+  {
+    "sample": "- [ ] One line with content and a continuation that will naturally wrap after some more w\n   rds at a narrow width, even on a desktop. The last part of the paragraph ends here.\n- Next",
+    "live": {"ArrowDown":[2,9,37,75,96,129,169,182,187,188,189],"ArrowUp":[187,183,170,130,97,76,38,10,2,1,0],"Shift+ArrowDown":[2,9,37,37,66,92,124,158,179,186,187,189]},
+    "source": {"ArrowDown":[2,3,37,75,93,138,180,187,188,189],"ArrowUp":[187,181,138,95,75,37,4,2,1,0]}
+  },
+  {
+    "sample": "```\nOne line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.\n```",
+    "live": {"ArrowDown":[2,3,7,35,68,100,133,169,175,179,180,181],"ArrowUp":[179,175,169,133,100,68,35,7,3,2,1,0],"Shift+ArrowDown":[2,3,7,35,35,63,96,128,161,174,178,179,181]},
+    "source": {"ArrowDown":[2,3,7,35,68,100,133,169,175,179,180,181],"ArrowUp":[179,175,169,133,100,68,35,7,3,2,1,0]}
+  },
+  {
+    "sample": "```js\n// One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.\n```",
+    "live": {"ArrowDown":[2,3,9,40,73,105,138,174,180,184,185,186],"ArrowUp":[184,180,174,138,105,73,40,9,3,2,1,0],"Shift+ArrowDown":[2,3,9,40,40,71,104,136,169,179,183,184,186]},
+    "source": {"ArrowDown":[2,3,9,40,73,105,138,174,180,184,185,186],"ArrowUp":[184,180,174,138,105,73,40,9,3,2,1,0]}
+  },
+  {
+    "sample": "> One line with content and a continuation that will naturally wrap after some more w\n> rds at a narrow width, even on a desktop. The last part of the paragraph ends here. and now finish.",
+    "live": {"ArrowDown":[2,3,46,89,133,175,191,192,193],"ArrowUp":[191,175,133,90,46,4,2,1,0],"Shift+ArrowDown":[2,3,46,46,88,132,174,190,191,193]},
+    "source": {"ArrowDown":[2,3,46,89,133,175,191,192,193],"ArrowUp":[191,175,133,90,46,4,2,1,0]}
+  },
+  {
+    "sample": "A filename with ää ф ff 🎉 🚀. One line with content and a continuation that will naturally wrap after some more w 🇮🇹 Привет! rds at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,48,85,123,164,204,215,216,217],"ArrowUp":[215,205,165,124,86,49,4,2,1,0],"Shift+ArrowDown":[2,3,48,48,85,123,164,204,214,215,217]},
+    "source": {"ArrowDown":[2,3,48,85,123,164,204,215,216,217],"ArrowUp":[215,205,165,124,86,49,4,2,1,0]}
+  },
+  {
+    "sample": "~~One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.~~",
+    "live": {"ArrowDown":[2,3,46,87,122,162,175,176,177],"ArrowUp":[175,163,123,88,47,4,2,1,0],"Shift+ArrowDown":[2,3,46,46,87,122,162,174,175,177]},
+    "source": {"ArrowDown":[2,3,46,87,122,162,175,176,177],"ArrowUp":[175,163,123,88,47,4,2,1,0]}
+  },
+  {
+    "sample": "++ One line with content and a continuation that will naturally wrap after some more w%%rds at a narrow width, even on a desktop. The last part of the paragraph ends here.%%",
+    "live": {"ArrowDown":[2,3,47,88,124,164,177,178,179],"ArrowUp":[177,165,125,89,48,4,2,1,0],"Shift+ArrowDown":[2,3,47,47,88,124,164,176,177,179]},
+    "source": {"ArrowDown":[2,3,47,88,124,164,177,178,179],"ArrowUp":[177,165,125,89,48,4,2,1,0]}
+  },
+  {
+    "sample": "> [!note] Title\n> One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,19,62,103,138,178,189,190,191],"ArrowUp":[189,19,3,2,0],"Shift+ArrowDown":[2,3,19,62,62,103,138,178,188,189,191]},
+    "source": {"ArrowDown":[2,3,19,62,103,138,178,189,190,191],"ArrowUp":[189,178,138,103,62,20,4,2,1,0]}
+  },
+  {
+    "sample": "A long paragraph\n================\nOne line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,3,20,37,78,119,154,194,205,206,207],"ArrowUp":[205,195,155,120,79,38,21,3,2,1,0],"Shift+ArrowDown":[2,3,20,37,78,78,119,154,194,204,205,207]},
+    "source": {"ArrowDown":[2,3,20,37,78,119,154,194,205,206,207],"ArrowUp":[205,195,155,120,79,38,21,3,2,1,0]}
+  },
+  {
+    "sample": "1. One line with content and a continuation that will naturally wrap after some more words at a narrow width, even on a desktop. The last part of the paragraph ends here.\n   - One line with content and a continuation that will naturally wrap after some more w\n     - rds at a narrow width, even on a desktop. The last part of the paragraph ends here.",
+    "live": {"ArrowDown":[2,6,34,72,106,146,179,207,245,270,303,333,354,355,356],"ArrowUp":[354,334,304,271,246,208,180,147,107,73,35,7,2,1,0],"Shift+ArrowDown":[2,6,34,34,63,99,133,173,207,237,262,298,332,353,354,356]},
+    "source": {"ArrowDown":[2,3,47,88,123,163,174,220,261,263,303,333,354,355,356],"ArrowUp":[354,333,303,265,261,220,176,163,123,88,47,4,2,1,0]}
+  }
+]

@@ -40,8 +40,8 @@ export const codeBlocks: CoreFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
     ".cm-line.cm-lp-code-line": {
-      fontFamily: "ui-monospace, monospace", fontSize: ".875em",
-      background: "light-dark(#fafafa,#232323)", paddingInline: "1.143em", marginInline: "6px 2px",
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em",
+      background: "light-dark(#fafafa,#232323)", paddingInline: "1.143em", paddingInlineEnd: "0", marginInline: "6px 2px",
     },
     ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
     ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },
@@ -58,8 +58,15 @@ export const codeBlocks: CoreFeature = {
     ".cm-lp-code-line .tok-operator": { color: "light-dark(#bb3333,#ed7070)" },
   }),
   decorateLine(line, tree, ranges, _active, state) {
-    for (let n: SyntaxNode | null = tree.resolve(line.from, 1); n; n = n.parent) {
-      if (n.name !== "FencedCode" && n.name !== "CodeBlock") continue
+    const start = line.from + /^[ \t]*/.exec(line.text)![0].length
+    for (let n: SyntaxNode | null = tree.resolve(start, 1); n; n = n.parent) {
+      if (n.name === "CodeBlock") {
+        // Indented code uses an inline code background. The original
+        // whitespace and all the caret stops before it remain plain text.
+        if (start < line.to) ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start, line.to))
+        break
+      }
+      if (n.name !== "FencedCode") continue
       const marks = n.getChildren("CodeMark")
       const mark = marks.find(m => m.from >= line.from && m.to <= line.to)
       const block = n

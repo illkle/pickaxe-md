@@ -31,10 +31,6 @@ export function appearance(mode: Appearance) {
       ".cm-content .cm-lp-bullet::selection": { backgroundColor: "transparent" },
       ".cm-lp-mark": { color: "var(--cm-lp-faint)" },
       ".cm-lp-comment": { color: "var(--cm-lp-muted)", opacity: "1" },
-      ".cm-lp-link-icon::after": {
-        content: '"↗"', fontSize: "0.78em", color: "var(--cm-lp-muted)", marginInlineStart: "0.12em",
-        verticalAlign: "0.12em", display: "inline-block",
-      },
     }, { dark: mode === "dark" }),
   ]
 }

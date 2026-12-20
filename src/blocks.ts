@@ -37,8 +37,10 @@ export const blocks: PreviewFeature = {
       display: "inline-block", width: "100%", borderTop: "2px solid var(--cm-lp-border, #8885)", verticalAlign: "middle",
     },
     ".cm-lp-quote": { color: "var(--cm-lp-quote-color, inherit)" },
-    ".cm-line.cm-lp-quote-row": { position: "relative", paddingInlineStart: "calc(6px + var(--cm-lp-inset))" },
-    ".cm-lp-quote-prefix": { textIndent: "calc(-1 * var(--cm-lp-inset))" },
+    ".cm-line.cm-lp-quote-row": { position: "relative" },
+    ".cm-line.cm-lp-quote-prefix:not(.cm-lp-hanging)": {
+      paddingInlineStart: "calc(6px + var(--cm-lp-inset))", textIndent: "calc(-1 * var(--cm-lp-inset))",
+    },
     ".cm-lp-quote-hidden": { color: "transparent" },
     ".cm-lp-quote-row::after": {
       content: '""', position: "absolute", insetBlock: "0", insetInlineStart: "6px",
