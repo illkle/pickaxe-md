@@ -1,5 +1,5 @@
 import { nativeSelection } from "./dom-selection.js"
-import { previewSelection } from "./index.js"
+import { previewRanges } from "./index.js"
 import { EditorSelection, EditorState, Text, StateEffect, StateField, type ChangeSpec } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
@@ -122,7 +122,7 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
   // inside a plain quote or on the same line as a bullet stays literal.
   const from = state.doc.lineAt(outer.from).from
   if (state.doc.sliceString(from, outer.from).trim()) return
-  if (previewSelection(state).ranges.some(r => r.from <= outer.to && r.to >= from)) {
+  if (previewRanges(state).some(r => r.from <= outer.to && r.to >= from)) {
     ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(start, end))
     return
   }

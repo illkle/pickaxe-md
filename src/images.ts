@@ -1,7 +1,7 @@
 import { Prec, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType, keymap, showTooltip, type Command } from "@codemirror/view"
 import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
-import { isLiteral, previewSelection, setPreviewMode } from "./index.js"
+import { isLiteral, previewRanges, setPreviewMode } from "./index.js"
 import { viewerTheme, zoom } from "./image-viewer.js"
 import { outlineIcon } from "./icon.js"
 import type { CoreFeature } from "./core.js"
@@ -464,7 +464,7 @@ function imageRendering(resolve: ImageResolver) {
     } else if (state.field(missing).get(from)?.raw === data.raw) {
       const row = state.doc.lineAt(from)
       const block = !state.facet(parentEditor).length && row.from === from && row.to === to
-      const revealed = previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+      const revealed = previewRanges(state).some(r => r.from <= to && r.to >= from)
       const widget = new MissingPicture(data, block, revealed)
       if (revealed) {
         revealLink(node, ranges)

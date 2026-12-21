@@ -1,5 +1,5 @@
 import { Decoration, EditorView } from "@codemirror/view"
-import { previewSelection, type PreviewFeature } from "./index.js"
+import { previewRanges, type PreviewFeature } from "./index.js"
 import { conceal, measuringInline, touchesInline } from "./markers.js"
 import { highlightColor } from "./colors.js"
 import { formattingSpans } from "./inline-runs.js"
@@ -35,7 +35,7 @@ export const inline: PreviewFeature = {
   decorate(ref, state, ranges) {
     if (ref.name === "Escape") {
       const line = state.doc.lineAt(ref.from)
-      const active = !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
+      const active = !state.field(measuringInline, false) && previewRanges(state).some(r => r.from <= line.to && r.to >= line.from)
       ranges.push((active ? escape : hidden).range(ref.from, ref.from + 1))
       return
     }

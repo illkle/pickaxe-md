@@ -12,6 +12,11 @@ test("Extended Live Preview in Chrome", async t => {
       import { EditorSelection, EditorState } from "@codemirror/state"
       import { extensions } from "./demo/extensions.js"
       import { setPreviewMode } from "pickaxe-md/core"
+      import { previewRanges, previewSelection } from "pickaxe-md"
+      window.disclosure = () => {
+        const offsets = ranges => ranges.map(r => [r.anchor, r.head])
+        return [offsets(view.state.selection.ranges), offsets(previewSelection(view.state).ranges), offsets(previewRanges(view.state))]
+      }
       import { createFolding, folding, foldAll, foldLess, foldMore, toggleFold, unfoldAll } from "pickaxe-md/folding"
       import { insertCallout } from "pickaxe-md/callouts"
       import { insertTable } from "pickaxe-md/tables"
@@ -1223,22 +1228,23 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  const point = (word, ratio = .5) => page.evaluate(([word, ratio]) => {
+    const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const node = walker.currentNode, i = node.nodeValue.indexOf(word)
+      if (i === -1) continue
+      const range = document.createRange()
+      range.setStart(node, i)
+      range.setEnd(node, i + word.length)
+      const box = range.getBoundingClientRect()
+      return [box.left + box.width * ratio, box.top + box.height / 2]
+    }
+    throw new Error("Missing " + word)
+  }, [word, ratio])
+
   await t.test("callout text selection stays native and drags from outside snap to the block edges", async () => {
     const doc = "above\n\n> [!info] Title\n> Body one\n> Body two\n\nbelow"
     const callout = get(".cm-lp-callout-box").first()
-    const point = (word, ratio = .5) => page.evaluate(([word, ratio]) => {
-      const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT)
-      while (walker.nextNode()) {
-        const node = walker.currentNode, i = node.nodeValue.indexOf(word)
-        if (i === -1) continue
-        const range = document.createRange()
-        range.setStart(node, i)
-        range.setEnd(node, i + word.length)
-        const box = range.getBoundingClientRect()
-        return [box.left + box.width * ratio, box.top + box.height / 2]
-      }
-      throw new Error("Missing " + word)
-    }, [word, ratio])
     const drag = async (from, to) => {
       await page.mouse.move(...from)
       await page.mouse.down()
@@ -1313,6 +1319,54 @@ test("Extended Live Preview in Chrome", async t => {
     await cursor(6)
     await key.press("ArrowDown")
     assert.equal(await head(), 11)
+  })
+
+  await t.test("blur conceals markup without changing the selection, direction, source or history", async () => {
+    const doc = "# Title\n\n**bold**\n\n> [!info] Sample\n> Here is the body\n\n---\n\n```js\nconst a = 1\n```"
+    const ranges = [[3, 3], [15, 11], [doc.indexOf("body"), doc.indexOf("---") + 2], [doc.indexOf("const"), doc.indexOf("const")]]
+    const preview = ".cm-lp-callout-box, .cm-lp-rule-row hr, [aria-label='Copy code']"
+    const offsets = () => page.evaluate(() => disclosure())
+    await mount(doc)
+    await page.evaluate(r => selectRanges(...r), ranges)
+    for (const source of [false, true]) {
+      if (source) await mode("source")
+      assert.deepEqual(await offsets(), [ranges, ranges, ranges])
+      assert.equal(await get(preview).count(), 0)
+      await page.evaluate(() => view.contentDOM.blur())
+      await page.waitForFunction(() => disclosure()[2].length === 0)
+      assert.deepEqual(await offsets(), [ranges, ranges, []])
+      assert.equal(await get(preview).count(), source ? 0 : 3)
+      assert.equal(await get(".cm-line").first().innerText(), source ? "# Title" : "Title")
+      assert.equal(await get(".cm-line").nth(2).innerText(), source ? "**bold**" : "bold")
+      await page.evaluate(() => view.focus())
+      assert.deepEqual(await offsets(), [ranges, ranges, ranges])
+      assert.equal(await get(preview).count(), 0)
+      assert.equal(await get(".cm-line").first().innerText(), "# Title")
+      assert.equal(await get(".cm-line").nth(2).innerText(), "**bold**")
+      assert.equal(await read(), doc)
+      assert.equal(await run("undo"), false)
+    }
+  })
+
+  await t.test("a native Shift-selection into a callout excludes HTML controls and unrevealed fences", async () => {
+    for (const [body, start, expected] of [
+      ["<details open><summary>Test</summary>Content</details>", "last line", "\n\nTest\nContent\n\nlas"],
+      ["```js\nconst answer = 42\n```", "answer", "\n\nJavaScript\nconst an"],
+    ]) {
+      const doc = "above\n\n> [!tip] Sample\n> Here is the body\n\n" + body + "\n\nlast line"
+      await mount(doc)
+      await page.mouse.click(...await point(start, .35))
+      await page.waitForFunction(() => disclosure()[1][0][0] === disclosure()[0][0][0])
+      const before = await head()
+      await key.down("Shift")
+      try { await page.mouse.click(...await point("body", .65)) }
+      finally { await key.up("Shift") }
+      await page.waitForFunction(() => !view.hasFocus && !disclosure()[2].length)
+      assert.equal(await page.evaluate(() => getSelection().toString()), expected)
+      assert.equal(await selected(), "")
+      assert.equal(await head(), before)
+      assert.equal(await read(), doc)
+    }
   })
 
   await t.test("word and line selections retain source boundaries beside hidden tags and labels", async () => {
@@ -1594,8 +1648,9 @@ test("Extended Live Preview in Chrome", async t => {
         value: { writeText: async text => events.push(text) } }))
       await copy.click()
       assert.equal(await page.evaluate(() => events.at(-1)), "  text")
+      await page.evaluate(() => view.focus())
       await cursor(doc.indexOf("text"))
-      assert.equal(await copy.count(), 0)
+      await copy.waitFor({ state: "detached" })
       assert.equal((await get(".cm-lp-fence").allTextContents())[1], close + "~~~~  ")
       await cursor(0)
       assert.equal(await copy.innerText(), "JavaScript")
@@ -1620,7 +1675,9 @@ test("Extended Live Preview in Chrome", async t => {
     assert.deepEqual(await edges(), corners)
     await copy.click()
     assert.equal(await page.evaluate(() => events.at(-1)), "const answer = 42")
+    await page.evaluate(() => view.focus())
     await cursor(example.indexOf("answer"))
+    await copy.waitFor({ state: "detached" })
     assert.deepEqual(await edges(), corners)
     assert.deepEqual(await get(".cm-lp-fence").allTextContents(), ["```js", "```"])
     await cursor(0)

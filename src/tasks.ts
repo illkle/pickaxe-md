@@ -1,5 +1,5 @@
 import { Decoration, EditorView } from "@codemirror/view"
-import { previewSelection, type PreviewFeature } from "./index.js"
+import { previewRanges, type PreviewFeature } from "./index.js"
 import { Checkbox } from "./checkbox.js"
 import { listStart } from "./line-context.js"
 
@@ -36,7 +36,7 @@ export const tasks: PreviewFeature = {
       ranges.push(Decoration.mark({ class: "cm-lp-complete" }).range(ref.to, line.to))
     }
     const start = Math.max(line.from, ref.node.parent?.parent?.from ?? ref.from)
-    if (previewSelection(state).ranges.some(r => r.from <= ref.to && r.to >= start)) {
+    if (previewRanges(state).some(r => r.from <= ref.to && r.to >= start)) {
       if (/^[xX]$/.test(symbol)) ranges.push(Decoration.mark({ class: "cm-lp-complete-marker" }).range(start, ref.to))
       ranges.push(Decoration.mark({ class: "cm-lp-task-mark cm-lp-mark" }).range(ref.from, ref.to))
       return

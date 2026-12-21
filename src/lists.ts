@@ -5,7 +5,7 @@ import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./in
 import { EditorSelection } from "@codemirror/state"
 import { visualEdge } from "./direction.js"
 import { Decoration, EditorView } from "@codemirror/view"
-import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
+import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
 import { listStart } from "./line-context.js"
 
@@ -37,7 +37,7 @@ export const lists: PreviewFeature = {
     const next = marker.nextSibling
     const task = next?.name === "Task" && next.from <= line.to
     const end = task ? next.firstChild?.to ?? ref.to : ref.to
-    const active = previewSelection(state).ranges.some(r => r.from <= end && r.to >= ref.from)
+    const active = previewRanges(state).some(r => r.from <= end && r.to >= ref.from)
     const ordered = marker.parent?.parent?.name === "OrderedList"
     const width = line.text[ref.to - line.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(ref.from, ref.to), task, false, active)
     ranges.push(Decoration.line({ attributes: {

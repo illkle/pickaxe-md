@@ -6,7 +6,7 @@ import { NodeProp, type SyntaxNode, type Tree } from "@lezer/common"
 import { codePrefix } from "./inline-tokens.js"
 import { codeTokenEdges, externalDestination } from "./markers.js"
 import { staticBlock } from "./static-block.js"
-import { previewMode, previewSelection } from "./index.js"
+import { previewMode, previewRanges } from "./index.js"
 import type { CoreFeature } from "./core.js"
 
 const languages = new Map(Object.entries({
@@ -209,7 +209,7 @@ function indentedCode(state: EditorState, line: Line, start: number, first: bool
   const note = marker === "[^" || marker === "^[" ? " cm-lp-code-note" : ""
   const joined = marker === "%%" || marker === "[^"
   const from = marker === "\\" ? line.from : start
-  if (canHide && !source && !previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= from)) {
+  if (canHide && !source && !previewRanges(state).some(r => r.from <= line.to && r.to >= from)) {
     const hidden = Decoration.replace(end === line.to ? { previewEmptyMark: true } : { previewPrefix: true })
     ranges.push(hidden.range(start, end))
   } else part(start, end, note + (joined ? " cm-lp-code-token" : "") + (marker === "%%" ? "" : " cm-lp-mark"))
@@ -278,7 +278,7 @@ export const codeBlocks: CoreFeature = {
       const inList = n.parent?.name === "ListItem" || n.parent?.name === "Task"
       const opening = inList ? block.from : state.doc.lineAt(block.from).from
       const hide = mark && marks.length > 1 && previewMode(state) === "live" &&
-        !previewSelection(state).ranges.some(r => r.from <= block.to && r.to >= opening)
+        !previewRanges(state).some(r => r.from <= block.to && r.to >= opening)
       const label = hide && mark === marks[0]
       const classes = "cm-lp-code-line" + (mark ? " cm-lp-fence" : "") + (label ? " cm-lp-language" : "") +
         (n.from >= line.from ? " cm-lp-code-start" : "") + (marks[1] && n.to <= line.to ? " cm-lp-code-end" : "")

@@ -117,7 +117,7 @@ export const htmlTheme = EditorView.baseTheme({
   ".cm-lp-html-inline": { whiteSpace: "normal" },
   ".cm-lp-html-edit": { position: "absolute", insetInlineEnd: "4px", insetBlockStart: "4px",
     display: "flex", padding: "4px 6px", border: "none", background: "transparent", color: "inherit",
-    opacity: "0", borderRadius: "4px", cursor: "pointer", pointerEvents: "none" },
+    userSelect: "none", opacity: "0", borderRadius: "4px", cursor: "pointer", pointerEvents: "none" },
   ":is(.cm-lp-html,.cm-lp-html-inline) button:not(.cm-lp-html-edit)": { font: "inherit", fontSize: "13px",
     lineHeight: "normal", padding: "4px 12px", border: "none", background: "light-dark(#fff,#333)",
     borderRadius: "8px", color: "inherit", height: "30px", boxShadow: "0 1px 2px #0002" },

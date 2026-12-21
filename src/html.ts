@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language"
 import { NodeProp, NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
 import { htmlPaste, pasteSupport } from "./paste.js"
-import { literalRanges, previewMode, previewSelection } from "./index.js"
+import { literalRanges, previewMode, previewRanges } from "./index.js"
 import { Prec, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import TurndownService from "turndown"
@@ -110,7 +110,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
   })
   const blocks = previewBlocks("HTMLBlock", (node, state, ranges) => {
     if (insideContainer(state, node) ||
-        previewSelection(state).ranges.some(r => r.from <= node.to && r.to >= node.from)) return
+        previewRanges(state).some(r => r.from <= node.to && r.to >= node.from)) return
     const widget = block(state.doc.sliceString(node.from, node.to), false)
     if (widget) ranges.push(Decoration.replace({ widget, renderedLine: widget.block, block: widget.block }).range(node.from, node.to))
   }, { changed: containersChanged })
@@ -150,7 +150,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     }
     const raw = state.doc.sliceString(from, to)
     const editing = previewMode(state) === "source" ||
-      !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+      !state.field(measuringInline, false) && previewRanges(state).some(r => r.from <= to && r.to >= from)
     const block = flowTags.has(tokens.get(node)?.name ?? "")
     const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
       Decoration.replace({ widget: new HTMLPreview(raw, block, nested), block, renderedLine: block })

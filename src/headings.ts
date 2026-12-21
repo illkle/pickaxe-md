@@ -1,5 +1,5 @@
 import { Decoration, EditorView } from "@codemirror/view"
-import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
+import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
 import { headingStyles } from "./heading-styles.js"
 import { headingStart } from "./line-context.js"
 
@@ -26,7 +26,7 @@ export const headings: PreviewFeature = {
     if (!opening || !headingStart(state.doc, ref.node) ||
         (match[1] === "ATX" && state.sliceDoc(opening.to, opening.to + 1) === "\t")) return
     const source = previewMode(state) === "source"
-    const active = source || previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
+    const active = source || previewRanges(state).some(r => r.from <= line.to && r.to >= line.from)
     // At column zero the whole line supplies the font metrics (including
     // tab stops). Within a list only the label grows. Plain indented
     // headings still hide their delimiters, but use the body font.

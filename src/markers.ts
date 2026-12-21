@@ -3,7 +3,7 @@ import { Facet, StateField, type EditorState, type Line, type Range } from "@cod
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common"
 import { syntaxTree } from "@codemirror/language"
-import { literalRanges, previewSelection } from "./index.js"
+import { literalRanges, previewRanges } from "./index.js"
 
 // An optional renderer can occupy a whole line (or hide several lines).
 // The first vertical step into it uses Markdown columns, before the
@@ -88,7 +88,7 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
       else if (a >= at) to = Math.min(to, a)
     })
   }
-  return previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+  return previewRanges(state).some(r => r.from <= to && r.to >= from)
 }
 
 export function conceal(ranges: Range<Decoration>[], from: number, start: number, end: number, to: number) {

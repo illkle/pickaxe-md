@@ -1,9 +1,9 @@
 import { nativeSelection } from "./dom-selection.js"
 import { syntaxTree } from "@codemirror/language"
-import { Facet, StateField, type EditorSelection, type EditorState, type Range, type Transaction } from "@codemirror/state"
+import { Facet, StateField, type SelectionRange, type EditorState, type Range, type Transaction } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView } from "@codemirror/view"
 import { IterMode, NodeProp, type SyntaxNode, type Tree } from "@lezer/common"
-import { previewMode, previewSelection } from "./index.js"
+import { previewMode, previewRanges } from "./index.js"
 import { renderedLine } from "./markers.js"
 import { parentEditor } from "./inline-editor.js"
 
@@ -60,9 +60,9 @@ export function previewNodes(state: EditorState, type: string): readonly SyntaxN
 // Unless a selection endpoint crosses a block boundary, the set of blocks
 // it intersects (or fully contains) cannot change. Include both edges for
 // empty cursors, shared boundaries and reverse selections.
-function crossed(edges: readonly number[], before: EditorSelection, after: EditorSelection) {
+function crossed(edges: readonly number[], before: readonly SelectionRange[], after: readonly SelectionRange[]) {
   if (!edges.length || before === after) return false
-  if (before.ranges.length !== after.ranges.length) return true
+  if (before.length !== after.length) return true
   function between(a: number, b: number) {
     if (a === b) return false
     const start = Math.min(a, b), end = Math.max(a, b)
@@ -74,7 +74,7 @@ function crossed(edges: readonly number[], before: EditorSelection, after: Edito
     }
     return low < edges.length && edges[low] <= end
   }
-  return before.ranges.some(({ from, to }, i) => between(from, after.ranges[i].from) || between(to, after.ranges[i].to))
+  return before.some(({ from, to }, i) => between(from, after[i].from) || between(to, after[i].to))
 }
 
 interface Watch {
@@ -89,7 +89,7 @@ type Render = (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[]
 // Multi-line replacements must be direct decorations so CM can compute its viewport.
 export function previewBlocks(type: string | readonly string[], render: Render, watch: Watch = {}) {
   const types = typeof type === "string" ? [type] : type
-  const select = watch.selection === "document" ? (state: EditorState) => state.selection : previewSelection
+  const select = watch.selection === "document" ? (state: EditorState) => state.selection.ranges : previewRanges
   function build(state: EditorState, previous?: number[]) {
     const edges = previous ?? []
     const wrappers: Range<BlockWrapper>[] = []

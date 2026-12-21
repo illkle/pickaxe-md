@@ -1,7 +1,7 @@
 import type { Text } from "@codemirror/state"
 import type { SyntaxNode } from "@lezer/common"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
+import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
 import { touchesInline } from "./markers.js"
 import { previewBlocks } from "./preview-blocks.js"
 import { containersChanged, insideContainer } from "./static-block.js"
@@ -44,7 +44,7 @@ const divider = Decoration.replace({ widget: new Rule(), block: true, renderedLi
 const dividers = previewBlocks("HorizontalRule", (node, state, ranges) => {
   if (listRule(node, state.doc) || insideContainer(state, node)) return
   const { from, to } = node, line = state.doc.lineAt(from)
-  const raw = previewMode(state) === "source" || previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+  const raw = previewMode(state) === "source" || previewRanges(state).some(r => r.from <= to && r.to >= from)
   if (!raw) ranges.push(divider.range(from, to))
   if (raw || line.from < from) {
     ranges.push(Decoration.line({ attributes: {
@@ -129,7 +129,7 @@ export const blocks: PreviewFeature = {
     } else if (name === "QuoteMark") {
       const line = state.doc.lineAt(from)
       if (!quoteStart(state.doc, node.node)) return
-      if (previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)) {
+      if (previewRanges(state).some(r => r.from <= line.to && r.to >= line.from)) {
         ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(from, to))
         return
       }

@@ -63,15 +63,60 @@ export function previewSelection(state: EditorState) {
   return selection && selection !== "middle" ? selection : state.selection
 }
 
+// Blur only changes disclosure. CodeMirror keeps every real range,
+// including its direction, for clipboard commands and focus restoration.
+const focusPreview = StateEffect.define<boolean>()
+const activeEditor = StateField.define<boolean>({
+  create: () => true,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(focusPreview)) value = effect.value
+    return value
+  },
+})
+const noRanges: readonly SelectionRange[] = []
+
+/** Source ranges revealing Markdown in the active editor, empty while blurred. */
+export function previewRanges(state: EditorState): readonly SelectionRange[] {
+  return state.field(activeEditor, false) === false ? noRanges : previewSelection(state).ranges
+}
+
 const gestures = ViewPlugin.fromClass(class {
   private listeners?: AbortController
   private timer?: number
+  private focusTimer?: number
+  private destroyed = false
   private win: Window & typeof globalThis
   constructor(readonly view: EditorView) {
     this.win = view.dom.ownerDocument.defaultView!
+    view.dom.addEventListener("focusin", this.checkFocus)
+    view.dom.addEventListener("focusout", this.checkFocus)
+    // Widgets and draggable labels can intercept the event before CM
+    // sees it. Keep their DOM alive until the click or drop completes.
+    view.contentDOM.addEventListener("mousedown", this.start, true)
+    queueMicrotask(this.syncFocus)
   }
-  start(button: number) {
-    this.destroy()
+  private syncFocus = () => {
+    const { view } = this
+    if (this.destroyed || this.listeners || view.state.field(held)) return
+    const target = view.root.activeElement
+    // Keyboard menus keep the editor active. A rendered block or a cell
+    // has a separate native selection.
+    const active = target === view.contentDOM || !!target &&
+      target.closest(".cm-editor") === view.dom && !!target.closest('[role="menu"],[aria-haspopup="menu"]')
+    if (active !== view.state.field(activeEditor)) view.dispatch({ effects: focusPreview.of(active) })
+  }
+  private checkFocus = (event?: FocusEvent) => {
+    // Restore disclosure before the next key. On blur, let the browser
+    // finish moving between widgets before redrawing their contents.
+    this.win.clearTimeout(this.focusTimer)
+    if (event?.type === "focusin" && event.target === this.view.contentDOM) queueMicrotask(this.syncFocus)
+    else this.focusTimer = this.win.setTimeout(this.syncFocus, 10)
+  }
+  private start = (event: MouseEvent) => {
+    const { button } = event
+    if (button > 1 || (event.target as Element).closest(".cm-editor") !== this.view.dom) return
+    this.listeners?.abort()
+    this.win.clearTimeout(this.timer)
     // Middle-button column selection tracks the revealed Markdown on
     // every pointer move. A left drag freezes the original layout.
     if (button === 1) this.view.dispatch({ effects: beginMiddleDrag.of(null) })
@@ -82,6 +127,7 @@ const gestures = ViewPlugin.fromClass(class {
       this.listeners = undefined
       if (this.view.state.field(held) === "middle") this.view.dispatch({ effects: finishGesture.of(null) })
       else this.schedule()
+      this.checkFocus()
     }
     for (const event of ["mouseup", "dragend", "pointercancel"]) this.win.addEventListener(event, end, options)
     this.win.addEventListener("blur", end, { signal: listeners.signal })
@@ -95,12 +141,18 @@ const gestures = ViewPlugin.fromClass(class {
   }
   update(update: ViewUpdate) {
     if (!this.listeners && update.selectionSet) this.schedule()
+    if (update.startState.field(held) && !update.state.field(held)) queueMicrotask(this.syncFocus)
   }
   destroy() {
+    this.destroyed = true
     this.listeners?.abort()
     this.win.clearTimeout(this.timer)
+    this.win.clearTimeout(this.focusTimer)
+    this.view.dom.removeEventListener("focusin", this.checkFocus)
+    this.view.dom.removeEventListener("focusout", this.checkFocus)
+    this.view.contentDOM.removeEventListener("mousedown", this.start, true)
   }
-}, { eventHandlers: { mousedown(event) { if (event.button <= 1) this.start(event.button) } } })
+})
 
 const selectLines = EditorView.mouseSelectionStyle.of((view, event) => {
   if (event.detail !== 3 || event.button) return null
@@ -127,8 +179,8 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
   const { state } = view
   if (!features.length) return Decoration.none
 
-  const selection = previewSelection(state)
-  const active = selection.ranges.map(range => ({
+  const selection = previewRanges(state)
+  const active = selection.map(range => ({
     from: state.doc.lineAt(range.from).from,
     to: state.doc.lineAt(range.to).to,
   }))
@@ -156,7 +208,7 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
         // A node spanning multiple visible fragments needs only one decoration.
         if (node.from <= previousEnd) return
         const onLine = active.some(line => line.from < node.to && node.from <= line.to)
-        const inSpan = onLine && selection.ranges.some(r => r.from <= node.to && node.from <= r.to)
+        const inSpan = onLine && selection.some(r => r.from <= node.to && node.from <= r.to)
         for (const feature of features) {
           if (feature.reveal === "span" ? inSpan : feature.reveal !== "never" && onLine) continue
           feature.decorate(node, state, ranges)
@@ -253,7 +305,7 @@ export function livePreview(options: {
     }
     update(update: ViewUpdate) {
       const { state, startState } = update
-      if (update.docChanged || update.viewportChanged || previewSelection(state) !== previewSelection(startState) ||
+      if (update.docChanged || update.viewportChanged || previewRanges(state) !== previewRanges(startState) ||
           syntaxTree(state) !== syntaxTree(startState) ||
           previewMode(state) !== previewMode(startState) ||
           state.readOnly !== startState.readOnly) {
@@ -265,7 +317,7 @@ export function livePreview(options: {
 
   return [
     mode.init(() => options.mode ?? "live"),
-    held, gestures, selectLines,
+    held, activeEditor, gestures, selectLines,
     EditorState.transactionFilter.of(tr => {
       // Home and End explicitly select the source boundary. A vertical
       // arrow reaching the same coordinates still uses the visible text.

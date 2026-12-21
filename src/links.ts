@@ -3,7 +3,7 @@ import { owner } from "./inline-editor.js"
 import { syntaxTree } from "@codemirror/language"
 import { definitionTarget, reference } from "./link-reference.js"
 import type { SyntaxNode } from "@lezer/common"
-import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
+import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
 import { conceal, dragTargets, externalDestination as destination, linkGestures, linkOpeners, linkText, revealLink, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
@@ -100,7 +100,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         if (!label) return
         const from = label.from, end = label.to + 1
         const line = state.doc.lineAt(from)
-        const active = source || previewSelection(state).ranges.some(r => r.from <= end && r.to >= from)
+        const active = source || previewRanges(state).some(r => r.from <= end && r.to >= from)
         if (from === line.from && state.sliceDoc(from, from + 2) !== "[^") {
           ranges.push(Decoration.line({ class: "cm-lp-link-definition" }).range(line.from),
             Decoration.mark({ class: "cm-lp-link-id" }).range(from, end))
@@ -139,7 +139,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         if (definition?.name === "LinkReference") {
           const target = definitionTarget(state, definition)
           if (target && !target.standalone && target.from === ref.from && target.to <= state.doc.lineAt(target.from).to) {
-            active ||= previewSelection(state).ranges.some(r => r.from <= target.to && r.to >= target.from)
+            active ||= previewRanges(state).some(r => r.from <= target.to && r.to >= target.from)
             if (!active) {
               ranges.push(Decoration.replace({ previewSuffix: true, definition: true }).range(target.from, target.to))
               return
@@ -189,7 +189,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       if (row.to < node.to) {
         // With a custom Markdown parser a multiline link can reach the
         // renderer. Only a complete label on the first line can collapse.
-        if (right.to <= row.to && !previewSelection(state).ranges.some(r => r.from <= right.to && r.to >= left.from)) {
+        if (right.to <= row.to && !previewRanges(state).some(r => r.from <= right.to && r.to >= left.from)) {
           ranges.push(Decoration.mark({ class: "cm-lp-link" }).range(left.to, right.from))
           conceal(ranges, left.from, left.to, right.from, right.to)
         }
