@@ -146,6 +146,10 @@ export function links(options: LinkOptions = {}): PreviewFeature {
           const end = active && trim && raw.includes(" ") ? ref.from + raw.indexOf(" ") : ref.to - trim
           ranges.push(linkMark(url, active, true, !!options.onOpenLink).range(ref.from + trim, end))
           if (end < ref.to - trim) ranges.push(Decoration.mark({ class: "cm-lp-link-label" }).range(end, ref.to - trim))
+        } else if (parent !== "LinkReference") {
+          // Other URI schemes get the same typography without a target
+          // for clicks, context actions or dragging.
+          ranges.push(Decoration.mark({ class: "cm-lp-destination" }).range(ref.from, ref.to))
         }
         return
       }
@@ -155,7 +159,8 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       const [left, right] = node.getChildren("LinkMark")
       if (!left || !right || left.to >= right.from) return
       const label = node.getChild("LinkLabel")
-      const placeholder = !url && (label || right.to < ref.to || /^(?:[:(]| \[)/.test(state.doc.sliceString(ref.to, ref.to + 2)))
+      const note = node.nextSibling
+      const placeholder = !url && (label || right.to < ref.to || note?.name === "NoteRef" && note.from === ref.to || /^(?:[:(]| \[)/.test(state.doc.sliceString(ref.to, ref.to + 2)))
       if (!url && !placeholder) {
         if (ref.name !== "Link") return
         const line = state.doc.lineAt(ref.from)

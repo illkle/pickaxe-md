@@ -33,7 +33,18 @@ export const footnotes: CoreFeature = {
     parseInline: [{
       name: "NoteRef", before: "Link",
       parse(cx, ch, pos) {
-        if (ch === 91 && cx.char(pos + 1) === 94) {
+        // A footnote immediately after a bracketed phrase is a separate
+        // reference, even though standard Markdown accepts it as a label.
+        if (ch === 91 && cx.char(pos + 1) !== 94) {
+          const label = /^\[([^\[\]\n]+)\](?=\[\^[^\]\s]+\])/.exec(cx.text.slice(pos - cx.offset))
+          if (!label) return -1
+          const end = pos + label[0].length
+          return cx.addElement(cx.elt("Link", pos, end, [
+            cx.elt("LinkMark", pos, pos + 1), ...cx.parser.parseInline(label[1], pos + 1),
+            cx.elt("LinkMark", end - 1, end),
+          ]))
+        }
+        if (ch === 91) {
           const ref = /^\[\^[^\]\s]+\]/.exec(cx.text.slice(pos - cx.offset))
           if (ref) return cx.addElement(cx.elt("NoteRef", pos, pos + ref[0].length))
         }

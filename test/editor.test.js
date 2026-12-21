@@ -422,6 +422,25 @@ test("raw URLs, emails and link labels keep the correct targets, excluding code 
   assert.equal(view.state.sliceDoc(), doc)
 })
 
+test("bare links retain fragments, queries, Unicode and parentheses when clicked", t => {
+  const addresses = [
+    "https://example.com#заголовок", "https://пример.рф?имя=Даша&n=2",
+    "http://localhost:3000/page(1)", "http://[::1]:8000", "www.demo.io?x=y", "имя+tag@example.org",
+  ]
+  const events = []
+  const doc = "x\n\n" + addresses.map(a => "(**" + a + "**).").join(" ") +
+    "\n\nssh://server/path file:///test.md javascript:sample data:example"
+  const view = preset(t, doc, { onOpenLink: value => events.push(value) })
+  const links = [...view.contentDOM.querySelectorAll("[data-lp-url]")]
+  assert.deepEqual(links.map(node => node.textContent), addresses)
+  for (const link of links) link.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))
+  assert.deepEqual(events, [...addresses.slice(0,4), "https://" + addresses[4], "mailto:" + addresses[5]])
+  assert.equal(view.contentDOM.querySelectorAll(".cm-lp-destination:not([data-lp-url])").length, 2)
+  view.dispatch({ effects: setPreviewMode.of("source") })
+  assert.deepEqual(lines(view), doc.split("\n"))
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
 test("custom task statuses do not cross out their labels, x does", t => {
   const view = preset(t, "\n- [?] maybe\n- [-] later\n- [x] done\n- [ ] next")
   const labels = () => [...view.contentDOM.querySelectorAll(".cm-lp-complete")].map(n => n.textContent.trim())

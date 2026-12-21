@@ -280,6 +280,22 @@ test("Document context menu in Chrome", async t => {
     await key.press("Escape")
   })
 
+  await t.test("a bracketed label leaves the adjacent footnote editable and independently actionable", async () => {
+    const doc = "x\n\n[Term][^note]\n\n[^note]: definition\n\nend"
+    await mount(doc)
+    const ref = page.locator('[data-lp-note="note"]:not([data-definition])')
+    assert.equal(await ref.textContent(), "[^note]")
+    assert.equal(await ref.locator("..").textContent(), "Term[^note]")
+    await ref.click({ modifiers: ["ControlOrMeta"] })
+    assert.deepEqual(await read(), [doc,[18,18]])
+    await select([11])
+    await key.press("Shift+F10")
+    await item("deleteFootnote").click()
+    assert.equal((await read())[0], "x\n\n[Term]\n\n\nend")
+    await run("undo")
+    assert.equal((await read())[0], doc)
+  })
+
   await t.test("right clicks on rendered callout content keep the outer menu, including static cells", async () => {
     const doc = "x\n\n> [!info] Test\n> - [ ] check\n>\n> | A | B |\n> |---|---|\n> | 1 | 2 |\n\ny"
     await mount(doc)

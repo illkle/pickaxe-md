@@ -1,4 +1,4 @@
-import { Autolink, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 import { formattingRuns } from "./inline-runs.js"
 
 const highlight = { resolve: "Highlight", mark: "HighlightMark" }
@@ -17,6 +17,35 @@ function openComment(cx: BlockContext, line: Line) {
 }
 const tag = /#[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+)*/uy
 
+// An address can end in a query or a fragment without a slash after the
+// host. A balanced pair of parentheses belongs to the URL. A surrounding
+// parenthesis and sentence punctuation stay outside the clickable range.
+const webStart = /www\.|(?:https?|mailto|ftp|sftp|ssh|file|wss?|tel|sms|webcal|magnet|telnet|ircs?|news):/iy
+const mail = /[\p{L}\p{N}][\p{L}\p{M}\p{N}!#$%&'*+/=?^_`{|}~-]*(?:\.[\p{L}\p{M}\p{N}!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z\d-]+\.)+[a-z]{2,}\b/iuy
+function addressEnd(text: string, start: number, canEmail: boolean) {
+  webStart.lastIndex = start
+  const prefix = webStart.exec(text)
+  if (!prefix) {
+    if (!canEmail) return -1
+    mail.lastIndex = start
+    return mail.test(text) ? mail.lastIndex : -1
+  }
+  let end = webStart.lastIndex
+  if (text[end] === ":" && !prefix[0].endsWith(".")) return -1
+  for (;;) {
+    while (end < text.length && !/[\s<>()]/.test(text[end])) end++
+    if (text[end] !== "(") break
+    let next = end + 1
+    while (next < text.length && !/[\s<>()]/.test(text[next])) next++
+    if (text[next] !== ")") break
+    end = next + 1
+  }
+  while (end > webStart.lastIndex && /[?!.,:;*'"`’‘“”«»\]}]/.test(text[end - 1])) end--
+  if (end < webStart.lastIndex + 2 || end === webStart.lastIndex + 2 && text.startsWith("//", webStart.lastIndex)) return -1
+  return end
+}
+
+const lastAt = new WeakMap<object, number>()
 const syntax: MarkdownConfig = {
   defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment", "OpenCode",
     "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun",
@@ -64,6 +93,20 @@ const syntax: MarkdownConfig = {
       const match = tag.exec(cx.text)
       if (!match || /^#\p{N}+$/u.test(match[0])) return -1
       return cx.addElement(cx.elt("Hashtag", pos, pos + match[0].length))
+    },
+  }, {
+    name: "BareAddress",
+    parse(cx, _ch, pos) {
+      const start = pos - cx.offset
+      const prev = cx.text[start - 1]
+      // An adjacent rendered link or code span is also a token boundary.
+      if (prev && !/[\s!("'_*~^|=:<>\\\]`]/.test(prev) &&
+          !(prev === ")" && cx.text.lastIndexOf("](", start - 1) >= 0)) return -1
+      let at = lastAt.get(cx)
+      if (at == null) lastAt.set(cx, at = cx.text.lastIndexOf("@"))
+      const end = addressEnd(cx.text, start, at > start)
+      if (end < 0 || cx.hasOpenLink) return -1
+      return cx.addElement(cx.elt("URL", pos, end + cx.offset))
     },
   }],
   parseBlock: [{
@@ -172,4 +215,4 @@ const syntax: MarkdownConfig = {
   }],
 }
 
-export const coreSyntax: MarkdownExtension = [TaskList, Strikethrough, Autolink, syntax, formattingRuns]
+export const coreSyntax: MarkdownExtension = [TaskList, Strikethrough, syntax, formattingRuns]

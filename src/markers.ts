@@ -211,7 +211,7 @@ export function externalDestination(text: string, kind: "link" | "auto" | "defin
   const value = text.replace(/^<(.+)>$/, (_, url: string) => url.replace(/ /g, "%20")).replace(/\\([()])/g, "$1")
   if (/^(?:https?:\/\/|mailto:)\S+$/i.test(value)) return value
   if (kind === "link") return null
-  if (/^www\.[^./\s]+\.[^./\s]+/i.test(value)) return "https://" + value
+  if (/^www\.[^./\s][^\s]+$/i.test(value)) return "https://" + value
   // A definition can hold a relative filename containing @. Only an
   // explicit <address> or mailto: makes it a mail destination there.
   if ((kind !== "definition" || text.startsWith("<")) &&
