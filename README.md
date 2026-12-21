@@ -73,7 +73,8 @@ Pass these options directly to `core()`. Except for `appearance`, the display an
 | `appearance` (preset only) | `"auto"` | Follow the system color scheme or select `"light"` or `"dark"`. Pass `false` to keep host typography, palette, and default width. |
 | `readableLineLength` | `80` in the styled preset | Limit the writing area in `ch`. Use `0` for full width. The standalone editor helpers leave the width unchanged by default. |
 | `lineNumbers` | Off | Show the line number gutter. |
-| `direction`, `spellcheck`, `tabSize` | CodeMirror defaults | Set `"ltr"` or `"rtl"`, browser spellcheck, and tab width in columns. |
+| `direction` | `"auto"` | Use the first strong character on each line or in each cell. Neutral lines inherit the previous visible line’s direction. Fenced code stays left to right. Set `"ltr"` or `"rtl"` for a fixed direction. |
+| `spellcheck`, `tabSize` | CodeMirror defaults | Set browser spellcheck and tab width in columns. |
 | `indentationGuides` | On | Draw vertical guides at parent list markers, including wrapped lines. |
 | `multipleCursors` | On | Alt/Option-click to add a cursor, Shift-Alt-drag for a rectangle, Escape to simplify the selection. The browser paints the primary range and a CodeMirror layer paints additional ranges. Omit a separate `drawSelection()` extension to keep native highlighting. |
 | `autoPair` | On | Pair brackets, quotes, and Markdown delimiters. Typing a delimiter around a selection keeps the text selected. |
@@ -161,6 +162,7 @@ Tables support top-level pipe tables after a blank line, at the beginning of a n
 Pass `suggest(query, signal)` to `internalLinks`. Return an ordered array of `{ target, label?, displayLabel?, detail? }` or a promise of one. Use `target` for the path and fragment, `label` for an alias in the document, and `displayLabel` and `detail` for the menu. The host chooses how to search and which paths to return, including extensions. A query contains the text after `[[` up to the caret, including any `#`, `^` or `|`. The signal lets the host cancel a stale lookup.
 
 - Type `[[` to open the list. Use the arrow keys or hover over an option. Enter accepts it. Shift+Enter keeps the typed target. Escape closes the list.
+- With `internalLinks` installed, `【【`, `】】` and `！【【` at the caret expand to `[[`, `]]` and `![[` after typing or pasting. Expansion waits for IME confirmation. Loading a note leaves these characters alone. Set `expandBrackets: false` to disable conversion.
 - In wiki format, Tab fills the target and selects any alias for replacement. Without an alias it leaves the caret inside the brackets. Type `#` or `^` to complete the selected file and search headings or blocks. Type `|` for display text.
 - Set `format: "markdown"` to insert a Markdown link on Tab or Enter. A block target without a label leaves the caret between the empty brackets.
 - Pass `suggestTags(query, signal)` to provide an ordered list of tag names without `#`. Tab completes the next level of a nested tag. Enter appends a space.

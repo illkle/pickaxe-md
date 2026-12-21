@@ -11,6 +11,7 @@ import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
 import { labels, showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
+import { fixedDirection, textFlow, visualEdge } from "./direction.js"
 import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
 
 export const grids = new WeakMap<HTMLElement, TableGrid>()
@@ -55,7 +56,8 @@ export class TableGrid {
       const tr = table.insertRow()
       for (let col = 0; col < this.model.width; col++) {
         const cell = doc.createElement(row ? "td" : "th")
-        cell.style.textAlign = this.model.alignment(col)
+        const align = this.model.alignment(col)
+        cell.style.textAlign = align === "right" ? "end" : align === "center" ? align : "start"
         tr.append(cell)
         this.paintCell(cell, line.values[col] ?? "")
         if (!view.state.readOnly) this.bind(cell, { row, col })
@@ -90,6 +92,7 @@ export class TableGrid {
       this.view.state.doc.sliceString(this.from, this.to) === this.raw
   }
   private paintCell(cell: HTMLTableCellElement, raw: string) {
+    cell.dir = this.view.state.facet(fixedDirection)[0] ?? textFlow(raw)
     const image = this.image
     paint(cell, raw, image && ((node, source) => {
       let controller = this.previews.get(cell)
@@ -497,7 +500,7 @@ export class TableGrid {
       if (!this.area && editor && range) {
         if (editor.state.selection.ranges.length > 1 || (!shift && !range.empty)) return false
         const edge = backward ? 0 : editor.state.doc.length
-        if (horizontal ? range.head !== edge : editor.moveToLineBoundary(range, !backward, true).head !== edge) return false
+        if (horizontal ? range.head !== edge : visualEdge(editor, range, !backward).head !== edge) return false
       }
       if (shift) {
         const origin = this.area?.head ?? pos
@@ -510,8 +513,14 @@ export class TableGrid {
       }
       const index = row * width + col + step * (horizontal ? 1 : width)
       const next = { row: Math.floor(index / width), col: index % width }
-      if (this.cell(next)) this.enter(next, backward ? (horizontal ? Infinity : "lastLine") : 0)
-      else this.leave(backward)
+      const target = this.cell(next)
+      if (!target) this.leave(backward)
+      else if (horizontal) {
+        // The source determines which cell to enter. The destination's
+        // direction determines which edge of its text is nearest.
+        const end = (key === "ArrowLeft") !== target.matches(":dir(rtl)")
+        this.enter(next, end ? Infinity : 0)
+      } else this.enter(next, backward ? "lastLine" : 0)
       return true
     }
     if (alt || mod) return false
@@ -584,7 +593,7 @@ export class TableGrid {
       ? selection.getRangeAt(0).getClientRects() : []
     const start = rects[0], end = rects[rects.length - 1]
     const before = area && (area.head.row < origin.row || area.head.row === origin.row && area.head.col < origin.col)
-    const rtl = selection?.toString().match(/[\p{L}]/u)?.[0].match(/[\u0590-\u08ff]/)
+    const rtl = textFlow(selection?.toString() ?? "") === "rtl"
     this.enter(origin, start && end ? {
       x: rtl ? start.right : start.left, y: start.top + start.height / 2,
       end: { x: rtl ? end.left : end.right, y: end.top + end.height / 2 },

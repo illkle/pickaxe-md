@@ -120,6 +120,65 @@ test("Chrome editing interactions", async t => {
     assert.equal(await page.locator(".cm-lp-heading").count(), level ? 1 : 0, press)
     if (level) assert.equal(await page.locator(".cm-lp-h" + level).count(), 1, press)
   }
+  await t.test("direction follows the first strong letter after a task and survives mode changes", async () => {
+    const doc = "abc\n- [x] שלום\n123\n\n> مرحبا\n## a עולם\nש漢字לום"
+    const directions = () => rows.evaluateAll(nodes => nodes.map(el => getComputedStyle(el).direction))
+    for (const mode of ["live", "source"]) {
+      await mount(doc, { mode })
+      assert.deepEqual(await directions(), ["ltr", "rtl", "rtl", "rtl", "rtl", "ltr", "rtl"])
+      await page.evaluate(() => view.dispatch({ selection: { anchor: view.state.doc.length - 4 } }))
+      await key.press("Shift+ArrowLeft")
+      assert.deepEqual(await page.evaluate(() => {
+        const { anchor, head } = view.state.selection.main
+        return [anchor, head]
+      }), [doc.length - 4, doc.length - 3])
+      assert.equal(await read(), doc)
+    }
+    for (const direction of ["ltr", "rtl"]) {
+      await mount(doc, { direction })
+      assert.deepEqual(await directions(), Array(7).fill(direction))
+    }
+  })
+  await t.test("a visual edge does not land inside the last run of a mixed-direction line", async () => {
+    const doc = "שלום abc אבג test"
+    await mount(doc)
+    const selection = () => page.evaluate(() => {
+      const { anchor, head } = view.state.selection.main
+      return [anchor, head]
+    })
+    await key.press("End")
+    assert.deepEqual(await selection(), [doc.length, doc.length])
+    await key.press("Shift+Home")
+    assert.deepEqual(await selection(), [doc.length, 0])
+    if (process.platform !== "darwin") return
+    await page.evaluate(() => view.dispatch({ selection: { anchor: 5 } }))
+    await key.press("Shift+Meta+ArrowLeft")
+    assert.deepEqual(await selection(), [5, 0])
+    await key.press("Meta+ArrowRight")
+    assert.deepEqual(await selection(), [doc.length, doc.length])
+    await page.evaluate(() => view.dispatch({ selection: { anchor: 5 } }))
+    await key.press("Meta+Delete")
+    assert.equal(await read(), doc.slice(0, 5))
+  })
+  await t.test("IME replacement across list items renumbers following siblings as one undo step", async () => {
+    const session = await page.context().newCDPSession(page)
+    const doc = "1. a\n2. two\n3. third\n4. four"
+    for (const mode of ["live", "source"]) {
+      await mount(doc, { mode })
+      await page.evaluate(() => view.dispatch({ selection: { anchor: 8, head: 20 } }))
+      for (const text of ["k", "ka", "か", "かんじ", "漢字"]) {
+        await session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length })
+        assert.equal(await read(), "1. a\n2. " + text + "\n3. four")
+        assert.equal(await page.evaluate(() => view.state.selection.main.head), 8 + text.length)
+      }
+      await session.send("Input.insertText", { text: "漢字" })
+      await key.press("ControlOrMeta+z")
+      assert.equal(await read(), doc)
+      await key.press("ControlOrMeta+Shift+z")
+      assert.equal(await read(), "1. a\n2. 漢字\n3. four")
+    }
+    await session.detach()
+  })
   await t.test("heading typography and cursor positions after each keystroke", async () => {
     await mount()
     const height = async () => (await rows.first().boundingBox()).height

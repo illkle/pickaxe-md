@@ -22,6 +22,7 @@ for (const feature of [null, ...modules, "core"]) {
     if (feature === "core") expected.push("dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (feature === "links") expected.push("dist/inline-editor.js")
     if (feature === "core" || feature === "links") expected.push("dist/link-reference.js")
+    if (["lists","editor","core"].includes(feature)) expected.push("dist/direction.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
     if (["lists","core"].includes(feature)) expected.push("dist/list-editing.js")
     if (["inline","links","blocks","lists","core"].includes(feature)) expected.push("dist/markers.js")
@@ -59,7 +60,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       for (const helper of ["paragraph", "list-editing"]) allowed.add("dist/" + helper + ".js")
     }
     if (name === "tables") {
-      for (const helper of ["inline-editor", "syntax", "table-syntax", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])
+      for (const helper of ["direction", "inline-editor", "syntax", "table-syntax", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])
         allowed.add("dist/" + helper + ".js")
     }
     const modules = Object.keys(result.metafile.inputs)

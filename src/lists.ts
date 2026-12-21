@@ -3,7 +3,8 @@ import type { EditorState, Line } from "@codemirror/state"
 import type { Command, KeyBinding } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { EditorSelection } from "@codemirror/state"
-import { Decoration, EditorView, WidgetType } from "@codemirror/view"
+import { visualEdge } from "./direction.js"
+import { Decoration, Direction, EditorView, WidgetType } from "@codemirror/view"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
 
@@ -99,7 +100,7 @@ function vertical(down: boolean, extend: boolean): Command {
       if (number >= 1 && number <= state.doc.lines) {
         const row = state.doc.line(number)
         if (state.facet(renderedLine).some(test => test(state, row)) &&
-            view.moveToLineBoundary(range, down, true).head === (down ? current.to : current.from)) {
+            visualEdge(view, range, down).head === (down ? current.to : current.from)) {
           const pos = row.from + Math.min(range.head - current.from, row.length)
           return extend ? EditorSelection.range(range.anchor, pos) : EditorSelection.cursor(pos)
         }
@@ -136,14 +137,19 @@ function lineEdge(end: boolean, extend: boolean, physical = false): Command {
     let adjusted = false, wrapped = false
     const ranges = state.selection.ranges.map(range => {
       const line = state.doc.lineAt(range.head)
-      const forward = physical && view.textDirectionAt(range.head) !== view.textDirection ? !end : end
-      const boundary = view.moveToLineBoundary(range, forward, true)
+      const hit = view.moveToLineBoundary(range, end, true)
+      let boundary = visualEdge(view, range, end, hit)
+      if (boundary.head === range.head && range.head > line.from && range.head < line.to)
+        boundary = view.moveToLineBoundary(range, end, false)
+      // Cmd-Left and Cmd-Right follow Home and End even on RTL lines.
+      if ((physical && view.textDirectionAt(range.head) === Direction.RTL) || boundary.head !== hit.head)
+        adjusted = true
       const start = boundary.head
       if (start > line.from && start < line.to && start !== range.head) {
         wrapped = true
         return extend ? EditorSelection.range(range.anchor, start) : boundary
       }
-      if (forward) return extend ? EditorSelection.range(range.anchor, start) : boundary
+      if (end) return extend ? EditorSelection.range(range.anchor, start) : boundary
       const textStart = line.from + linePrefix(line.text).size
       let head = start
       if (start < line.from) {

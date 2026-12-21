@@ -12,6 +12,7 @@ import { coreSyntax } from "./syntax.js"
 import { highlightColor } from "./colors.js"
 import { stripFormatting, surround, type FormatCommand } from "./format.js"
 import { formatState } from "./format-state.js"
+import { visualEdge } from "./direction.js"
 import { nodeTarget } from "./menu-target.js"
 
 const inlineParser = parser.configure([coreSyntax, {
@@ -245,7 +246,7 @@ export function place(editor: EditorView, placement: Placement) {
   const point = typeof placement === "object" ? placement : null
   const head = typeof placement === "object" ? editor.posAtCoords(placement.end ?? placement, false)
     : placement === "all" ? size
-    : placement === "lastLine" ? editor.moveToLineBoundary(EditorSelection.cursor(size), false, true).from
+    : placement === "lastLine" ? visualEdge(editor, EditorSelection.cursor(size), false).from
     : Math.min(size, placement)
   const anchor = point?.end ? editor.posAtCoords(point, false) : placement === "all" ? 0 : head
   editor.dispatch({ selection: { anchor, head } })

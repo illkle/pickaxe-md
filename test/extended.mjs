@@ -30,6 +30,7 @@ test("Extended Live Preview in Chrome", async t => {
         window.events = []
         const host = {
           format: opts.format,
+          expandBrackets: opts.expandBrackets,
           previewRequiresModifier: opts.previewRequiresModifier,
           dropText: opts.drop ? (ref, owner) => {
             events.push([ref, owner === view])
@@ -89,6 +90,34 @@ test("Extended Live Preview in Chrome", async t => {
   const get = selector => page.locator(selector)
   const example = await readFile(new URL("./fixtures/Extended.md", import.meta.url), "utf8")
   const modifier = { modifiers: ["ControlOrMeta"] }
+
+  await t.test("full-width link brackets wait for IME commit and avoid rewriting stored text", async () => {
+    const session = await page.context().newCDPSession(page)
+    const compose = text => session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length })
+    const commit = text => session.send("Input.insertText", { text })
+    await mount("【【\n")
+    await cursor(3)
+    await compose("【【")
+    await page.waitForTimeout(45)
+    assert.equal(await read(), "【【\n【【")
+    await compose("【【中")
+    await commit("【【中")
+    assert.equal(await read(), "【【\n【【中")
+    await mount("")
+    for (const [text, expected] of [["！【【", "![["], ["中文", "![[中文"], ["】】", "![[中文]]"]]) {
+      await compose(text)
+      await commit(text)
+      await page.waitForFunction(value => view.state.sliceDoc() === value, expected)
+      assert.equal(await head(), expected.length)
+    }
+    assert.ok(await run("undo"))
+    assert.equal(await read(), "")
+    await mount("", { expandBrackets: false })
+    await key.insertText("【【")
+    await page.waitForTimeout(50)
+    assert.equal(await read(), "【【")
+    await session.detach()
+  })
 
   await t.test("column drags across different heading levels track the correct Markdown columns", async () => {
     const doc = "x\n\n# one here\n## middle level\n### last again\n\ny"
@@ -1351,7 +1380,7 @@ test("Extended Live Preview in Chrome", async t => {
     const table = get(".cm-lp-table")
     assert.equal(await table.locator("b").textContent(), "B")
     assert.equal(await table.locator("u").textContent(), "Link")
-    assert.deepEqual(await table.locator("th").evaluateAll(els => els.map(el => el.style.textAlign)), ["left", "right", "center"])
+    assert.deepEqual(await table.locator("th").evaluateAll(els => els.map(el => el.style.textAlign)), ["start", "end", "center"])
     const first = table.locator("td").first()
     await first.click()
     await key.press("ControlOrMeta+a")

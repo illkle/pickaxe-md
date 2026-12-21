@@ -843,5 +843,39 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await page.evaluate(() => parentSelection().head), expected.indexOf("Alias]]") + 7)
     assert.equal(await read(), expected)
   })
+  await t.test("each cell sets its own writing direction and editor boundaries", async () => {
+    const doc = "Header\n\n| A | B | C |\n| --- | :--- | ---: |\n| مرحبا | مرحبا | hello |\n\nEnd"
+    await mount("", doc)
+    assert.deepEqual(await get("td").evaluateAll(nodes => nodes.map(el => [el.dir, getComputedStyle(el).textAlign])),
+      [["rtl", "start"], ["rtl", "start"], ["ltr", "end"]])
+    await cell(1, 0).click()
+    await press("End ArrowLeft")
+    assert.deepEqual(await current(), [1, 1, "مرحبا", 0, 0, true])
+    await press("Shift+ArrowLeft")
+    assert.deepEqual(await current(), [1, 1, "مرحبا", 0, 1, true])
+    await press("End ArrowLeft")
+    assert.deepEqual(await current(), [1, 2, "hello", 5, 5, true])
+    await press("Home ArrowLeft")
+    assert.deepEqual(await current(), [1, 1, "مرحبا", 0, 0, true])
+    assert.equal(await read(), doc)
+  })
+  await t.test("IME updates keep a cell mounted and undo expanded brackets with their text", async () => {
+    const session = await page.context().newCDPSession(page)
+    await mount()
+    await cell(1, 1).click()
+    await press("End")
+    const before = (await current())[2]
+    for (const [text, part] of [["【", "【"], ["【", "[["], ["漢", "[[漢"], ["】", "[[漢】"], ["】", "[[漢]]"]]) {
+      await session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length })
+      await session.send("Input.insertText", { text })
+      const expected = before + part
+      await page.waitForFunction(text => cell()?.[2] === text, expected)
+      assert.deepEqual(await current(), [1, 1, expected, expected.length, expected.length, true])
+    }
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), original)
+    await session.detach()
+  })
+
   assert.deepEqual(errors, [])
 })

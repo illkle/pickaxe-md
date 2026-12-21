@@ -210,7 +210,7 @@ function originalStart(doc: Text, row: Line, item: Prefix) {
 }
 
 export const orderedLists = EditorState.transactionFilter.of(tr => {
-  if (!tr.docChanged || tr.isUserEvent("input.type.compose") ||
+  if (!tr.docChanged ||
       !["input.type", "input.indent", "input.paste", "input.rule", "input.callout",
         "input.footnote", "input.link", "input.insertTable", "input.code", "delete"].some(event => tr.isUserEvent(event))) return tr
   const doc = tr.newDoc, before = tr.startState.doc

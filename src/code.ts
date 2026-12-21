@@ -40,6 +40,7 @@ export const codeBlocks: CoreFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
     ".cm-line.cm-lp-code-line": {
+      direction: "ltr",
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em",
       background: "light-dark(#fafafa,#232323)", paddingInline: "1.143em", paddingInlineEnd: "0", marginInline: "6px 2px",
     },

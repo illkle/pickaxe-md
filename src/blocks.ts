@@ -39,7 +39,7 @@ export const blocks: PreviewFeature = {
     ".cm-lp-quote": { color: "var(--cm-lp-quote-color, inherit)" },
     ".cm-line.cm-lp-quote-row": { position: "relative" },
     ".cm-line.cm-lp-quote-prefix:not(.cm-lp-hanging)": {
-      paddingInlineStart: "calc(6px + var(--cm-lp-inset))", textIndent: "calc(-1 * var(--cm-lp-inset))",
+      paddingInlineStart: "calc(6px + var(--cm-lp-inset))", paddingInlineEnd: "2px", textIndent: "calc(-1 * var(--cm-lp-inset))",
     },
     ".cm-lp-quote-hidden": { color: "transparent" },
     ".cm-lp-quote-row::after": {

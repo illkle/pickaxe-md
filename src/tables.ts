@@ -1,6 +1,7 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
 import { findClusterBreak, Prec, StateEffect, StateField, Text } from "@codemirror/state"
 import { NodeWeakMap } from "@lezer/common"
+import { visualEdge } from "./direction.js"
 import { tableSyntax } from "./table-syntax.js"
 import type { CoreFeature } from "./core.js"
 import { previewBlocks } from "./preview-blocks.js"
@@ -148,7 +149,7 @@ const navigation = Prec.high(EditorView.domEventHandlers({
       if (main.head < from || main.head > to) {
         if (up ? line.from !== to + 1 : line.to + 1 !== from) continue
         if (horizontal ? main.head !== (up ? line.from : line.to) :
-          line.length && view.moveToLineBoundary(main, !up, true).head !== (up ? line.from : line.to)) continue
+          line.length && visualEdge(view, main, !up).head !== (up ? line.from : line.to)) continue
       }
       grid.enter({ row: up ? grid.rowCount - 1 : 0, col: 0 }, up ? "lastLine" : 0)
       return true
@@ -179,7 +180,9 @@ const theme = EditorView.baseTheme({
     minWidth: "4em", padding: "0", position: "relative", verticalAlign: "top", userSelect: "text",
     border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "normal", wordBreak: "normal", boxSizing: "border-box",
   },
-  ".cm-lp-cell-text, .cm-lp-table .cm-lp-cell-editor": { padding: "4px 8px", boxSizing: "border-box", whiteSpace: "break-spaces" },
+  ".cm-lp-cell-text": { padding: "4px 8px", boxSizing: "border-box", whiteSpace: "break-spaces" },
+  // CodeMirror uses the editor bounds to hit-test both visual line ends.
+  ".cm-lp-table .cm-lp-cell-editor": { margin: "4px 8px", whiteSpace: "break-spaces" },
   ".cm-lp-table [aria-selected=true] .cm-lp-cell-text": { userSelect: "none" },
   ".cm-lp-cell-text:empty::before": { content: "'\u00a0'" },
   ".cm-lp-cell-text b": { fontWeight: "600" },

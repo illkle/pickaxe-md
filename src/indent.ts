@@ -29,7 +29,7 @@ export function markerWidth(marker: string, task: boolean, source: boolean, acti
 export const hangingTheme = EditorView.baseTheme({
   ".cm-line.cm-lp-hanging": {
     "--cm-lp-wrap": "var(--cm-lp-hang)",
-    paddingInlineStart: "calc(6px + var(--cm-lp-wrap))", textIndent: "calc(-1 * var(--cm-lp-wrap))",
+    paddingInlineStart: "calc(6px + var(--cm-lp-wrap))", paddingInlineEnd: "2px", textIndent: "calc(-1 * var(--cm-lp-wrap))",
   },
   "@supports (width: round(down, 1em, 1px))": {
     ".cm-line.cm-lp-hanging": { "--cm-lp-wrap": "round(down, var(--cm-lp-hang), 1px)" },

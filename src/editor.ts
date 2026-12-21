@@ -1,6 +1,7 @@
 import { formatInline, insertLink } from "./format.js"
 import { closeBrackets, closeBracketsKeymap, insertBracket } from "@codemirror/autocomplete"
-import { defaultKeymap, deleteLine, history, historyKeymap, simplifySelection } from "@codemirror/commands"
+import { defaultKeymap, deleteLine, deleteToLineEnd, deleteToLineStart, history, historyKeymap, simplifySelection } from "@codemirror/commands"
+import { fixedDirection, textFlow, visualEdge, type TextFlow } from "./direction.js"
 import { indentParts } from "./indent.js"
 import { EditorSelection, EditorState, type Extension, type Range } from "@codemirror/state"
 import { Decoration, EditorView, keymap, layer, lineNumbers, RectangleMarker, rectangularSelection, ViewPlugin, type ViewUpdate } from "@codemirror/view"
@@ -8,7 +9,8 @@ import { Decoration, EditorView, keymap, layer, lineNumbers, RectangleMarker, re
 export interface EditorOptions {
   lineNumbers?: boolean
   readableLineLength?: number
-  direction?: "ltr" | "rtl"
+  /** Per-line by default. A fixed direction also applies to nested editors. */
+  direction?: TextFlow
   spellcheck?: boolean
   tabSize?: number
   indentationGuides?: boolean
@@ -80,6 +82,31 @@ const markdownPairs = EditorView.inputHandler.of((view, from, to, char) => {
   view.dispatch(changes, { userEvent: "input.type", scrollIntoView: true })
   return true
 })
+
+const directions = {
+  auto: Decoration.line({ attributes: { dir: "auto" } }),
+  ltr: Decoration.line({ attributes: { dir: "ltr" } }),
+  rtl: Decoration.line({ attributes: { dir: "rtl" } }),
+}
+
+function directionLines(view: EditorView) {
+  const { doc } = view.state
+  const lines: Range<Decoration>[] = []
+  let direction: TextFlow = "auto"
+  for (const block of view.viewportLineBlocks) {
+    const row = doc.lineAt(block.from)
+    direction = textFlow(row.text, direction)
+    lines.push(directions[direction].range(row.from))
+  }
+  return Decoration.set(lines)
+}
+
+const lineDirections = ViewPlugin.define(view => ({
+  decorations: directionLines(view),
+  update(update) {
+    if (update.docChanged || update.viewportChanged || update.heightChanged) this.decorations = directionLines(update.view)
+  },
+}), { decorations: instance => instance.decorations })
 
 const interval = Decoration.mark({ class: "cm-lp-indent" })
 const activeInterval = Decoration.mark({ class: "cm-lp-indent cm-lp-indent-active" })
@@ -175,11 +202,22 @@ const selectionLayers = [
   }),
 ]
 
+// Preserve CodeMirror's atomic ranges, history and multi-cursor handling.
+function deleteToEdge(end: boolean) {
+  return (view: EditorView) => {
+    if (view.composing || view.state.selection.ranges.some(r => r.empty &&
+        visualEdge(view, r, end).head !== view.moveToLineBoundary(r, end, false).head)) return false
+    return (end ? deleteToLineEnd : deleteToLineStart)(view)
+  }
+}
+
 export function editorOptions(options: EditorOptions = {}): Extension {
   const extensions: Extension[] = [selectionLayers]
   if (options.lineNumbers) extensions.push(lineNumbers())
   if (options.tabSize) extensions.push(EditorState.tabSize.of(options.tabSize))
-  if (options.direction) extensions.push(EditorView.contentAttributes.of({ dir: options.direction }))
+  if (options.direction && options.direction !== "auto") {
+    extensions.push(fixedDirection.of(options.direction), EditorView.contentAttributes.of({ dir: options.direction }))
+  } else extensions.push(EditorView.perLineTextDirection.of(true), lineDirections)
   if (options.spellcheck !== undefined) extensions.push(EditorView.contentAttributes.of({ spellcheck: String(options.spellcheck) }))
   if (options.readableLineLength) extensions.push(EditorView.lineWrapping, EditorView.theme({
     ".cm-content": { maxWidth: options.readableLineLength + "ch", marginInline: "auto", minWidth: "0" },
@@ -193,6 +231,8 @@ export function editorOptions(options: EditorOptions = {}): Extension {
   )
   if (options.autoPair !== false) extensions.push(autoPair, markdownPairs, closeBrackets(), keymap.of(closeBracketsKeymap))
   if (options.shortcuts !== false) extensions.push(history(), keymap.of([
+    { mac: "Cmd-Backspace", run: deleteToEdge(false) },
+    { mac: "Cmd-Delete", run: deleteToEdge(true) },
     { key: "Mod-b", run: view => formatInline(view, "bold") },
     { key: "Mod-i", run: view => formatInline(view, "italic") },
     { key: "Mod-k", run: view => insertLink(view) },

@@ -2,7 +2,7 @@ import { linkCompletion } from "./link-completion.js"
 import { linkPreview, type PreviewContent } from "./link-preview.js"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
-import { Decoration, EditorView } from "@codemirror/view"
+import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { owner } from "./inline-editor.js"
 import { previewMode } from "./index.js"
@@ -56,6 +56,8 @@ export interface InternalOptions {
   /** Return ordered tag names, without the leading #. */
   suggestTags?: (query: string, signal: AbortSignal) => readonly string[] | Promise<readonly string[]>
   format?: "wiki" | "markdown"
+  /** Expand 【【, 】】 and ！【【 at the caret after the input method commits. */
+  expandBrackets?: boolean
   /** Return plain text or a trusted element built by the host. */
   preview?: (ref: Reference, signal: AbortSignal) => PreviewContent | undefined | Promise<PreviewContent | undefined>
   /** Require Cmd on macOS and Ctrl on other platforms. Defaults to true. */
@@ -82,6 +84,44 @@ function destination(node: SyntaxNode, state: EditorState) {
   try { target = decodeURIComponent(target) } catch { return }
   return { target, from: open.to, to: close.from }
 }
+
+// The browser still owns preedit text during a composition. Replacing it
+// before compositionend can duplicate the candidate when it is committed.
+const expandBrackets = ViewPlugin.define(view => {
+  const win = view.dom.ownerDocument.defaultView!
+  let timer: number | undefined
+  let pending = false
+  function schedule() {
+    const { state } = view
+    const { main, ranges } = state.selection
+    if (state.readOnly || ranges.length !== 1 || !main.empty || main.head < 2) return
+    const tail = state.doc.sliceString(Math.max(0, main.head - 3), main.head)
+    const insert = tail.endsWith("！【【") ? "![[" : tail.endsWith("【【") ? "[[" : tail.endsWith("】】") ? "]]" : ""
+    if (!insert) return
+    pending = true
+    timer = win.setTimeout(() => {
+      if (view.composing || !view.hasFocus || view.state.readOnly || view.state.doc !== state.doc ||
+          !view.state.selection.eq(state.selection)) return
+      pending = false
+      view.dispatch({ changes: { from: main.head - insert.length, to: main.head, insert },
+        selection: { anchor: main.head }, userEvent: "input.type" })
+    }, 10)
+  }
+  return {
+    update(update) {
+      if (!update.docChanged && !update.selectionSet) return
+      win.clearTimeout(timer)
+      pending = false
+      if (update.transactions.some(tr => tr.isUserEvent("input.type") || tr.isUserEvent("input.paste"))) schedule()
+    },
+    finish() {
+      if (!pending) return
+      win.clearTimeout(timer)
+      schedule()
+    },
+    destroy() { win.clearTimeout(timer) },
+  }
+}, { eventObservers: { compositionend() { this.finish() } } })
 
 export function internalLinks(options: InternalOptions = {}): CoreFeature {
   function opener(view: EditorView, target: string) {
@@ -115,7 +155,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       }],
     },
     reveal: "never",
-    theme: [linkText,
+    theme: [linkText, options.expandBrackets === false ? [] : expandBrackets,
       EditorView.baseTheme({
         ".cm-lp-internal": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", cursor: "pointer" },
         ".cm-lp-internal[data-lp-editing]": { cursor: "text", textDecoration: "none" },
