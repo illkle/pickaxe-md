@@ -1631,6 +1631,27 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("HTML and its comments split the surrounding style and reveal each boundary independently", async () => {
+    const doc = "x\n\n**left <em>**literal**</em> right**\n\n==one <!-- test --> two==\n\n**a <i>unfinished**"
+    await mount(doc, {appearance:"dark"})
+    assert.equal(await get(".cm-lp-html-inline em").textContent(), "**literal**")
+    assert.equal(await get(".cm-lp-html-inline em").evaluate(el => getComputedStyle(el).fontWeight), "400")
+    assert.deepEqual(await get(".cm-lp-highlight").allTextContents(), ["one ", " two"])
+    const raw = get(".cm-lp-html-raw")
+    assert.equal(await raw.textContent(), "<i>unfinished**")
+    assert.equal(await raw.evaluate(el => getComputedStyle(el).fontWeight), "400")
+    const row = get(".cm-line").filter({hasText:"<!-- test -->"})
+    await cursor(doc.indexOf("one"))
+    assert.equal(await row.textContent(), "==one <!-- test --> two")
+    await cursor(doc.indexOf("test"))
+    assert.equal(await row.textContent(), "one <!-- test --> two")
+    await cursor(doc.indexOf("two"))
+    assert.equal(await row.textContent(), "one <!-- test --> two==")
+    await mode("source")
+    assert.equal(await get(".cm-lp-html-inline").count(), 0)
+    assert.equal(await read(), doc)
+  })
+
   await t.test("drags across inline HTML keep the original anchor and the complete source", async () => {
     const tag = "<em>hello world</em>", doc = "above\n\na " + tag + " end\n\nbelow"
     const from = doc.indexOf(tag), to = from + tag.length

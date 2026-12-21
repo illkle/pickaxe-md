@@ -19,6 +19,16 @@ export const setPreviewMode = StateEffect.define<PreviewMode>()
 /** Source owned by a renderer, e.g. literal Markdown inside inline HTML. */
 export const literalRanges = Facet.define<DecorationSet>()
 
+/** Whether a renderer owns this entire source span, including its punctuation. */
+export function isLiteral(state: EditorState, from: number, to: number) {
+  for (const set of state.facet(literalRanges)) {
+    let literal = false
+    set.between(from, from, (a, b) => { if (a <= from && b >= to) literal = true })
+    if (literal) return true
+  }
+  return false
+}
+
 const mode = StateField.define<PreviewMode>({
   create: () => "live",
   update(value, transaction) {
@@ -124,7 +134,6 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
   }))
   const ranges: Range<Decoration>[] = []
   const tree = syntaxTree(state)
-  const literal = state.facet(literalRanges)
   const lineFeatures = features.filter(f => f.decorateLine)
   let previousLine = 0, previousEnd = -1
   for (const { from, to } of view.visibleRanges) {
@@ -143,13 +152,7 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
       from, to,
       enter(node) {
         if (node.name === "FencedCode" || node.name === "CodeBlock") return false
-        let skip = false
-        for (const set of literal) {
-          set.between(node.from, node.from, (start, end) => {
-            if (start <= node.from && end >= node.to) skip = true
-          })
-          if (skip) return false
-        }
+        if (isLiteral(state, node.from, node.to)) return false
         // A node spanning multiple visible fragments needs only one decoration.
         if (node.from <= previousEnd) return
         const onLine = active.some(line => line.from < node.to && node.from <= line.to)

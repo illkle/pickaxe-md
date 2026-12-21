@@ -52,6 +52,13 @@ const syntax: MarkdownConfig = {
     "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun",
     { name: "BlockComment", block: true }],
   parseInline: [{
+    name: "OpenHTMLComment", before: "HTMLTag",
+    parse(cx, ch, pos) {
+      if (ch !== 60 || cx.slice(pos, pos + 4) !== "<!--" ||
+          cx.text.indexOf("-->", pos + 4 - cx.offset) !== -1) return -1
+      return cx.addElement(cx.elt("Comment", pos, cx.end))
+    },
+  }, {
     // Single and double backticks stop at a line break. Longer inline
     // runs remain literal across the continuation lines of a paragraph.
     name: "OpenCode", before: "InlineCode",

@@ -3,7 +3,7 @@ import { previewSelection, type PreviewFeature } from "./index.js"
 import { conceal, measuringInline, touchesInline } from "./markers.js"
 import { highlightColor } from "./colors.js"
 import { formattingSpans } from "./inline-runs.js"
-import { literalInline } from "./inline-literals.js"
+import { literalInline, markStyled } from "./inline-literals.js"
 
 const hidden = Decoration.replace({ previewPrefix: true })
 const shown = Decoration.mark({ class: "cm-lp-mark cm-lp-inline-mark" })
@@ -46,7 +46,7 @@ export const inline: PreviewFeature = {
           class: "cm-lp-" + runStyles[part.kind],
           attributes: color ? { style: "--cm-lp-color:" + color.background } : undefined,
         })
-        ranges.push(mark.range(part.from, part.to))
+        markStyled(state, ranges, mark, part.from, part.to)
         part.start += color?.symbol.length ?? 0
       }
       const seen = new Set<number>()
@@ -81,7 +81,7 @@ export const inline: PreviewFeature = {
       ranges.push(Decoration.mark({ class: "cm-lp-code cm-lp-raw-code" }).range(ref.from, ref.to))
     else {
       const from = active ? ref.from : start, to = closing ? ref.to : end
-      if (from < to) ranges.push(mark.range(from, to))
+      markStyled(state, ranges, mark, from, to)
     }
     if (active) ranges.push(shown.range(open.from, start))
     if (closing) ranges.push(shown.range(end, node.to))

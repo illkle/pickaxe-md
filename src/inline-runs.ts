@@ -1,5 +1,6 @@
 import type { Element, InlineContext, MarkdownConfig, MarkdownParser } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
+import { htmlTag } from "./html-tags.js"
 
 // A style can close while another is still active, e.g. **one *two** three*.
 // Keep ordinary Markdown nodes for simple pairs and represent overlapping
@@ -32,7 +33,7 @@ function scan(cx: InlineContext) {
   const { text, offset } = cx
   const result = new Map<number, Element>()
   const protectedParts = protectedTokens(cx)
-  let index = 0, active = 0, first = 0
+  let index = 0, active = 0, first = 0, html = 0
   const symbols: string[] = []
   let tokens: Element[] = []
   function finish(to: number) {
@@ -50,6 +51,9 @@ function scan(cx: InlineContext) {
   function include(part: Element) {
     if (!active) return
     const name = cx.parser.nodeSet.types[part.type].name
+    // A delimiter in inline HTML must not close an outer Markdown
+    // style. Retain the tags so the host can render or reveal them.
+    if (name === "HTMLTag") html = Math.max(0, html + (htmlTag(cx.slice(part.from, part.to))?.depth ?? 0))
     if (name === "Link" || name === "Image" || name === "InlineComment" || name === "InlineNote")
       tokens.push(...cx.parser.parseInline(cx.slice(part.from, part.to), part.from))
     else tokens.push(part)
@@ -64,6 +68,7 @@ function scan(cx: InlineContext) {
       pattern.lastIndex = part.to - offset
       continue
     }
+    if (html) continue
     const before = text[start - 1], after = text[start + size]
     let change = 0
     if (symbol === "=" || symbol === "~") {

@@ -1,7 +1,7 @@
 import { Prec, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType, keymap, showTooltip, type Command } from "@codemirror/view"
 import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
-import { literalRanges, previewSelection, setPreviewMode } from "./index.js"
+import { isLiteral, previewSelection, setPreviewMode } from "./index.js"
 import { viewerTheme, zoom } from "./image-viewer.js"
 import { outlineIcon } from "./icon.js"
 import type { CoreFeature } from "./core.js"
@@ -447,11 +447,7 @@ function imageRendering(resolve: ImageResolver) {
   const parsed = new NodeWeakMap<ReturnType<typeof readImage> | null>()
   const rendered = previewBlocks(["Image", "ImageEmbed"], (node, state, ranges) => {
     const { from, to } = node
-    for (const set of state.facet(literalRanges)) {
-      let literal = false
-      set.between(from, from, (a, b) => { if (a <= from && b >= to) literal = true })
-      if (literal) return
-    }
+    if (isLiteral(state, from, to)) return
     const current = state.field(focus)
     const active = current?.from === from && current.to === to
     let data = parsed.get(node)

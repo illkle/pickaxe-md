@@ -29,7 +29,7 @@ for (const feature of [null, ...modules, "core"]) {
     if (["lists","core"].includes(feature)) expected.push("dist/list-editing.js")
     if (["inline","links","blocks","lists","core"].includes(feature)) expected.push("dist/markers.js")
     if (["inline","editor","core"].includes(feature)) expected.push("dist/colors.js", "dist/inline-literals.js")
-    if (["syntax","inline","editor","core"].includes(feature)) expected.push("dist/inline-runs.js")
+    if (["syntax","inline","editor","core"].includes(feature)) expected.push("dist/inline-runs.js", "dist/html-tags.js")
     if (["editor","core"].includes(feature)) expected.push("dist/format.js", "dist/format-ranges.js", "dist/format-state.js")
     if (feature) expected.push(`dist/${feature}.js`)
     assert.deepEqual(Object.keys(result.metafile.inputs).sort(), expected.sort())
@@ -59,9 +59,9 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (name === "internal" || name === "footnotes") allowed.add("dist/link-preview.js")
     if (name === "picker") allowed.add("dist/colors.js")
     if (name === "folding") allowed.add("dist/indent.js")
-    if (name === "html") allowed.add("dist/paste.js")
+    if (name === "html") { allowed.add("dist/paste.js"); allowed.add("dist/html-tags.js") }
     if (name === "context-menu" || name === "tables") {
-      for (const helper of ["paste", "format", "format-ranges", "colors", "inline-literals", "inline-runs", "menu", "menu-icons", "format-state", "text-menu", "menu-target", "link-reference", "inline-editor", "markers"])
+      for (const helper of ["paste", "format", "format-ranges", "colors", "inline-literals", "inline-runs", "html-tags", "menu", "menu-icons", "format-state", "text-menu", "menu-target", "link-reference", "inline-editor", "markers"])
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "context-menu") {

@@ -13,6 +13,7 @@ test("Document context menu in Chrome", async t => {
       import { footnotes, insertFootnote } from "pickaxe-md/footnotes"
       import { internalLinks } from "pickaxe-md/internal"
       import { images } from "pickaxe-md/images"
+      import { htmlBlocks } from "pickaxe-md/html"
       import { callouts, insertCallout } from "pickaxe-md/callouts"
       import { editorMenu, runEditorCommand } from "pickaxe-md/context-menu"
       import { undo } from "@codemirror/commands"
@@ -44,7 +45,7 @@ test("Document context menu in Chrome", async t => {
         const image = images(()=>"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="blue"/></svg>'))
         window.view = new EditorView({ parent: document.body, doc,
           extensions:[core({features:[tables,footnotes,image, internalLinks({open:ref=>events.push(ref.path)})],
-            onOpenLink:url=>events.push(url)}),callouts,
+            onOpenLink:url=>events.push(url)}),callouts,kind==="html"?htmlBlocks(()=>true):[],
             editorMenu({...options, insert:kind==="bare"?undefined:insert}),EditorState.readOnly.of(kind==="locked")] })
         view.focus()
       }
@@ -104,6 +105,63 @@ test("Document context menu in Chrome", async t => {
     assert.deepEqual(await checked("paragraph"), [])
     await mount("ordinary")
     assert.deepEqual(await checked("paragraph"), ["body"])
+    const raw = "**before <em>**literal**</em> after**"
+    await mount(raw, "html")
+    await select([raw.indexOf("literal") + 1])
+    assert.deepEqual(await checked("format"), [])
+    await select([raw.indexOf("after") + 1])
+    assert.deepEqual(await checked("format"), ["bold"])
+    await select([raw.indexOf("after") + 1, raw.indexOf("before")])
+    assert.deepEqual(await checked("format"), [])
+    await mount("==a <!-- comment --> b==", "html")
+    await select([9])
+    assert.deepEqual(await checked("format"), ["comment"])
+  })
+
+  await t.test("format commands respect literal HTML and the boundaries of adjacent Markdown", async () => {
+    for (const tag of ["b","kbd","unlisted"]) {
+      const raw = "<" + tag + ">**literal** %%keep%% ==color==</" + tag + ">"
+      const doc = "x\n\n**before** " + raw + " *after*"
+      await mount(doc, "html")
+      await select([doc.length, 3])
+      await run("clearFormatting")
+      assert.equal((await read())[0], "x\n\nbefore " + raw + " after")
+      await run("undo")
+      assert.equal((await read())[0], doc)
+      await page.evaluate(() => source())
+      await run("clearFormatting")
+      assert.equal((await read())[0], "x\n\nbefore " + raw + " after")
+    }
+    const raw = "**a <!-- xyz --> b**"
+    await mount(raw, "html")
+    await select([0,8])
+    await run("comment")
+    assert.equal((await read())[0], "%%**a <!-- xyz -->%% b**")
+    await run("undo")
+    await select([8])
+    await run("comment")
+    assert.equal((await read())[0], raw)
+    await mount("**a <i>hi</i> b**", "html")
+    await select([3])
+    await run("bold")
+    assert.equal((await read())[0], "a <i>hi</i> b**")
+    const first = "**a <i>x</i>", text = first + " b**"
+    for (const [tail, expected] of [[" b**","** b**"], [" *b*"," ***b***"]]) {
+      await mount(first + tail, "html")
+      await select([first.length, first.length + 1])
+      await run("bold")
+      assert.deepEqual(await read(), [first + expected, [first.length + 3, first.length + 3]])
+    }
+    for (const range of [[text.length - 3, text.length - 1],[text.length - 1, text.length - 3]]) {
+      await mount(text, "html")
+      await select(range)
+      await run("bold")
+      const [after, [a,b]] = await read()
+      assert.equal(after, first + " b")
+      assert.ok(Math.max(a, b) <= after.length)
+      await run("undo")
+      assert.deepEqual(await read(), [text, range])
+    }
   })
 
   await t.test("image commands copy pixels, preserve nearby selections, reset only the size and undo", async () => {

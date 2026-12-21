@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common"
 import { ChangeSet, EditorSelection, type EditorState, type Line, type SelectionRange } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
 import { highlightColor } from "./colors.js"
+import { isLiteral } from "./index.js"
 import { literalInline } from "./inline-literals.js"
 import { formattingSpans } from "./inline-runs.js"
 import { selectionStyles } from "./format-state.js"
@@ -34,6 +35,7 @@ export function clearFormatting(view: EditorView) {
     }
     const slice = (a: number, b: number) => state.doc.sliceString(a, b)
     syntaxTree(state).iterate({ from: state.doc.lineAt(range.from).from, to: range.to + 4, enter({ name, from, to, node }) {
+      if (isLiteral(state, from, to)) return false
       if ((name === "OpenCode" || name === "InlineCode") && literalInline(node)) return false
       if (name === "InlineComment" || name === "BlockComment") {
         remove(from, from + 2)
@@ -99,7 +101,11 @@ function pairs(state: EditorState, range: SelectionRange, comment: boolean) {
     if (start < end || comment && start === end) result.push({ from, start, end, to })
   }
   syntaxTree(state).iterate({ from: Math.max(0, range.from - 1), to: range.to + 1, enter({ name, from, to, node }) {
-    if (comment && (name === "BlockComment" || name === "InlineComment")) {
+    // HTML comments have no Markdown delimiters to remove. A mixed
+    // selection extends over the whole comment before adding %%.
+    if (comment && (name === "Comment" || name === "CommentBlock")) add(from, from, to, to)
+    else if (isLiteral(state, from, to)) return false
+    else if (comment && (name === "BlockComment" || name === "InlineComment")) {
       const closed = to - from >= 4 && state.sliceDoc(to - 2, to) === "%%"
       add(from, from + 2, closed ? to - 2 : to, to)
     } else if (!comment && name === "Highlight") add(from, from + 2, to - 2, to)
@@ -132,7 +138,7 @@ export function toggleComments(view: EditorView) {
       if (state.doc.lineAt(to).from < to) to = found.find(p => p.from < to && p.to >= to)?.to ?? to
     }
     for (const p of found) {
-      if (p.from <= to && p.start >= from) edit(p.from, p.start)
+      if (p.from < p.start && p.from <= to && p.start >= from) edit(p.from, p.start)
       if (p.end < p.to && p.end <= to && p.to >= from) edit(p.end, p.to)
     }
     if (!remove) {

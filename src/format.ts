@@ -4,7 +4,8 @@ import type { EditorView } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { selectionStyles } from "./format-state.js"
 import { formattingSpans } from "./inline-runs.js"
-import { literalInline } from "./inline-literals.js"
+import { isLiteral } from "./index.js"
+import { literalInline, styledParts } from "./inline-literals.js"
 import { clearFormatting, lineContent, toggleComments, toggleHighlights } from "./format-ranges.js"
 import { highlightColor, palette } from "./colors.js"
 
@@ -86,6 +87,7 @@ interface Span { from: number, start: number, end: number, to: number, width: nu
 function spans(state: EditorState, from: number, to: number, mark: string) {
   const found: Span[] = []
   syntaxTree(state).iterate({ from: Math.max(0, from - 1), to: to + 1, enter(node) {
+    if (isLiteral(state, node.from, node.to)) return false
     if (node.name === "FormattingRun") {
       for (const part of formattingSpans(node.node)) {
         if (marker(part.kind) === mark && part.from <= to && part.to >= from) found.push({ ...part, width: mark.length })
@@ -125,7 +127,21 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
     if (a > to || b < from) return
     found.push({ from: a, start: start + (color?.symbol ? 2 : 0), end: open ? b : b - size, to: b, width, open })
   } })
-  return found
+  if (mark === "`" || !found.length) return found
+  const result: Span[] = []
+  for (const span of found) styledParts(state, span.from, span.to, (a, b) => {
+    if (a > to || b < from) return
+    if (a > span.from) {
+      // A standalone space before the next Markdown token belongs
+      // to neither run. A space in a plain text token stays with it.
+      const leading = /^[ \t]+/.exec(state.sliceDoc(a,b))?.[0].length
+      if (leading && (a + leading === b || syntaxTree(state).resolve(a + leading, 1).from === a + leading))
+        a += leading
+    }
+    if (a < b && a <= to) result.push({ ...span, from: a, start: Math.max(a, span.start),
+      end: Math.min(b, span.end), to: b, open: span.open || b < span.to })
+  })
+  return result
 }
 
 function trim(state: EditorState, from: number, to: number) {
@@ -219,7 +235,17 @@ export function formatInline(view: EditorView, command: FormatCommand) {
         return EditorSelection.cursor(Math.max(0, Math.min(changes.newLength, original + before + delta)))
       }
     }
-    if (from === to) return cursor(from)
+    if (from === to) {
+      // Selecting the leading space after HTML targets the styled
+      // continuation, which has no opening delimiter of its own.
+      const tail = matches.find(n => n.from >= range.from && n.start === n.from && n.end > to)
+      if (tail) {
+        add(tail.from, tail.from, mark)
+        add(tail.end, tail.to, mark)
+        return (changes: ChangeSet) => EditorSelection.cursor(changes.mapPos(from, 1))
+      }
+      return cursor(from)
+    }
     const first = state.doc.lineAt(from).number, last = state.doc.lineAt(to).number
     for (let i = first; i <= last; i++) {
       const line = state.doc.line(i)

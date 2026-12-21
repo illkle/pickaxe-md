@@ -29,7 +29,7 @@ export function formatState(tree: Tree, doc: Text, range: SelectionRange, litera
     edges.push({ at: from, style, delta: 1 }, { at: to, style, delta: -1 })
   }
   for (const set of literals)
-    set.between(first.from, last.to, (from, to) => span(from, to, "literal"))
+    set.between(first.from, last.to, (from, to, d) => { if (!d.spec.htmlComment) span(from, to, "literal") })
   tree.iterate({ from: first.from, to: last.to, enter({ name, from, to, node }) {
     if (name === "FencedCode") {
       // Block syntax does not cancel a style on the selected prose.
@@ -39,6 +39,16 @@ export function formatState(tree: Tree, doc: Text, range: SelectionRange, litera
     if (name === "CodeBlock") {
       span(doc.lineAt(from).from, to, "code")
       return false
+    }
+    if (name === "Autolink") {
+      const url = doc.sliceString(from + 1, to - 1)
+      if (!url.includes("://") && !url.includes("@")) return false
+      span(from + 1, to - 1, "literal")
+    }
+    if (name === "Comment" || name === "CommentBlock") span(from, to, "htmlComment")
+    if (name === "LinkLabel" || name === "NoteRef") {
+      span(from, from + (name === "NoteRef" ? 2 : 1), "marker")
+      span(to - 1, to, "marker")
     }
     if (name === "LinkMark" || name === "Hashtag" && !literalInline(node))
       span(from, name === "LinkMark" ? to : from + 1, "marker")
@@ -104,10 +114,10 @@ export function formatState(tree: Tree, doc: Text, range: SelectionRange, litera
     // Starting a multi-line selection in trailing space still samples
     // the token to its left, which may be plain text or a closing mark.
     const trailing = range.to > row.to && range.from >= end && range.from < row.to
-    const to = indentation || lineStart ? row.from + 1 : trailing ? range.from : Math.min(end, range.to)
-    // A hit on the first closing mark still touches the preceding word.
-    if (range.from > to && range.from === row.to && row.text.trimEnd().length < row.length)
-      uniform = new Set()
+    // Inside trailing whitespace, sample the actual character on the
+    // left. An unfinished inline style can extend to the end of the line.
+    const to = indentation || lineStart ? row.from + 1 :
+      trailing || range.from > end ? range.from : Math.min(end, range.to)
     const left = from > start && (level || prefix.length)
     const previous = range.empty && from === row.from && !row.text.startsWith("%%")
     let at = Math.max(previous ? row.from - 1 : row.from, from - 1)
@@ -121,7 +131,9 @@ export function formatState(tree: Tree, doc: Text, range: SelectionRange, litera
       }
       const until = Math.min(to, edges[next]?.at ?? to)
       if (active.has("literal")) uniform = new Set()
-      else if (!active.has("marker") && (until > from || active.size || range.empty || range.from === row.to || trailing || left)) {
+      else if (active.has("htmlComment")) {
+        uniform = !uniform || uniform.has("comment") ? new Set(["comment"]) : new Set()
+      } else if (!active.has("marker") && (until > from || active.size || range.empty || range.from === row.to || trailing || left)) {
         if (!uniform) uniform = new Set(active.keys())
         else for (const style of uniform) if (!active.has(style)) uniform.delete(style)
       }

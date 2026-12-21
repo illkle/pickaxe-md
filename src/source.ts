@@ -4,7 +4,7 @@ import { externalDestination, revealLink } from "./markers.js"
 import { highlightColor } from "./colors.js"
 import { formattingSpans } from "./inline-runs.js"
 import { listRule } from "./blocks.js"
-import { literalInline } from "./inline-literals.js"
+import { literalInline, markStyled } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
 
 const styles: Record<string, string> = {
@@ -57,12 +57,16 @@ export const sourceText: PreviewFeature = {
       for (const part of formattingSpans(node.node)) {
         const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(part.start, part.start + 2)) : null
         const cls = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }[part.kind]
-        ranges.push(Decoration.mark({ class: "cm-lp-" + cls, attributes: color ?
-          { style: "--cm-lp-color:" + color.background } : undefined }).range(part.from, part.to))
+        markStyled(state, ranges, Decoration.mark({ class: "cm-lp-" + cls, attributes: color ?
+          { style: "--cm-lp-color:" + color.background } : undefined }), part.from, part.to)
       }
     }
     const style = styles[name]
-    if (style && !literalInline(node.node)) ranges.push(Decoration.mark({ class: "cm-lp-" + style }).range(from, to))
+    if (style && !literalInline(node.node)) {
+      const mark = Decoration.mark({ class: "cm-lp-" + style })
+      if (style === "strong" || style === "em" || style === "strike") markStyled(state, ranges, mark, from, to)
+      else ranges.push(mark.range(from, to))
+    }
     if (name === "ListMark") {
       const row = state.doc.lineAt(from)
       ranges.push(Decoration.line({ class: "cm-lp-raw-item cm-lp-hanging" }).range(row.from))
@@ -72,8 +76,8 @@ export const sourceText: PreviewFeature = {
     }
     if (name === "Highlight" || name === "OpenHighlight") {
       const color = highlightColor(state.sliceDoc(node.node.firstChild!.to, node.node.firstChild!.to + 2))
-      ranges.push(Decoration.mark({ class: "cm-lp-highlight",
-        attributes: { style: "--cm-lp-color:" + color.background } }).range(from, to))
+      markStyled(state, ranges, Decoration.mark({ class: "cm-lp-highlight",
+        attributes: { style: "--cm-lp-color:" + color.background } }), from, to)
     }
     if (name === "WikiLink" || name === "ImageEmbed") {
       const start = from + (name === "ImageEmbed" ? 3 : 2)

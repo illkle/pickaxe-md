@@ -8,6 +8,7 @@ import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
 import { containersChanged, insideContainer, staticBlock } from "./static-block.js"
 import { previewBlocks, previewNodes, revealOnClick } from "./preview-blocks.js"
+import { htmlTag } from "./html-tags.js"
 import { measuringInline } from "./markers.js"
 import { inlineEditor, inlineHTML } from "./inline-editor.js"
 
@@ -53,43 +54,49 @@ class HTMLPreview extends WidgetType {
 }
 
 const inlineTags = new Set("a span strong b em i u del s mark sub sup small code kbd br".split(" "))
-const tokens = new NodeWeakMap<{ name: string, close: boolean } | null>()
+const tokens = new NodeWeakMap<ReturnType<typeof htmlTag>>()
 
 // Pair Lezer tag tokens within one Markdown container. Nested tags belong
 // to the outer fragment. Incomplete and mismatched pairs remain editable.
 function inlineSpans(nodes: readonly SyntaxNode[], read: (a: number, b: number) => string,
-  pair?: (start: number, close: number, end: number, tag: string) => void) {
+  pair?: (start: number, close: number, end: number, tag: string) => void, raw?: Map<number, number>) {
   const result = new Map<number, number>()
   const opens: { start: number, tag: string }[] = []
   let parent: SyntaxNode | null = null
+  function finish() {
+    if (opens.length && parent) raw?.set(opens[0].start, parent.to)
+    opens.length = 0
+  }
   for (const n of nodes) {
     const container = n.parent
     if (!parent || !container || parent.from !== container.from || parent.to !== container.to) {
-      opens.length = 0
+      finish()
       parent = container
     }
     let token = tokens.get(n)
     if (token === undefined) {
-      const raw = read(n.from, n.to)
-      const name = /^<\/?([\w-]+)/.exec(raw)?.[1].toLowerCase()
-      token = name && inlineTags.has(name) && !raw.endsWith("/>") ? { name, close: raw.startsWith("</") } : null
+      token = htmlTag(read(n.from, n.to))
       tokens.set(n, token)
     }
     if (!token) continue
     const tag = token.name
-    if (tag === "br") {
-      if (!opens.length) result.set(n.from, n.to)
-    } else if (token.close) {
+    if (token.depth === 0) {
+      if (!opens.length) (inlineTags.has(tag) ? result : raw)?.set(n.from, n.to)
+    } else if (token.depth < 0) {
       const match = opens.pop()
-      if (match?.tag !== tag) opens.length = 0
-      else {
-        pair?.(match.start, n.from, n.to, tag)
-        if (!opens.length) result.set(match.start, n.to)
+      if (match?.tag !== tag) {
+        raw?.set(opens[0]?.start ?? match?.start ?? n.from, n.to)
+        opens.length = 0
+      } else {
+        const supported = inlineTags.has(tag)
+        if (supported) pair?.(match.start, n.from, n.to, tag)
+        if (!opens.length) (supported ? result : raw)?.set(match.start, n.to)
       }
     } else {
       opens.push({ start: n.from, tag })
     }
   }
+  finish()
   return result
 }
 
@@ -161,15 +168,20 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     if (widget) ranges.push(Decoration.replace({ widget, renderedLine: true, block: true }).range(node.from, node.to))
   }, { changed: containersChanged })
   interface Pair { close: number, end: number, tag: string }
-  const cache = new WeakMap<Tree, { spans: Map<number, number>, pairs: Map<number, Pair> }>()
-  const inline = previewBlocks("HTMLTag", (node, state, ranges) => {
+  const cache = new WeakMap<Tree, { spans: Map<number, number>, pairs: Map<number, Pair>, raw: Map<number, number> }>()
+  const htmlComment = Decoration.mark({ class: "cm-lp-mark", htmlComment: true })
+  const inline = previewBlocks(["HTMLTag", "Comment", "CommentBlock"], (node, state, ranges) => {
+    if (node.name !== "HTMLTag") {
+      ranges.push(htmlComment.range(node.from, node.to))
+      return
+    }
     const tree = syntaxTree(state)
     let index = cache.get(tree)
     if (!index) {
-      const pairs = new Map<number, Pair>()
+      const pairs = new Map<number, Pair>(), raw = new Map<number, number>()
       const spans = inlineSpans(previewNodes(state, "HTMLTag"), (a, b) => state.doc.sliceString(a, b),
-        (start, close, end, tag) => pairs.set(start, { close, end, tag }))
-      cache.set(tree, index = { spans, pairs })
+        (start, close, end, tag) => pairs.set(start, { close, end, tag }), raw)
+      cache.set(tree, index = { spans, pairs, raw })
     }
     const { from } = node, to = index.spans.get(from)
     const nested = insideContainer(state, node)
@@ -183,7 +195,12 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
         ranges.push(Decoration.mark({ tagName: pair.tag, transparentHTML: true }).range(node.to, pair.close))
       return
     }
-    if (to == null) return
+    if (to == null) {
+      const end = index.raw.get(from)
+      if (!nested && end != null && end > from)
+        ranges.push(Decoration.mark({ class: "cm-lp-html-raw" }).range(from, end))
+      return
+    }
     const raw = state.doc.sliceString(from, to)
     const editing = previewMode(state) === "source" ||
       !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)

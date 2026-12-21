@@ -1,4 +1,8 @@
 import type { SyntaxNode } from "@lezer/common"
+import { syntaxTree } from "@codemirror/language"
+import type { EditorState, Range } from "@codemirror/state"
+import type { Decoration } from "@codemirror/view"
+import { literalRanges } from "./index.js"
 
 function emphasis(node: SyntaxNode) {
   switch (node.name) {
@@ -24,4 +28,30 @@ export function literalInline(node: SyntaxNode) {
     if (emphasis(parent) === style) return true
   }
   return false
+}
+
+// Renderers, comments and angle-bracket destinations interrupt the
+// surrounding style. Draw the same pieces that a command can edit.
+export function styledParts(state: EditorState, from: number, to: number, emit: (a: number, b: number) => void) {
+  if (from >= to) return
+  const gaps: { from: number, to: number }[] = []
+  for (const set of state.facet(literalRanges))
+    set.between(from, to, (a, b) => { if (b > from && a < to) gaps.push({ from: a, to: b }) })
+  if (state.doc.sliceString(from, to).includes("<"))
+    syntaxTree(state).iterate({ from, to, enter(node) {
+      if (node.name === "Comment") gaps.push({ from: node.from, to: node.to })
+      if (node.name === "Autolink" && /:\/\/|@/.test(state.doc.sliceString(node.from, node.to)))
+        gaps.push({ from: node.from + 1, to: node.to - 1 })
+    } })
+  if (gaps.length > 1) gaps.sort((a, b) => a.from - b.from)
+  for (const gap of gaps) {
+    if (gap.from > from) emit(from, Math.min(gap.from, to))
+    from = Math.max(from, gap.to)
+    if (from >= to) return
+  }
+  emit(from, to)
+}
+
+export function markStyled(state: EditorState, ranges: Range<Decoration>[], mark: Decoration, from: number, to: number) {
+  styledParts(state, from, to, (a, b) => ranges.push(mark.range(a, b)))
 }
