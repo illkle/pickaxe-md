@@ -18,7 +18,7 @@ test("Table interactions in Chrome", async t => {
       window.mount = (doc, kind, parent = document.body) => {
         window.view?.destroy()
         window.events = []
-        const options = kind === "native" ? {contextMenu:false} : kind === "custom" ? {
+        const options = kind === "aligned" || kind === "refuseAlign" ? {formatting:"obsidian"} : kind === "native" ? {contextMenu:false} : kind === "custom" ? {
           menuItems(items, ctx) {
             return [
               {id:"host", label:"<img> " + ctx.text, icon: doc => doc.createElement("i"),
@@ -43,7 +43,11 @@ test("Table interactions in Chrome", async t => {
             internalLinks(kind === "links" ? {open:ref=>events.push(ref.path)} : {})],
             onOpenLink:kind === "links" ? url=>events.push(url) : undefined}), richPaste(),
             kind === "html" ? htmlBlocks(raw => !raw.includes("denied")) : [],
-            EditorState.readOnly.of(kind === "readOnly"), kind === "filtered" ? EditorState.changeFilter.of(tr => !tr.newDoc.toString().includes("!")) : []] })
+            kind === "aligned" ? EditorView.updateListener.of(update => {
+              if (update.docChanged) update.changes.iterChangedRanges((from,to) => events.push([from,to]))
+            }) : [],
+            EditorState.readOnly.of(kind === "readOnly"), kind === "refuseAlign" ? EditorState.changeFilter.of(tr => !tr.docChanged) :
+            kind === "filtered" ? EditorState.changeFilter.of(tr => !tr.newDoc.toString().includes("!")) : []] })
         view.focus()
       }
       window.dynamicGrid = doc => {
@@ -453,6 +457,10 @@ test("Table interactions in Chrome", async t => {
       [1,0,1,2,"Delete",[1,2,""]],
       [0,1,2,1,"Backspace",[2,0,"A"]],
       [0,1,2,1,"Delete",[2,1,""]],
+      [1,2,1,0,"Backspace",[0,0,"Name"]],
+      [1,2,1,0,"Delete",[1,0,"A"]],
+      [2,1,0,1,"Backspace",[0,0,"Name"]],
+      [2,1,0,1,"Delete",[0,1,"Ref"]],
     ]) {
       await mount()
       await drag(cell(i,j),cell(k,l))
@@ -908,6 +916,148 @@ test("Table interactions in Chrome", async t => {
       assert.equal((await current())[2], row ? "[[a|b]]" : "B")
       await checkUndo(doc)
     }
+  })
+
+  await t.test("opt-in alignment distinguishes cell entry, menu, Source and history", async () => {
+    const raw = "intro\n\nA|B\n---|---\nabc|de\n\nend"
+    const aligned = "intro\n\n| A   | B   |\n| --- | --- |\n| abc | de  |\n\nend"
+    await mount("aligned", raw)
+    await cell(0,0).click(right)
+    await press("Escape")
+    assert.equal(await read(), raw)
+    await page.evaluate(() => mode("source"))
+    await select(raw.indexOf("abc") + 2)
+    await page.evaluate(() => mode("live"))
+    assert.deepEqual(await current(), [1,0,"abc",2,2,true])
+    assert.equal(await read(), raw)
+    await select(0)
+    await cell(0,0).click()
+    assert.equal(await read(), aligned)
+    assert.equal(await page.evaluate(() => parentSelection().head), 10)
+    await press("Tab")
+    assert.deepEqual(await current(), [0,1,"B",0,1,true])
+    await page.keyboard.type("x")
+    assert.equal(await read(), aligned.replace("B","x"))
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), aligned)
+    assert.deepEqual(await current(), [0,1,"B",0,1,true])
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), raw)
+    assert.equal(await current(), null)
+    await press("ControlOrMeta+Shift+z")
+    assert.equal(await read(), aligned)
+    await mount("refuseAlign", raw)
+    await cell(0,0).click()
+    await page.keyboard.type("z")
+    assert.equal(await read(), raw)
+    assert.equal((await current())[2], "A")
+  })
+
+  await t.test("typing updates just the active column, including the Markdown offsets of spaces", async () => {
+    const raw = "intro\n\n| A     | B     | C     | D     |\n| ----- | :---- | :---: | ----: |\n" +
+      "| one   | two   |  two  |   two |\n| aaaaa | bbbbb | ccccc | ddddd |\n\nend"
+    await mount("aligned", raw)
+    await cell(0,0).click()
+    assert.equal(await read(), raw)
+    await press("Tab")
+    await page.keyboard.type("x")
+    assert.equal(await read(), raw.replace("B","x"))
+    await press("Tab ControlOrMeta+a Backspace")
+    const row = () => page.evaluate(() => view.state.doc.line(3).text)
+    assert.equal(await row(), "| A     | x     |       | D     |")
+    assert.equal(await page.evaluate(() => parentSelection().head), 7 + 17 + 3)
+    await press("Tab ControlOrMeta+a Backspace")
+    assert.equal(await page.evaluate(() => parentSelection().head), 7 + 25 + 6)
+    await press("Home")
+    await page.keyboard.type(" abcde")
+    assert.equal(await row(), "| A     | x     |       |  abcde |")
+    assert.equal(await page.evaluate(() => parentSelection().head), 7 + 25 + 7)
+    // Home stops at the first non-space, then at the absolute start.
+    await press("Home")
+    assert.equal(await page.evaluate(() => parentSelection().head), 7 + 25 + 2)
+    await press("Home")
+    assert.equal(await page.evaluate(() => parentSelection().head), 7 + 25 + 1)
+    await press("Tab")
+    assert.equal(await row(), "| A     | x     |       | abcde |")
+    assert.ok((await read()).includes("ddddd"))
+  })
+
+  await t.test("formatting keeps one Markdown selection per value until navigation realigns the columns", async () => {
+    await mount("aligned")
+    await drag(cell(1,2),cell(0,0))
+    await cell(0,0).click(right)
+    await action("format").hover()
+    await action("bold").click()
+    const selections = () => page.evaluate(() => view.state.selection.ranges.map(r => view.state.sliceDoc(r.from,r.to)))
+    assert.deepEqual(await selections(),["Name","Qty","Ref","B","2","[[Compare\\|Link]]"])
+    assert.equal(await count(),6)
+    assert.equal((await read()).split("\n")[3],"| :---- | --: | :---------------: |")
+    await press("ArrowDown")
+    assert.equal(await count(),0)
+    assert.deepEqual(await selections(),[""])
+    assert.equal((await read()).split("\n")[3],"| :------- | ------: | :-------------------: |")
+    assert.deepEqual((await current()).slice(0,3),[1,2,"**[[Compare|Link]]**"])
+    await mount("aligned")
+    await drag(cell(0,0),cell(1,2))
+    await cell(0,0).click(right)
+    await action("clear").click()
+    const lines = (await read()).split("\n")
+    assert.equal(lines[2],"|       |     |                   |")
+    assert.equal(lines[3],"| :---- | --: | :---------------: |")
+    assert.equal(lines[4],lines[2])
+    assert.equal(await count(),6)
+  })
+
+  await t.test("aligned edits preserve positions in other columns and undo retyping the selected value", async () => {
+    const raw = "intro\n\n| A   |   B |\n| --- | --: |\n| abc |   y |\n\nend"
+    await mount("aligned", raw)
+    await cell(0,0).click()
+    await press("Tab Tab Tab")
+    await page.keyboard.type("y")
+    await press("Tab")
+    assert.equal(await get("tr").count(), 3)
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), raw)
+    assert.deepEqual(await current(), [1,1,"y",0,1,true])
+    await press("Shift+Tab End")
+    await page.evaluate(() => events.length = 0)
+    await page.keyboard.type("d")
+    const changes = await page.evaluate(() => events)
+    assert.equal(changes.length, 3)
+    for (const [from,to] of changes) for (const value of ["B","y"]) {
+      const pos = raw.indexOf(value)
+      assert.ok(pos < from || pos >= to)
+    }
+    await press("End")
+    await page.keyboard.type("e")
+    await press("ControlOrMeta+z")
+    assert.equal((await current())[2],"abcd")
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), raw)
+    await mount("aligned",original)
+    await drag(cell(2,2),cell(1,0))
+    await press("Delete")
+    assert.equal(await read(),"Before\n\n| Name  | Qty |        Ref        |\n" +
+      "| :---- | --: | :---------------: |\n\n\nAfter {{unchanged}}")
+  })
+
+  await t.test("alignment leaves neighboring Markdown intact and never absorbs an adjacent pipe row", async () => {
+    const doc = "intro\n\nA|B\n---|---\n|c|d|\n\nend"
+    await mount("aligned", doc)
+    await cell(0,0).click()
+    assert.equal(await read(), doc)
+    await press("End")
+    await page.keyboard.type("x")
+    assert.equal(await read(), doc.replace("A", "Ax"))
+    assert.equal(await get("tr").count(), 1)
+    const ragged = "intro\n\n| A | B | Longer |\n| --- | :-- |\n| c |\n|d|e|{{unknown}}|\n\nend"
+    await mount("aligned", ragged)
+    await cell(0,0).click()
+    assert.equal(await read(), "intro\n\n| A   | B   | Longer      |\n| --- | :-- | ----------- |\n" +
+      "| c   |     |             |\n| d   | e   | {{unknown}} |\n\nend")
+    assert.equal(await cell(2,2).textContent(), "{{unknown}}")
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), ragged)
   })
 
   await t.test("empty unpadded header slots stay raw but clearing a real header keeps the grid", async () => {

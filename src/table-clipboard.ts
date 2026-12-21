@@ -1,23 +1,8 @@
 import { numberCellNotes, portableText } from "./rendered-text.js"
 import { paint } from "./table-cell.js"
-import { escapeCell, tableModel, type TableData } from "./table-model.js"
+import { escapeCell, markdown, tableModel, type TableData } from "./table-model.js"
 
-export function markdown(data: TableData, sourceWidths?: readonly number[]) {
-  const { rows, alignment } = data
-  const widths = sourceWidths ?? alignment.map((_, c) => rows.reduce((width, row) => Math.max(width, row[c].length + 2), 5))
-  const pipe = (values: string[]) => "|" + values.join("|") + "|"
-  const lines = rows.map(row => pipe(row.map((text, c) => {
-    const space = widths[c] - text.length
-    const left = alignment[c] === "center" ? Math.floor(space / 2) : alignment[c] === "right" ? space - 1 : 1
-    return " ".repeat(left) + text + " ".repeat(space - left)
-  })))
-  lines.splice(1, 0, pipe(alignment.map((align, c) => {
-    const start = align === "left" || align === "center" ? " :" : " "
-    const end = align === "right" || align === "center" ? ": " : " "
-    return start + "-".repeat(widths[c] - start.length - end.length) + end
-  })))
-  return lines.join("\n")
-}
+export { markdown } from "./table-model.js"
 
 export function copyCells(clipboard: DataTransfer, data: TableData, doc: Document, widths: readonly number[]) {
   const text = markdown(data, widths)

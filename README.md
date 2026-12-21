@@ -159,7 +159,7 @@ export const extensions = core({
 })
 ```
 
-Tables support top-level pipe tables after a blank line, at the beginning of a note or immediately after a heading. Use matching outer pipes on the header and separator or omit both. Each row occupies one Markdown line. Ordinary paragraphs after a table stay outside it. Uneven rows show empty cells without rewriting the Markdown on focus. Values beyond a short separator remain visible. The grid displays escaped pipes as ordinary pipes while editing. A borderless table keeps its original style unless an edit would break the grid. For example, typing a heading or a list marker into the first column can add outer pipes around the rows. Undo restores the original text. With `images(resolve)`, cells display Markdown and wiki images. Enter a cell and use an arrow to select its image, then Enter to edit the path or Tab to edit the label. Enter and Tab also work with link suggestions in a cell. Link and tag callbacks receive the parent editor. Without an image resolver the grid shows a label. Rich paste converts common inline formatting, tasks, lists, language-tagged code and simple HTML tables. It discards arbitrary styles. Unapproved or incomplete HTML stays editable as text.
+Tables support top-level pipe tables after a blank line, at the beginning of a note or immediately after a heading. Use matching outer pipes on the header and separator or omit both. Each row occupies one Markdown line. Ordinary paragraphs after a table stay outside it. By default, uneven rows show empty cells without rewriting the Markdown on focus. Values beyond a short separator remain visible. The grid displays escaped pipes as ordinary pipes while editing. A borderless table keeps its original style unless an edit would break the grid. For example, typing a heading or a list marker into the first column can add outer pipes around the rows. Undo restores the original text. With `images(resolve)`, cells display Markdown and wiki images. Enter a cell and use an arrow to select its image, then Enter to edit the path or Tab to edit the label. Enter and Tab also work with link suggestions in a cell. Link and tag callbacks receive the parent editor. Without an image resolver the grid shows a label. Rich paste converts common inline formatting, tasks, lists, language-tagged code and simple HTML tables. It discards arbitrary styles. Unapproved or incomplete HTML stays editable as text.
 
 ### Link and tag suggestions
 
@@ -232,6 +232,8 @@ Paragraph actions apply to the lines touched by the current selections. They pre
 
 ### Table selection and context menus
 
+The default `tables` feature preserves the original padding and pipes. To match the demo, use `createTables({ formatting: "obsidian" })` instead. Entering a cell in an uneven table can then **change the Markdown on click**. The editor adds outer pipes and aligns columns, including empty cells. Typing adjusts the active column. Undo restores the previous Markdown. Right-clicking or returning from Source alone leaves the text untouched. The editor skips automatic alignment if it could absorb an unrelated pipe row or require more than 16 million characters of padded cells.
+
 Use Tab or Shift-Tab to move between cells, Enter to move down and Shift-Enter for a line break inside the cell. On macOS, Option-Up and Option-Down move within a multiline cell, while Cmd-Up and Cmd-Down jump to the beginning or end of the note. Page Up, Page Down, Ctrl/Cmd-Home and Ctrl/Cmd-End also navigate the parent editor. Add Shift to extend the selection from its position in the Markdown.
 
 An inactive cell displays inline formatting, wiki paths such as `[[Note#Heading]]` as “Note > Heading”, decoded entities, footnotes and hidden comments. Incomplete delimiters stay visible. A click or drag is measured before the cell reveals the Markdown. With `htmlBlocks(allow)`, cells can also display approved inline elements. The static renderer creates only allowed tag names and discards all attributes.
@@ -252,7 +254,7 @@ Use `tables` for the defaults. To customize right-click and Shift+F10, use `crea
 | `text` | Add a link, format text, use the clipboard or select all text, alongside the cell actions. `textSelection` provides the anchor and head in `cellText`. |
 | `selection` | Format a rectangle, choose a highlight color, align columns, clear or delete cells. Empty cells stay empty when formatting. |
 
-Tab, Enter and Escape can move or collapse the text selection without clearing a selected rectangle. An unmodified arrow returns to a corner of that rectangle. Ctrl/Cmd+B and Ctrl/Cmd+I also work on rectangles.
+Tab, Enter and Escape can move or collapse the text selection without clearing a selected rectangle. An unmodified arrow returns to a corner of that rectangle. Formatting a rectangle with bold or italic selects each affected value in the parent Markdown when multiple cursors are enabled. Navigating into a cell restores a single selection. Ctrl/Cmd+B and Ctrl/Cmd+I also work on rectangles.
 
 ```ts
 import { core } from "pickaxe-md/core"
@@ -284,7 +286,7 @@ For links, tags or images, inspect `context.target` in the menu hook. Its offset
 
 A host action can call `context.updateCells((text, row, column) => ...)` to transform the clicked cell, the selected rectangle or an entire row or column in one undo step. A grip menu targets its own row or column even when a different rectangle was selected. `context.selection` is only set for `kind: "selection"`. Input and output use the cell editor's Markdown with literal pipes and newlines. The library handles table escaping. Return `undefined` or the original text to skip a cell. Opening the host's UI can move focus. The captured area is still the target until the source changes or the grid is removed.
 
-Rows and columns are zero-based, including the header at row 0. The `trigger` is `"pointer"` or `"keyboard"`. Right-clicking in the active cell's padding sets `onPadding` and offers only text commands by default. The context includes the parent `view`, target `cell` element, `row`, `column`, `rowCount`, `columnCount`, the original column `alignment` or `null`, cell Markdown in `text`, its unescaped `cellText`, and an inclusive `selection` with `top`, `bottom`, `left` and `right` or `null`. Nested cell editors reuse the preset's inline features. Custom features can opt in with `inline: true`. Changes use the parent editor's history. Focusing a cell leaves table alignment and whitespace intact.
+Rows and columns are zero-based, including the header at row 0. The `trigger` is `"pointer"` or `"keyboard"`. Right-clicking in the active cell's padding sets `onPadding` and offers only text commands by default. The context includes the parent `view`, target `cell` element, `row`, `column`, `rowCount`, `columnCount`, the original column `alignment` or `null`, cell Markdown in `text`, its unescaped `cellText`, and an inclusive `selection` with `top`, `bottom`, `left` and `right` or `null`. Nested cell editors reuse the preset's inline features. Custom features can opt in with `inline: true`. Changes use the parent editor's history.
 
 ## Choose individual features
 

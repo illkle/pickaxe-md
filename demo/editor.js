@@ -124,7 +124,7 @@ function options(mode) {
     image(path) {
       if (path === "sample.svg") return "data:image/svg+xml," + encodeURIComponent(illustration)
     },
-  })
+  }, { formatting: "obsidian" })
 }
 function update(state) {
   for (const id of ["live", "source"]) get(id).setAttribute("aria-pressed", String(previewMode(state) === id))

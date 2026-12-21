@@ -7,6 +7,39 @@ export interface TableSelection { top: number, bottom: number, left: number, rig
 export type Alignment = "left" | "center" | "right" | null
 export interface TableData { rows: string[][], alignment: Alignment[] }
 
+function padding(align: Alignment, space: number) {
+  return align === "center" ? Math.floor(space / 2) : align === "right" ? space - 1 : 1
+}
+
+function padValue(text: string, align: Alignment, width: number) {
+  const space = width - text.length
+  const left = padding(align, space)
+  return " ".repeat(left) + text + " ".repeat(space - left)
+}
+
+function padRule(align: Alignment, width: number) {
+  const start = align === "left" || align === "center" ? " :" : " "
+  const end = align === "right" || align === "center" ? ": " : " "
+  return start + "-".repeat(width - start.length - end.length) + end
+}
+
+// A single long value in a tall table can otherwise turn a small note
+// into gigabytes of padding. Retain all values and skip alignment there.
+function layout({ rows, alignment }: TableData, sourceWidths?: readonly number[]) {
+  const widths = sourceWidths ?? alignment.map((_, c) => rows.reduce((width, row) => Math.max(width, row[c].length + 2), 5))
+  if (widths.reduce((sum, w) => sum + w, 0) * (rows.length + 1) > 16 * 1024 * 1024) return
+  const lines = rows.map(row => row.map((text, c) => padValue(text, alignment[c], widths[c])))
+  const separator = alignment.map((align, c) => padRule(align, widths[c]))
+  return { lines, separator }
+}
+
+export function markdown(data: TableData, sourceWidths?: readonly number[]) {
+  const aligned = layout(data, sourceWidths)
+  const rows = aligned?.lines ?? data.rows.map(row => row.map(value => " " + value + " "))
+  rows.splice(1, 0, aligned?.separator ?? data.alignment.map(align => " " + delimiter(align) + " "))
+  return rows.map(values => "|" + values.join("|") + "|").join("\n")
+}
+
 export function bounds(a: Cell, b = a): TableSelection {
   return { top: Math.min(a.row, b.row), bottom: Math.max(a.row, b.row),
     left: Math.min(a.col, b.col), right: Math.max(a.col, b.col) }
@@ -170,6 +203,7 @@ export function tableModel(raw: string) {
     if (!r && line.before && !line.values[c]) line.values[c] = " "
     protectEdges(line, c)
     keepGrid(line)
+    return cell.trim() ? cell.length - cell.trimStart().length : 1
   }
   function setAlignment(c: number, align: Alignment) {
     fill(separator, c + 1)
@@ -282,10 +316,56 @@ export function tableModel(raw: string) {
     return { rows: rows.slice(top, bottom + 1).map(row => columns.map(c => row.values[c]?.trim() ?? "")),
       alignment: columns.map(getAlignment) }
   }
+  // Cell entry and structural commands may align the entire grid.
+  function align(widths?: readonly number[]) {
+    if (!rows.length || !columns) return
+    const data = read({ top: 0, bottom: rows.length - 1, left: 0, right: columns - 1 })
+    const formatted = layout(data, widths)
+    if (!formatted) return
+    function replace(line: Row, values: string[]) {
+      original.delete(line)
+      line.values = values
+      line.before = line.after = "|"
+    }
+    rows.forEach((row, r) => replace(row, formatted.lines[r]))
+    replace(separator, formatted.separator)
+  }
+  // An edit changes only one column. The active value includes any
+  // spaces being typed, independent of the alignment padding.
+  const cleared = new WeakMap<Row, Set<number>>()
+  function alignColumn({ row, col }: Cell, text: string, previousWidth: number) {
+    const value = escapeCell(text), align = getAlignment(col)
+    const values = rows.map((line, r) => row === r ? value : line.values[col]?.trim() ?? "")
+    const size = values.reduce((width, v) => Math.max(width, v.length + 2), 5)
+    if (size * (rows.length + 1) > 16 * 1024 * 1024) return
+    rows.forEach((line, i) => {
+      if (line.values.length > col) line.values[col] = padValue(values[i], align, size)
+    })
+    if (size !== previousWidth)
+      separator.values = Array.from({ length: columns }, (_, c) =>
+        padRule(getAlignment(c), c === col ? size : columnWidths({ left: c, right: c })[0]))
+    // Realigning the first column can indent a borderless header far
+    // enough to turn it into a code block. Give it explicit pipes.
+    if (!col) keepGrid()
+    const line = rows[row]
+    if (!cleared.has(line)) cleared.set(line, new Set())
+    if (value) cleared.get(line)!.delete(col)
+    else cleared.get(line)!.add(col)
+    return padding(align, size - value.length)
+  }
   function paste({ row, col }: Cell, data: TableData) {
     const oldWidth = width()
     const right = col + data.alignment.length - 1, bottom = row + data.rows.length - 1
-    while (width() <= right) insertColumn(width(), width() - 1, false)
+    if (width() <= right) {
+      // Grow a pasted rectangle once. Inserting a column at a time
+      // would rescan every previous cell for each new column.
+      columns = right + 1
+      for (const line of lines()) {
+        fill(line)
+        protectEdges(line)
+      }
+      keepGrid()
+    }
     while (rows.length <= bottom) insertRow(rows.length)
     for (let c = col; c <= right; c++) {
       if (!row || c >= oldWidth) setAlignment(c, data.alignment[c - col])
@@ -295,19 +375,22 @@ export function tableModel(raw: string) {
   }
   // Map the cell editor's UTF-16 offsets to Markdown, including escaped pipes
   // and explicit line breaks. CodeMirror counts one position per line break.
-  function offset({ row, col }: Cell, at: number) {
+  function offset({ row, col }: Cell, at: number, input?: { leading: number, text: string }) {
     const line = rows[row]
     let start = line.before.length
     if (row) start += stringify(separator).length + 1
     for (let r = 0; r < row; r++) start += stringify(rows[r]).length + 1
     if (col >= line.values.length) return start + line.values.join("|").length
     for (let c = 0; c < col; c++) start += line.values[c].length + 1
+    if (input) return start + input.leading + escapeCell(input.text.slice(0, at)).length
     const raw = line.values[col] ?? ""
-    const padding = raw.length - raw.trimStart().length
-    const text = raw.slice(padding), breaks = new Set(cellBreaks(text))
+    if (!raw.trim() && raw.length >= 2 && cleared.get(line)?.has(col))
+      return start + padding(getAlignment(col), raw.length)
+    const leading = raw.length - raw.trimStart().length
+    const text = raw.slice(leading), breaks = new Set(cellBreaks(text))
     let i = 0
     while (at-- > 0 && i < text.length) i += cellStep(text, i, breaks)
-    return start + padding + i
+    return start + leading + i
   }
   // Map both endpoints together. A range crossing a delimiter belongs
   // to the note and must never be reduced to the contents of one cell.
@@ -323,7 +406,7 @@ export function tableModel(raw: string) {
       at += raw.length + 1
     }
   }
-  function columnWidths({ left, right }: TableSelection) {
+  function columnWidths({ left, right }: Pick<TableSelection, "left" | "right">) {
     // A clipboard rectangle keeps the widths of its source columns,
     // including contents outside the copied rows.
     return Array.from({ length: right - left + 1 }, (_, c) =>
@@ -346,6 +429,6 @@ export function tableModel(raw: string) {
   }
   function serialize() { return rows.length && width() ? lines().map(stringify).join("\n") : "" }
   return { rows, get width() { return width() }, getAlignment, alignment: (c: number) => getAlignment(c) ?? "left",
-    write, edit, move, remove, read, paste, offset, locate, aligned, columnWidths, serialize }
+    write, edit, move, remove, read, paste, offset, locate, aligned, align, alignColumn, columnWidths, serialize }
 }
 export type TableModel = ReturnType<typeof tableModel>

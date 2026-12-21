@@ -257,7 +257,7 @@ const theme = EditorView.baseTheme({
   ".cm-lp-table [data-edges~=bottom][data-edges~=right]::after": { borderBottomRightRadius: "4px" },
   ".cm-lp-table th": { fontWeight: "600" },
   ".cm-lp-table td, .cm-lp-table th": {
-    minWidth: "4em", padding: "0", position: "relative", verticalAlign: "top", userSelect: "text",
+    minWidth: "6ch", padding: "0", position: "relative", verticalAlign: "top", userSelect: "text",
     border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "normal", wordBreak: "normal", boxSizing: "border-box",
   },
   ".cm-lp-cell-text": { padding: "4px 8px", boxSizing: "border-box", whiteSpace: "break-spaces" },

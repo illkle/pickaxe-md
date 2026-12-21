@@ -151,10 +151,10 @@ export function toggleComments(state: EditorState, ranges?: readonly SelectionRa
     return { range: selected, added: !remove }
   })
   const changes = state.changes([...edits.values()])
-  const selection = ranges ? undefined : EditorSelection.create(targets.map(({ range, added }) => {
+  const selection = EditorSelection.create(targets.map(({ range, added }) => {
     const mapped = range.map(changes)
     return added && mapped.empty ? EditorSelection.cursor(Math.min(changes.newLength, mapped.head + 2)) : mapped
-  }), state.selection.mainIndex)
+  }), ranges ? 0 : state.selection.mainIndex)
   return { changes, selection }
 }
 

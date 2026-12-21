@@ -43,6 +43,8 @@ export interface TableContext {
 export type TableMenuItem = MenuItem
 
 export interface TableOptions {
+  /** Keep original padding by default. "obsidian" aligns rows on cell entry and edits. */
+  formatting?: "preserve" | "obsidian"
   /** Set to false to leave the browser's context menu alone. */
   contextMenu?: boolean
   /** Reorder, rename or replace the commands for this invocation. */

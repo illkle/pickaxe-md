@@ -1,6 +1,6 @@
 import { nativeRange, nativeSelection } from "./dom-selection.js"
 import { isolateHistory, redo, undo } from "@codemirror/commands"
-import { EditorSelection, EditorState, Text, Transaction, type SelectionRange } from "@codemirror/state"
+import { EditorSelection, EditorState, Text, Transaction, type ChangeSet, type SelectionRange } from "@codemirror/state"
 import { selectionStyles } from "./format-state.js"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
@@ -39,18 +39,49 @@ export function visibleGrids(view: EditorView) {
   return Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-lp-table:not(.cm-lp-static-table)"), el => grids.get(el)!)
 }
 
+// Changing a column width can touch every row. Keep intervening cells and
+// their mapped positions intact for the host's annotations and change filters.
+function tableEdits(raw: string, next: string, start: number, together: boolean) {
+  function edit(before: string, after: string, offset: number) {
+    let left = 0, right = 0
+    while (left < before.length && before[left] === after[left]) left++
+    while (right < Math.min(before.length, after.length) - left &&
+      before[before.length - 1 - right] === after[after.length - 1 - right]) right++
+    return { from: offset + left, to: offset + before.length - right,
+      insert: Text.of(after.slice(left, after.length - right).split("\n")) }
+  }
+  const lines = next.split("\n")
+  if (together) return { from: start, to: start + raw.length, insert: Text.of(lines) }
+  const old = raw.split("\n")
+  if (old.length !== lines.length) return edit(raw, next, start)
+  const changes = []
+  for (let i = 0; i < old.length; i++) {
+    if (old[i] !== lines[i]) changes.push(edit(old[i], lines[i], start))
+    start += old[i].length + 1
+  }
+  return changes
+}
+
+interface RangeFormat {
+  changes: ChangeSet
+  source: string
+  selection: EditorSelection
+  cell?: EditorSelection | "replace"
+}
+
 export class TableGrid {
   readonly box: HTMLElement
   readonly table: HTMLTableElement
   private model
   private current = { row: 0, col: 0 }
-  private editing?: { pos: Cell, editor: EditorView }
+  private editing?: { pos: Cell, editor: EditorView, entered?: boolean, input?: { text: string, leading: number } }
   private area?: { anchor: Cell, head: Cell, bounds: TableSelection }
   private cancelDrag?: () => void
   private closeMenu?: () => void
   private lockTimer?: number
   private ignoreClick = false
   private restoring = false
+  private pendingAlignment = false
   private readonly previews = new Map<HTMLTableCellElement, AbortController>()
   constructor(readonly view: EditorView, public raw: string, readonly options: TableOptions,
     readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined,
@@ -179,16 +210,17 @@ export class TableGrid {
     if (this.raw.includes("^[")) numberCellNotes(this.table)
   }
 
-  enter(pos: Cell, placement: Placement | null = "all", scroll = true) {
+  enter(pos: Cell, placement: Placement | null = "all", scroll = true, formatted = false) {
     const cell = this.cell(pos)
     if (!cell || !this.live()) return
+    if (this.area && this.pendingAlignment && this.editing) this.editing.entered = false
     this.deselect()
     if (!same(this.editing?.pos, pos)) {
       this.stopEditing()
       this.current = pos
       this.previews.get(cell)?.abort()
       this.previews.delete(cell)
-      this.editing = { pos, editor: startEditing(this.view, cell, pos, cellText(this.text(pos)), placement != null && typeof placement === "object",
+      this.editing = { pos, entered: formatted, editor: startEditing(this.view, cell, pos, cellText(this.text(pos)), placement != null && typeof placement === "object",
         (e, editor) => this.key(e, pos, editor), update => this.sync(pos, update)) }
     }
     // A freshly inserted table already has its parent caret after the
@@ -198,21 +230,53 @@ export class TableGrid {
     if (scroll) cell.scrollIntoView({ block: "nearest", inline: "nearest" })
   }
 
+  private get autoFormat() {
+    if (this.options.formatting !== "obsidian") return false
+    // Adding an outer pipe to a borderless table must not absorb a
+    // following, unrelated pipe line into the grid.
+    const { doc } = this.view.state
+    return this.raw.startsWith("|") || doc.sliceString(this.to, this.to + 2) !== "\n|"
+  }
+
   private sync(pos: Cell, update: ViewUpdate) {
-    if (this.restoring || (!update.docChanged && !update.selectionSet) || this.editing?.editor !== update.view || !this.live()) return
+    const active = this.editing
+    if ((!update.docChanged && !update.selectionSet) || active?.editor !== update.view || !this.live()) return
+    const entry = !active.entered
+    active.entered = true
+    if (this.restoring) return
     const { state } = update
-    const before = this.view.state.doc, raw = this.raw
-    if (update.docChanged) this.model.write(pos.row, pos.col, state.doc.toString())
-    const offset = (at: number) => this.from + this.model.offset(pos, at)
+    const before = this.view.state.doc, raw = this.raw, input = active.input
+    const auto = this.autoFormat, trim = this.pendingAlignment
+    const align = auto && entry && !update.docChanged && (trim || !this.model.aligned())
+    if (update.docChanged) {
+      const text = state.doc.toString()
+      const width = auto ? input ? this.model.rows[pos.row].values[pos.col].length
+        : this.model.columnWidths({ left: pos.col, right: pos.col })[0] : 0
+      const leading = this.model.write(pos.row, pos.col, text)
+      active.input = { text, leading: width ? this.model.alignColumn(pos, text, width) ?? leading : leading }
+      this.pendingAlignment = text !== text.trim()
+    } else if (align) {
+      this.model.align()
+      this.pendingAlignment = false
+    }
+    const offset = (at: number) => this.from + this.model.offset(pos, at, active.input)
     const selection = EditorSelection.create(state.selection.ranges.map(r =>
       EditorSelection.range(offset(r.anchor), offset(r.head))), state.selection.mainIndex)
-    const next = update.docChanged ? this.model.serialize() : raw
-    this.commit(next, selection, true, update.transactions.find(tr => tr.docChanged)?.annotation(Transaction.userEvent))
+    const next = update.docChanged || align ? this.model.serialize() : raw
+    const userEvent = update.transactions.find(tr => tr.docChanged)?.annotation(Transaction.userEvent)
+    if (auto && update.docChanged && next === raw && state.doc.length) {
+      // Retyping the selected value is still an edit. Undo should restore
+      // that selection even if Tab subsequently extends the table.
+      const from = offset(0), to = offset(state.doc.length)
+      this.view.dispatch({ changes: { from, to, insert: before.slice(from, to) }, selection, userEvent })
+    } else this.commit(next, selection, align ? "align" : "cell", userEvent)
     // An outer change filter may reject a child edit. Roll back the optimistic
     // model immediately and restore the child after its update completes.
     if (raw !== next && this.view.state.doc === before && this.editing?.editor === update.view) {
       this.raw = raw
       this.model = tableModel(raw)
+      active.input = input
+      this.pendingAlignment = trim
       queueMicrotask(() => {
         if (this.editing?.editor === update.view && update.view.state.doc === state.doc && this.live()) {
           update.view.setState(update.startState)
@@ -222,25 +286,32 @@ export class TableGrid {
     }
   }
 
-  // Send only the changed slice to the outer editor. Typing keeps the active
-  // child mounted (including an in-progress composition) and shares undo history.
-  private commit(next: string, selection: EditorSelection | undefined, typing: boolean, userEvent = "input.type") {
+  // Keep the child mounted through typing and IME. Implicit reformatting
+  // on entry and extending the grid with Tab share the table's history
+  // group. Explicit menu actions retain their own undo step.
+  private commit(next: string, selection: EditorSelection | undefined,
+    kind: "cell" | "align" | "extend" | "command" = "command", userEvent = "input.type") {
     const raw = this.raw
     if (raw === next) {
-      if (selection && !selection.eq(this.view.state.selection)) this.view.dispatch({ selection })
+      // Explicit navigation (even End at the end of a cell) separates
+      // adjacent typing groups in the table editor.
+      if (selection && (this.autoFormat || !selection.eq(this.view.state.selection))) this.view.dispatch({ selection })
       return
     }
-    let left = 0, right = 0
-    while (left < raw.length && raw[left] === next[left]) left++
-    while (right < Math.min(next.length, raw.length) - left && raw[raw.length-1-right] === next[next.length-1-right]) right++
-    const from = this.from + left, to = this.to - right
-    if (typing) this.raw = next
-    this.view.dispatch({ changes: { from, to, insert: Text.of(next.slice(left, next.length - right).split("\n")) },
-      selection, annotations: typing ? [] : isolateHistory.of("full"), userEvent: typing ? userEvent : "input.table" })
+    const changes = tableEdits(raw, next, this.from, kind === "align" || kind === "extend")
+    if (kind === "cell" || kind === "align") this.raw = next
+    this.view.dispatch({ changes, selection,
+      annotations: kind === "command" ? isolateHistory.of("full") : undefined,
+      userEvent: kind === "command" ? "input.table" : kind === "cell" ? userEvent : undefined })
   }
 
-  private change(model: ReturnType<typeof tableModel>, target: Cell, placement: Placement = "all", axis?: Axis) {
+  private change(model: ReturnType<typeof tableModel>, target: Cell, placement: Placement,
+    { axis, extend, keepWidths, format }: { axis?: Axis, extend?: boolean, keepWidths?: boolean, format?: RangeFormat } = {}) {
     if (!this.live()) return
+    if (this.autoFormat && !format) {
+      const removedRow = model.rows.length < this.rowCount && model.width === this.model.width
+      model.align(removedRow || keepWidths ? this.model.columnWidths({ left: 0, right: model.width - 1 }) : undefined)
+    }
     const start = this.from, next = model.serialize(), scroll = this.box.scrollLeft, top = this.view.scrollDOM.scrollTop
     const row = Math.max(0, Math.min(target.row, model.rows.length - 1))
     const col = Math.max(0, Math.min(target.col, model.width - 1))
@@ -248,7 +319,13 @@ export class TableGrid {
     const anchor = start + (next ? model.offset(pos, 0) : 0)
     this.deselect()
     this.stopEditing()
-    this.commit(next, EditorSelection.single(anchor), false)
+    // A formatting command applies the same edits and selections as in
+    // Source. Keep padding until the next cell entry. Fall back to the
+    // protected model when a delimiter needed an extra space or pipe.
+    const direct = format && format.source === next
+    if (direct) this.view.dispatch({ changes: format.changes, selection: format.selection, userEvent: "input.type.format",
+      annotations: this.autoFormat ? undefined : isolateHistory.of("full") })
+    else this.commit(next, EditorSelection.single(anchor), extend && this.autoFormat ? "extend" : "command")
     const active = next && visibleGrids(this.view).find(g => g.from === start)
     if (active) {
       if (active !== this) {
@@ -261,7 +338,10 @@ export class TableGrid {
           this.view.scrollDOM.scrollTop = top
         }
       }
-      active.enter(pos, placement, axis !== "column")
+      active.pendingAlignment = !!direct
+      active.restoring = !!direct
+      try { active.enter(pos, placement, axis !== "column", true) }
+      finally { active.restoring = false }
     } else this.view.focus()
   }
 
@@ -282,10 +362,12 @@ export class TableGrid {
       const area = this.area, start = this.from
       const { left, right } = selection ?? bounds(pos)
       for (let c = left; c <= right; c++) model.edit(command, row, c)
-      // Alignment only changes the separator. Map the original document
-      // selection through that edit without selecting the clicked cell.
+      // Map the original document selection through the alignment edit.
+      if (this.autoFormat) model.align()
       this.stopEditing()
-      this.commit(model.serialize(), undefined, false)
+      const next = model.serialize(), ranges = this.view.state.selection
+      const keep = this.autoFormat && ranges.ranges.every(r => r.from >= this.from && r.to <= this.from + next.length)
+      this.commit(next, keep ? ranges : undefined)
       const grid = visibleGrids(this.view).find(g => g.from === start)
       if (grid && selection) {
         grid.current = area?.anchor ?? { row: selection.top, col: left }
@@ -324,8 +406,12 @@ export class TableGrid {
   private format(area: TableSelection, command: FormatCommand, keepArea = true) {
     const { state } = this.view
     const ranges = this.sourceRanges(area)
-    const changes = formatSpec(state, command, ranges)?.changes
-    if (!changes || changes.empty) return
+    const spec = formatSpec(state, command, ranges)
+    if (!spec || spec.changes.empty) {
+      this.editing?.editor.focus()
+      return
+    }
+    const { changes } = spec
     // Map cell boundaries in one pass. Never let a Markdown command
     // change a separator or spill into an unselected cell.
     const shifts = new Map<number, number>()
@@ -351,17 +437,31 @@ export class TableGrid {
       const offset = (at: number) => cellOffset(raw, at - active.from)
       selection = EditorSelection.create(mapped.ranges.map(r =>
         EditorSelection.range(offset(r.anchor), offset(r.head))), mapped.mainIndex)
+      // Removing formatting in just the active cell is a local edit.
+      // Let the cell's normal input path recalculate its column width.
+      if (this.autoFormat && this.editing && !("selection" in spec && spec.selection)) {
+        const { editor } = this.editing
+        editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: cellText(raw) },
+          selection, userEvent: "input.type.format" })
+        editor.focus()
+        return
+      }
     }
     this.transform(area, raw => {
       if (!raw) return
       const range = ranges[next++], start = range.from + shift
       shift = shifts.get(range.from) ?? shift
       return after.sliceString(start, range.to + shift)
-    }, keepArea, selection ?? (touched ? "replace" : undefined))
+    }, keepArea, {
+      changes, source: after.sliceString(this.from, changes.mapPos(this.to, 1)),
+      selection: "selection" in spec && spec.selection instanceof EditorSelection
+        ? spec.selection : state.selection.map(changes),
+      cell: selection ?? (touched ? "replace" : undefined),
+    })
   }
 
   private transform(area: TableSelection, transform: (raw: string, row: number, col: number) => string | undefined,
-    keepArea = true, mapped?: EditorSelection | "replace") {
+    keepArea = true, format?: RangeFormat) {
     const before = this.view.state.doc
     const model = tableModel(this.raw)
     for (let r = area.top; r <= area.bottom; r++) for (let c = area.left; c <= area.right; c++) {
@@ -380,15 +480,18 @@ export class TableGrid {
     const value = cellText(model.rows[anchor.row].values[anchor.col] ?? "")
     let selection: EditorSelection | undefined
     if (active && same(active.pos, anchor)) {
-      const { state } = active.editor
+      const { state } = active.editor, mapped = format?.cell
       selection = mapped && mapped !== "replace" ? mapped :
         !mapped && value === state.doc.toString() ? state.selection :
           state.selection.map(state.changes({ from: 0, to: state.doc.length, insert: value }))
     }
-    this.change(model, anchor, selection?.main.anchor ?? Infinity)
+    this.change(model, anchor, selection?.main.anchor ?? Infinity, { format })
     const grid = visibleGrids(this.view).find(g => g.from === start)
-    if (grid && selection && grid.editing?.editor.state.doc.toString() === value)
-      grid.editing.editor.dispatch({ selection })
+    if (grid && selection && grid.editing?.editor.state.doc.toString() === value) {
+      grid.restoring = !!format && grid.raw === format.source
+      try { grid.editing.editor.dispatch({ selection }) }
+      finally { grid.restoring = false }
+    }
     if (keepArea) grid?.select(anchor, head, true)
   }
 
@@ -415,18 +518,21 @@ export class TableGrid {
     if (rows && (!top || bottom === this.rowCount - 1)) {
       // Deleting an edge row leaves an editable line on that side. Deleting
       // the entire grid leaves only the original surrounding line breaks.
+      if (this.autoFormat) model.align(this.model.columnWidths(area))
       const content = model.serialize()
       const next = !content ? "" : top ? content + "\n" : "\n" + content
       this.deselect()
       this.stopEditing()
-      this.commit(next, EditorSelection.single(start + (top ? next.length : 0)), false)
+      this.commit(next, EditorSelection.single(start + (top ? next.length : 0)))
       this.view.focus()
       return
     }
-    const target = rows ? { row: backwards ? top - 1 : top, col: right }
-      : columns ? { row: bottom, col: backwards ? left - 1 : left }
+    // Keep the moving end of a reversed selection on its original axis.
+    const head = this.area?.bounds === area ? this.area.head : null
+    const target = rows ? { row: backwards ? top - 1 : top, col: head?.col ?? right }
+      : columns ? { row: head?.row ?? bottom, col: backwards ? left - 1 : left }
       : backwards ? { row: top, col: left } : { row: bottom, col: right }
-    this.change(model, target, 0)
+    this.change(model, target, 0, { keepWidths: clear })
     if (clear) visibleGrids(this.view).find(g => g.from === start)?.select(
       { row: top, col: left }, { row: bottom, col: right }, true)
   }
@@ -619,10 +725,11 @@ export class TableGrid {
     }
     if (mod && !alt && /^(z|y)$/i.test(key)) {
       const start = this.from
+      const backwards = this.view.state.selection.main.head > start
       const changed = (shift || key.toLowerCase() === "y" ? redo : undo)(this.view)
       if (changed) {
         const grid = visibleGrids(this.view).find(g => g.from === start)
-        if (!grid?.followSelection()) this.view.focus()
+        if (!grid?.followSelection(backwards)) this.view.focus()
       }
       return true
     }
@@ -700,7 +807,7 @@ export class TableGrid {
       if (index >= 0 && index < rows.length * width) this.enter({ row: Math.floor(index / width), col: index % width })
       else {
         const model = tableModel(this.raw)
-        this.change(model, model.edit(index < 0 ? "addRowAbove" : "addRow", row, index < 0 ? width - 1 : index % width))
+        this.change(model, model.edit(index < 0 ? "addRowAbove" : "addRow", row, index < 0 ? width - 1 : index % width), "all", { extend: true })
       }
       // Keyboard focus can move independently of the selected rectangle.
       if (area) visibleGrids(this.view).find(g => g.from === start)?.select(area.anchor, area.head, true)
@@ -892,7 +999,7 @@ export class TableGrid {
       const model = tableModel(this.raw), start = this.from
       model.move(axis, src, dest)
       const target = byRow ? { row: dest, col: 0 } : { row: 0, col: dest }
-      this.change(model, target, 0, axis)
+      this.change(model, target, 0, { axis })
       const grid = visibleGrids(this.view).find(g => g.from === start)
       if (grid?.raw === model.serialize()) grid.select(target, byRow ?
         { row: dest, col: right } : { row: bottom, col: dest }, true)

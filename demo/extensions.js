@@ -10,9 +10,10 @@ import { internalLinks } from "pickaxe-md/internal"
 import { images } from "pickaxe-md/images"
 import { callouts, insertCallout } from "pickaxe-md/callouts"
 import { richPaste, htmlBlocks } from "pickaxe-md/html"
-import { tables, insertTable } from "pickaxe-md/tables"
+import { createTables, insertTable } from "pickaxe-md/tables"
 
-export function extensions(options, host = {}) {
+export function extensions(options, host = {}, tableOptions = {}) {
+  const tables = createTables(tableOptions)
   return [
     core({
       ...options,

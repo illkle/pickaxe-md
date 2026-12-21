@@ -210,3 +210,59 @@ test("edits that could start a block keep every row and cell in one parseable ta
     check(model)
   }
 })
+
+test("optional layout preserves raw cell contents and maps temporary leading spaces", () => {
+  const model = tableModel("A|B|C\n--|:-:|--:\nя|🌿|[[n\\|название]]\n{{unknown}}|x<br>y|end\\")
+  const data = model.read(full)
+  model.align()
+  const formatted = model.serialize()
+  assert.equal(model.aligned(), true)
+  assert.deepEqual(tableModel(formatted).read(full), data)
+  model.align()
+  assert.equal(model.serialize(), formatted)
+  const pos = {row:1,col:2}, text = " a|б\nx "
+  const previous = model.rows[1].values[2].length
+  model.write(1,2,text)
+  const leading = model.alignColumn(pos,text,previous)
+  const start = model.serialize().indexOf(" a\\|б<br>x ")
+  for (const [at, expected] of [[0,0],[1,1],[3,4],[4,5],[5,9],[7,11]])
+    assert.equal(model.offset(pos,at,{text,leading}),start + expected)
+  model.align()
+  assert.equal(cellText(model.rows[1].values[2]),text.trim())
+})
+
+test("right aligning the first column of a borderless table keeps a parseable header", () => {
+  const language = parser.configure([coreSyntax, tableSyntax])
+  const model = tableModel("A|B\n---:|---\n1|2")
+  model.write(1,0,"123456")
+  model.alignColumn({row:1,col:0},"123456",5)
+  const text = model.serialize()
+  assert.equal(language.parse(text).topNode.firstChild?.name,"Table")
+  assert.equal(tableModel(text).rows.length,2)
+  assert.equal(cellText(tableModel(text).rows[0].values[1]),"B")
+})
+
+test("layout caps padding growth and the compact copy retains every cell", () => {
+  const text = "x".repeat(50_000)
+  const source = "| A |\n| :--: |\n| " + text + " |" + "\n| z |".repeat(400)
+  const model = tableModel(source)
+  model.align()
+  assert.equal(model.serialize(),source)
+  assert.equal(model.alignColumn({row:1,col:0},text,5),undefined)
+  const data = model.read({top:0,bottom:model.rows.length-1,left:0,right:0})
+  const compact = markdown(data)
+  assert.ok(compact.length < 60_000)
+  assert.deepEqual(parseText(compact),data)
+})
+
+test("pasting a wide rectangle grows short rows and preserves escaped edges", () => {
+  const model = tableModel("A|B\n---|---\n1|end\\\n2|3")
+  const cells = Array.from({length:5000},(_,i) => String(i))
+  model.paste({row:2,col:1},{rows:[cells],alignment:cells.map(() => "center")})
+  const parsed = tableModel(model.serialize())
+  assert.equal(parsed.width,5001)
+  assert.equal(parsed.getAlignment(5000),"center")
+  assert.equal(cellText(parsed.rows[1].values[1]),"end\\")
+  assert.equal(cellText(parsed.rows[2].values[5000]),"4999")
+  assert.equal(parsed.rows[0].values.length,5001)
+})

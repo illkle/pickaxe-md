@@ -119,7 +119,7 @@ export function formatInline(view: EditorView, command: FormatCommand) {
 }
 
 // Explicit ranges describe a separate selection, such as a table rectangle.
-// Only the edits are needed in that case. The caller manages its own caret.
+// Keep the mapped Markdown ranges separate from the active cell caret.
 export function formatSpec(state: EditorState, command: FormatCommand, ranges?: readonly SelectionRange[]) {
   const input = ranges ?? state.selection.ranges
   if (!input.length) return
@@ -239,7 +239,7 @@ export function formatSpec(state: EditorState, command: FormatCommand, ranges?: 
   }
   const targets = input.map(plan)
   const changes = state.changes([...edits.values()].sort((a, b) => a.from - b.from || a.to - b.to))
-  const selection = ranges ? undefined : EditorSelection.create(targets.map(target => target(changes)))
+  const selection = EditorSelection.create(targets.map(target => target(changes)))
   return { changes, selection }
 }
 
