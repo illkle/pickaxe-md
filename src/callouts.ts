@@ -2,7 +2,7 @@ import { previewSelection } from "./index.js"
 import { EditorSelection, EditorState, Text, StateEffect, StateField, type ChangeSpec } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
-import { previewBlocks } from "./preview-blocks.js"
+import { extendNestedSelection, previewBlocks } from "./preview-blocks.js"
 import { containers } from "./static-block.js"
 import { calloutBody, calloutBodyTheme } from "./callout-body.js"
 import { calloutIcon, calloutMenu } from "./callout-menu.js"
@@ -174,17 +174,31 @@ const gestures = ViewPlugin.fromClass(class {
     doc.addEventListener("mousedown", cancel, options)
     doc.addEventListener("keydown", cancel, options)
     win.addEventListener("blur", cancel, { signal: this.controller.signal })
+    // A block wrapper contains real CM lines. Unlike a widget, it does
+    // not opt out of CM keyboard and clipboard handlers automatically.
+    // Keep native text selection and controls usable inside the box,
+    // without modifying the unrelated Markdown selection behind it.
+    const isolate = (event: Event) => event.stopPropagation()
+    for (const type of ["keydown", "keypress", "keyup", "beforeinput", "input", "copy", "cut", "paste",
+      "compositionstart", "compositionupdate", "compositionend"]) {
+      view.contentDOM.addEventListener(type, event => {
+        const box = (event.target as Element).closest(outerBox)
+        if (box) box.addEventListener(type, isolate, { once: true, signal: this.controller.signal })
+      }, options)
+    }
     view.contentDOM.addEventListener("mousedown", event => {
       edges.delete(view.state)
       if (event.button !== 0 || view.composing) return
       const target = event.target as Element
       const box = target.closest<HTMLElement>(outerBox)
       if (!box || target.closest(interactive)) return
-      if (event.shiftKey) {
+      if (event.shiftKey && !extendNestedSelection(view, event)) {
         const { anchor } = view.state.selection.main
-        const from = Number(box.dataset.from), to = Number(box.dataset.to)
-        view.dispatch({ selection: { anchor, head: anchor < from ? from : to }, userEvent: "select.pointer" })
-        event.preventDefault()
+        const from = Number(box.dataset.from)
+        if (anchor < from) {
+          view.dispatch({ selection: { anchor, head: from }, userEvent: "select.pointer" })
+          event.preventDefault()
+        }
       }
       event.stopPropagation()
     }, options)

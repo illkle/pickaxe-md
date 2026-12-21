@@ -1,9 +1,9 @@
 import { paint } from "./table-cell.js"
 import { escapeCell, tableModel, type TableData } from "./table-model.js"
 
-export function markdown(data: TableData) {
+export function markdown(data: TableData, sourceWidths?: readonly number[]) {
   const { rows, alignment } = data
-  const widths = alignment.map((_, c) => rows.reduce((width, row) => Math.max(width, row[c].length + 2), 5))
+  const widths = sourceWidths ?? alignment.map((_, c) => rows.reduce((width, row) => Math.max(width, row[c].length + 2), 5))
   const pipe = (values: string[]) => "|" + values.join("|") + "|"
   const lines = rows.map(row => pipe(row.map((text, c) => {
     const space = widths[c] - text.length
@@ -18,8 +18,8 @@ export function markdown(data: TableData) {
   return lines.join("\n")
 }
 
-export function copyCells(clipboard: DataTransfer, data: TableData, doc: Document) {
-  const text = markdown(data)
+export function copyCells(clipboard: DataTransfer, data: TableData, doc: Document, widths: readonly number[]) {
+  const text = markdown(data, widths)
   clipboard.setData("text/plain", text)
   clipboard.setData("text/markdown", text)
   clipboard.setData("obsidian/table", JSON.stringify(data))
@@ -34,7 +34,18 @@ export function copyCells(clipboard: DataTransfer, data: TableData, doc: Documen
       paint(el, value)
       el.replaceChildren(...Array.from(el.firstElementChild!.childNodes))
       for (const elem of Array.from(el.querySelectorAll("*"))) {
+        const external = elem.getAttribute("data-lp-url")
+        const path = elem.getAttribute("data-lp-target")?.trim()
         for (const attribute of Array.from(elem.attributes)) elem.removeAttribute(attribute.name)
+        // The inline renderer validated external web and mail links. A
+        // wiki path can be arbitrary text, so only export relative hrefs.
+        const href = external ?? (path && !/^(?:[\w+.-]+:|[/\\])|[\x00-\x1f]/.test(path) ? path : null)
+        if (href && elem.localName === "u") {
+          const link = doc.createElement("a")
+          link.setAttribute("href", href)
+          link.append(...Array.from(elem.childNodes))
+          elem.replaceWith(link)
+        }
       }
       const align = data.alignment[col]
       if (align) el.setAttribute("align", align)

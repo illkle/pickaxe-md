@@ -918,6 +918,28 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("Shift-click crosses a table edge but extends cell text toward a non-editable block", async () => {
+    const doc = "above\n\n> [!note] Title\n> block body\n\nmiddle\n\n| A long | Front |\n| ------ | ----- |\n| Bread  | Honey |\n\nbelow\n\n<div>inside html</div>\n\nlast line"
+    const cell = get("td").nth(1)
+    for (const [anchor, expected] of [[1,0],[doc.length,5]]) {
+      await mount(doc)
+      await cursor(anchor)
+      await cell.click({ position:{x:23,y:12}, modifiers:["Shift"] })
+      assert.deepEqual(await page.evaluate(() => cellState()), ["Honey",expected,expected])
+      assert.equal(await read(), doc)
+    }
+    for (const [box, head] of [[".cm-lp-callout-title",0], [".cm-lp-html",5]]) {
+      await mount(doc)
+      await cell.click()
+      await key.press("Home")
+      await key.press("ArrowRight")
+      await key.press("ArrowRight")
+      await get(box).first().click({ modifiers:["Shift"] })
+      assert.deepEqual(await page.evaluate(() => cellState()), ["Honey",2,head])
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("callout text selection stays native and drags from outside snap to the block edges", async () => {
     const doc = "above\n\n> [!info] Title\n> Body one\n> Body two\n\nbelow"
     const callout = get(".cm-lp-callout-box").first()
@@ -945,6 +967,24 @@ test("Extended Live Preview in Chrome", async t => {
     await page.waitForTimeout(210)
     assert.equal(await selected(), "")
     assert.match(await page.evaluate(() => getSelection().toString()), /one\nBody/)
+    // The block owns the native selection. A copy, cut or paste must
+    // never fall through to the cursor in the first line of the note.
+    for (const type of ["copy","cut","paste"]) {
+      const handled = await page.evaluate(type => {
+        const data = new DataTransfer()
+        if (type === "paste") data.setData("text/plain", "replacement")
+        const event = new ClipboardEvent(type, { bubbles:true, cancelable:true, clipboardData:data })
+        document.activeElement.dispatchEvent(event)
+        return [event.defaultPrevented, data.getData("text/plain")]
+      }, type)
+      assert.deepEqual(handled, [false, type === "paste" ? "replacement" : ""])
+      assert.equal(await read(), doc)
+    }
+    for (const command of ["Delete","Backspace","Enter","ArrowDown","Shift+ArrowLeft"]) {
+      await key.press(command)
+      assert.equal(await read(), doc)
+      assert.equal(await head(), 0)
+    }
     assert.equal(await callout.count(), 1)
     assert.equal(await read(), doc)
     await mount(doc)

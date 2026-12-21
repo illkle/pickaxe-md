@@ -623,6 +623,23 @@ test("Table interactions in Chrome", async t => {
     assert.deepEqual(await current(), [1,2,"[[Compare|Link]]\nabc",17,17,true])
   })
 
+  await t.test("vertical movement at a soft wrap leaves the cell when the next step stays on its row", async () => {
+    const doc = "intro\n\n| A long heading with several words that will break in narrow screens | B | more |\n| :--- | ---: | :---: |\n| word word word word word word word word word word | [[t\\|Long wiki alias]] and another word | 12 34 56 78 90 |\n| last example with **bold** and *italic* here | **bold**<br>fine | x<br>z |\n\nend"
+    await mount("", doc)
+    await page.evaluate(() => { view.dom.style.width = "360px"; view.requestMeasure() })
+    await cell(1,1).click()
+    await press("ControlOrMeta+a ArrowRight")
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await press("ArrowUp")
+    assert.deepEqual(await current(), [0,1,"B",0,0,true])
+    await cell(1,0).click()
+    await press("ControlOrMeta+a ArrowRight ArrowUp")
+    const position = await current()
+    assert.deepEqual(position.slice(0,2), [1,0])
+    assert.ok(position[3] < position[2].length)
+    assert.equal(await read(), doc)
+  })
+
   await t.test("table recognition respects paragraphs, headings and the original row boundaries", async () => {
     const table = "| A | B |\n| --- | --- |\n| X | Y |"
     for (const prefix of ["before\n", "- list\n", "> quote\n", "---\n", "%% comment %%\n", "```\ncode\n```\n"]) {
@@ -1035,6 +1052,28 @@ test("Table interactions in Chrome", async t => {
     await checkUndo()
   })
 
+  await t.test("Shift-click focuses the rectangle and either Tab restores the original caret", async () => {
+    for (const key of ["Tab","Shift+Tab"]) {
+      await mount("render")
+      await cell(1,1).click()
+      await press("Home")
+      await cell(2,2).click({ modifiers: ["Shift"] })
+      assert.equal(await count(), 4)
+      assert.equal(await page.evaluate(() => document.activeElement.tagName), "TABLE")
+      await press("a Backspace ArrowRight")
+      assert.equal(await count(), 4)
+      assert.equal(await read(), original)
+      const block = await page.evaluate(() => clip("copy"))
+      assert.deepEqual(JSON.parse(block["obsidian/table"]).rows, [["2","[[Compare\\|Link]]"],["10",""]])
+      await press(key)
+      assert.deepEqual(await current(), [1,1,"2",0,0,true])
+      assert.equal(await count(), 4)
+      await press("Shift+F10")
+      assert.equal(await page.evaluate(() => context.kind), "selection")
+      assert.equal(await read(), original)
+    }
+  })
+
   await t.test("keyboard focus moves independently of a selected block until an unmodified arrow", async () => {
     await mount()
     await cell(0,0).click()
@@ -1052,6 +1091,25 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), original.replace("| 2 |", "| 2a |"))
     assert.equal(await count(), 4)
     await checkUndo()
+  })
+
+  await t.test("a copied rectangle keeps source column widths and only safe HTML destinations", async () => {
+    const doc = "top\n\n| A | B | C |\n| --- | :---: | ---: |\n| Longest | 2 | City |\n| Last | 3 | Milan |\n\nend"
+    await mount("", doc)
+    await drag(cell(0,0),cell(0,2))
+    const data = await page.evaluate(() => clip("copy"))
+    assert.equal(data["text/plain"], "| A       |  B  |     C |\n| ------- | :-: | ----: |")
+    assert.equal(data["text/plain"], data["text/markdown"])
+    assert.deepEqual(JSON.parse(data["obsidian/table"]), { rows:[["A","B","C"]], alignment:[null,"center","right"] })
+    assert.equal(await read(), doc)
+    const links = "top\n\n| A | B |\n| --- | --- |\n| [[Page\\|Label]] | [Site](https://example.org) |\n| [[javascript:test\\|Bad]] | [No](data:text/html,test) |\n\nend"
+    await mount("", links)
+    await drag(cell(0,0),cell(2,1))
+    const html = await page.evaluate(() => clip("copy")["text/html"])
+    assert.match(html, /<a href="Page">Label<\/a>/)
+    assert.match(html, /<a href="https:\/\/example.org">Site<\/a>/)
+    assert.doesNotMatch(html, /javascript:|data:|data-lp-|class=|style=/)
+    assert.equal(await read(), links)
   })
 
   await t.test("pointer selection, clipboard formats, expanding paste and delete", async () => {

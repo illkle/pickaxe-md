@@ -323,6 +323,12 @@ export function tableModel(raw: string) {
       at += raw.length + 1
     }
   }
+  function columnWidths({ left, right }: TableSelection) {
+    // A clipboard rectangle keeps the widths of its source columns,
+    // including contents outside the copied rows.
+    return Array.from({ length: right - left + 1 }, (_, c) =>
+      rows.reduce((width, row) => Math.max(width, (row.values[left + c]?.trim().length ?? 0) + 2), 5))
+  }
   function aligned() {
     if (separator.values.length !== columns) return false
     for (let col = 0; col < columns; col++) {
@@ -340,6 +346,6 @@ export function tableModel(raw: string) {
   }
   function serialize() { return rows.length && width() ? lines().map(stringify).join("\n") : "" }
   return { rows, get width() { return width() }, getAlignment, alignment: (c: number) => getAlignment(c) ?? "left",
-    write, edit, move, remove, read, paste, offset, locate, aligned, serialize }
+    write, edit, move, remove, read, paste, offset, locate, aligned, columnWidths, serialize }
 }
 export type TableModel = ReturnType<typeof tableModel>

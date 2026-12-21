@@ -4,6 +4,7 @@ import { BlockWrapper, Decoration, EditorView } from "@codemirror/view"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import { previewMode, previewSelection } from "./index.js"
 import { renderedLine } from "./markers.js"
+import { parentEditor } from "./inline-editor.js"
 
 // All installed block features share one walk of the current parse tree.
 // Do not retain nodes for features the host didn't install.
@@ -99,6 +100,21 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
       }),
     ],
   })
+}
+
+// A shift-click on a non-editable block can extend a nested editor's
+// text selection to its edge. Keep its original anchor and keyboard focus.
+export function extendNestedSelection(view: EditorView, event: MouseEvent) {
+  const active = view.root.activeElement, win = view.dom.ownerDocument.defaultView!
+  if (!event.shiftKey || event.button || !(active instanceof win.HTMLElement) ||
+      active === view.contentDOM || !view.dom.contains(active)) return false
+  const nested = EditorView.findFromDOM(active)
+  if (nested?.state.facet(parentEditor)[0] !== view || nested.composing) return false
+  const after = active.compareDocumentPosition(event.target as Node) & win.Node.DOCUMENT_POSITION_FOLLOWING
+  const head = after ? nested.state.doc.length : 0
+  nested.dispatch({ selection: { anchor: nested.state.selection.main.anchor, head }, userEvent: "select.pointer" })
+  event.preventDefault()
+  return true
 }
 
 export function revealOnClick(view: EditorView, box: HTMLElement, length: number, afterSource = false) {

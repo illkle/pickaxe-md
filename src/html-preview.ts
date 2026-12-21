@@ -4,7 +4,7 @@ import { flowTags, textTags } from "./html-tags.js"
 import { headingStyles } from "./heading-styles.js"
 import { outlineIcon } from "./icon.js"
 import { activateLink, externalDestination } from "./markers.js"
-import { revealOnClick } from "./preview-blocks.js"
+import { extendNestedSelection, revealOnClick } from "./preview-blocks.js"
 
 export const inlineTags = new Set([...textTags, "br", "wbr"])
 export const tags = [...inlineTags, ...flowTags, "button", "thead", "tbody", "tfoot", "tr", "td", "th", "caption"]
@@ -89,6 +89,7 @@ export class HTMLPreview extends WidgetType {
     if (this.nested) return box
 
     if (this.block) {
+      box.onmousedown = event => { extendNestedSelection(view, event) }
       const edit = doc.createElement("button")
       edit.type = "button"
       edit.className = "cm-lp-html-edit"

@@ -69,7 +69,17 @@ export class TableGrid {
     // A single focus boundary lets the native drag cross cell edges.
     table.tabIndex = -1
     table.onkeydown = event => {
-      if (event.target === table && this.key(event, this.current)) event.preventDefault()
+      if (event.target !== table) return
+      // Shift-click leaves focus on the grid. Tab returns to the
+      // original editor. Do not send typing to its inactive caret.
+      if (this.area && this.editing) {
+        if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          this.editing.editor.focus()
+          event.preventDefault()
+        }
+        if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return
+      }
+      if (this.key(event, this.current)) event.preventDefault()
     }
     installTools(this.table, {
       action: (command, pos) => this.action(command, pos ?? this.current),
@@ -367,7 +377,7 @@ export class TableGrid {
       } else return
     } else {
       if (!area) return
-      copyCells(data, this.model.read(area), this.box.ownerDocument)
+      copyCells(data, this.model.read(area), this.box.ownerDocument, this.model.columnWidths(area))
       if (event.type === "cut") this.remove(area, false)
     }
     event.preventDefault()
@@ -390,7 +400,7 @@ export class TableGrid {
         if (this.area && doc.execCommand?.("copy")) {
           if (command === "cut") this.remove(area, false)
         } else if (clipboard) {
-          await clipboard.writeText(markdown(this.model.read(area)))
+          await clipboard.writeText(markdown(this.model.read(area), this.model.columnWidths(area)))
           if (command === "cut" && before === this.view.state.doc && this.live()) this.remove(area, false)
         }
       }
@@ -548,7 +558,18 @@ export class TableGrid {
       if (!this.area && editor && range) {
         if (editor.state.selection.ranges.length > 1 || (!shift && !range.empty)) return false
         const edge = backward ? 0 : editor.state.doc.length
-        if (horizontal ? range.head !== edge : visualEdge(editor, range, !backward).head !== edge) return false
+        if (horizontal) {
+          if (range.head !== edge) return false
+        } else if (shift) {
+          if (visualEdge(editor, range, !backward).head !== edge) return false
+        } else {
+          // A vertical step near a wrap can land on the same visual
+          // row even with more text in that direction. Cross into the
+          // next cell only when the caret cannot move to another row.
+          const step = editor.moveVertically(range, !backward)
+          const here = editor.coordsAtPos(range.head), there = editor.coordsAtPos(step.head)
+          if (here && there ? here.top !== there.top : step.head !== range.head) return false
+        }
       }
       if (shift) {
         const origin = this.area?.head ?? pos
@@ -682,7 +703,6 @@ export class TableGrid {
       const extend = event.shiftKey && (this.editing || this.area) && !same(this.editing?.pos, pos)
       const origin = extend ? this.area?.anchor ?? this.current : pos
       if (extend) {
-        event.preventDefault()
         this.select(origin, pos)
         this.ignoreClick = true
       } else this.deselect()
@@ -705,7 +725,10 @@ export class TableGrid {
       }
       if ((event.detail && this.ignoreClick) || (event.target as Element).closest(".cm-lp-cell-editor")) return
       if (activateLink(this.view, event)) return
-      this.enter(pos, event.detail ? measurePoint(cell, event) : "all")
+      // Shift-clicking from another part of the note enters the edge
+      // nearest the original selection, regardless of the hit glyph.
+      if (event.shiftKey && !this.editing) this.enter(pos, this.view.state.selection.main.anchor < this.from ? 0 : Infinity)
+      else this.enter(pos, event.detail ? measurePoint(cell, event) : "all")
     }
   }
 
