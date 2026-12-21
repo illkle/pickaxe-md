@@ -1,5 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { parser } from "@lezer/markdown"
+import { coreSyntax } from "../dist/syntax.js"
+import { tableSyntax } from "../dist/table-syntax.js"
 import { bounds, cellText, tableModel } from "../dist/table-model.js"
 import { markdown, parseCells, parseText } from "../dist/table-clipboard.js"
 
@@ -172,4 +175,38 @@ test("borderless rows and empty edge cells remain borderless while editing", () 
   assert.equal(model.serialize(), " |B\n---|---\n1| \n  |  ")
   const again = tableModel(model.serialize())
   assert.deepEqual(again.read({ ...full, right: 1 }).rows, [["","B"],["1",""],["",""]])
+})
+
+test("edits that could start a block keep every row and cell in one parseable table", () => {
+  const language = parser.configure([coreSyntax, tableSyntax])
+  const check = model => {
+    const source = model.serialize()
+    const block = language.parse(source).topNode.firstChild
+    assert.equal(block?.name, "Table", source)
+    assert.equal(block?.to, source.length, source)
+    const area = { top:0, left:0, bottom:model.rows.length-1, right:model.width-1 }
+    assert.deepEqual(tableModel(source).read(area), model.read(area), source)
+  }
+  const doc = "Title|B|C\n--|:--:|--:\n1|[[a\\|b]]|{{raw}}\n2|3|end\\"
+  for (const text of ["- a", "1. a", "# test", "> quote", "~~~", "<p>", "%%x%%", " <br>", "    code"]) {
+    for (const row of [0,1]) {
+      const model = tableModel(doc)
+      model.write(row, 0, text)
+      check(model)
+      assert.ok(model.serialize().includes("|[[a\\|b]]|{{raw}}"))
+      assert.equal(cellText(model.rows[2].values[2]), "end\\")
+    }
+  }
+  for (const [raw, command, row, column] of [
+    ["A|B\n---|---\n1|2|", "up", 1, 0],
+    ["|A|B|\n|---|---|\n|1|2", "removeRow", 0, 0],
+    ["A|B\n---|---\n1|# heading", "left", 1, 1],
+    ["A|B\n---|---\n1|", "addColumnBefore", 0, 0],
+    ["%%hi%%|B\n---|---\n1|2", "duplicateRow", 0, 0],
+    ["<small>x</small>|B\n---|---\n1|2", "addRowAbove", 0, 0],
+  ]) {
+    const model = tableModel(raw)
+    model.edit(command, row, column)
+    check(model)
+  }
 })

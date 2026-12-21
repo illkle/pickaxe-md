@@ -650,6 +650,23 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), raw.replace("X|Y"," |Y\n  |  "))
   })
 
+  await t.test("typing a block marker in an unbordered row preserves focus, following cells and history", async () => {
+    const doc = "Before\n\nA|B\n---|---\n1|[[a\\|b]]\n2|{{verbatim}}\n\nAfter {{unchanged}}"
+    for (const [row, value] of [[0,"# title"], [1,"- item"], [1,"> quote"], [1,"%%comment%%"]]) {
+      await mount("", doc)
+      await cell(row,0).click()
+      await press("ControlOrMeta+a")
+      if (value.startsWith("%%")) await press("Backspace")
+      await page.keyboard.type(value)
+      assert.deepEqual(await current(), [row,0,value,value.length,value.length,true])
+      assert.equal(await get("tr").count(), 3)
+      assert.ok((await read()).includes("|[[a\\|b]]|\n|2|{{verbatim}}|"))
+      await press("Tab")
+      assert.equal((await current())[2], row ? "[[a|b]]" : "B")
+      await checkUndo(doc)
+    }
+  })
+
   await t.test("empty unpadded header slots stay raw but clearing a real header keeps the grid", async () => {
     await mount("", "x\n\n|A||B|\n|---|---|---|\n|a|b|c|")
     assert.equal(await get("table").count(), 0)

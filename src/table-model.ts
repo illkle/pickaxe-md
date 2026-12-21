@@ -34,6 +34,10 @@ export function splitTableRow(line: string) {
 type Row = ReturnType<typeof splitTableRow>
 const stringify = (line: Row) => line.before + line.values.join("|") + line.after
 
+// These prefixes start independent Markdown blocks in a borderless body.
+// Editing and parsing must agree about where a table ends.
+export const startsBlock = /^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|%%|`{3}|~{3}|<[a-z])/i
+
 export function escapeCell(text: string) {
   return text.replace(/\r\n?|\n/g, "<br>").replace(/\\.|\|/g, match => match === "|" ? "\\|" : match)
 }
@@ -133,6 +137,24 @@ export function tableModel(raw: string) {
     if (row.values.length < count) padPipe(row, row.values.length - 1)
     while (row.values.length < count) row.values.push(row === separator ? " --- " : "  ")
   }
+  // A move, a paste or ordinary typing can make a borderless first
+  // cell start a heading, list, etc. Add only the pipes needed to keep
+  // that content inside the grid. Preserve all existing cell strings.
+  function needsBorder(row: Row) {
+    const first = row.values[0]
+    return !!row.before || startsBlock.test(first) ||
+      row === rows[0] && (/^(?: {4}| *\t|\s*<[!/?])/.test(first) || !!row.after) ||
+      !!row.after && !first.trim()
+  }
+  function keepGrid(changed?: Row) {
+    if (separator.before || !rows.length || !(changed ? needsBorder(changed) : rows.some(needsBorder))) return
+    for (const row of lines()) {
+      row.before = "|"
+      row.after ||= "|"
+      padPipe(row, row.values.length - 1)
+    }
+    rows[0].values = rows[0].values.map(value => value || " ")
+  }
   // An input supplies the entire value on each change. Keep the original
   // padding separately, so a space typed at the end never accumulates.
   const original = new WeakMap<Row, Map<number, string>>()
@@ -147,6 +169,7 @@ export function tableModel(raw: string) {
     line.values[c] = cell.trim() ? cell.replace(/\S.*\S|\S/, () => value) : " " + value + " "
     if (!r && line.before && !line.values[c]) line.values[c] = " "
     protectEdges(line, c)
+    keepGrid(line)
   }
   function setAlignment(c: number, align: Alignment) {
     fill(separator, c + 1)
@@ -156,6 +179,8 @@ export function tableModel(raw: string) {
     const border = separator.before ? "|" : ""
     rows.splice(index, 0, copy ? { ...copy, values: copy.values.slice() } :
       { before: border, values: Array<string>(width()).fill("  "), after: border })
+    // Inserting above or copying the header demotes it to a body row.
+    if (!index || copy === rows[0]) keepGrid(rows[1])
   }
   function insertColumn(index: number, src: number, copy: boolean) {
     const count = columns++
@@ -164,13 +189,19 @@ export function tableModel(raw: string) {
       line.values.splice(index, 0, copy || line === separator ? line.values[src] : "  ")
       protectEdges(line)
     }
+    keepGrid()
   }
   function promoteHeader() {
     const row = rows[0]
     fill(row)
-    // An unpadded empty cell (||) is valid in a body row only.
-    if (row.before) row.values = row.values.map(value => value || " ")
+    // A bordered header must close even when the former body row
+    // omitted its last pipe. Unpadded empty cells are body-only too.
+    if (row.before) {
+      row.after ||= "|"
+      row.values = row.values.map(value => value || " ")
+    }
     protectEdges(row)
+    keepGrid()
   }
   function move(axis: "row" | "column", src: number, dest: number) {
     if (src === dest || dest < 0 || dest >= (axis === "row" ? rows.length : width())) return
@@ -182,6 +213,7 @@ export function tableModel(raw: string) {
       line.values.splice(dest, 0, ...line.values.splice(src, 1))
       protectEdges(line)
     }
+    if (axis === "column") keepGrid()
   }
   function remove(area: TableSelection, clearOnly = false) {
     const { top, bottom, left, right } = area
@@ -196,6 +228,7 @@ export function tableModel(raw: string) {
         line.values.splice(left, right - left + 1)
         protectEdges(line)
       }
+      keepGrid()
     } else {
       for (let r = top; r <= bottom; r++) for (let c = left; c <= right; c++) write(r, c, "")
     }
@@ -221,6 +254,7 @@ export function tableModel(raw: string) {
         line.values = order.map(i => line.values[i] ?? "  ")
         protectEdges(line)
       }
+      keepGrid()
       col = order.indexOf(c)
     } else if (action === "ascending" || action === "descending") {
       const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
@@ -292,7 +326,7 @@ export function tableModel(raw: string) {
   function aligned() {
     if (separator.values.length !== columns) return false
     for (let col = 0; col < columns; col++) {
-      const size = header.values[col]?.length
+      const size = rows[0].values[col]?.length
       if (!size || size < 5) return false
       let longest = 3
       for (const row of rows) {

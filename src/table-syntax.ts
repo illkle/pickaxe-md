@@ -1,6 +1,6 @@
 import { Table, type BlockContext, type Element, type MarkdownConfig } from "@lezer/markdown"
 import { underline } from "./setext.js"
-import { splitTableRow } from "./table-model.js"
+import { splitTableRow, startsBlock } from "./table-model.js"
 
 type Row = ReturnType<typeof splitTableRow>
 
@@ -57,8 +57,7 @@ export const tableSyntax: MarkdownConfig = {
         if (!bordered) {
           if (row.values.length === 1 && !row.after) break
           // Don't consume a new block or the start of a bordered table.
-          if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|%%|`{3}|~{3}|<[a-z])/i.test(line.text) ||
-              row.after && !row.values[0].trim()) break
+          if (startsBlock.test(line.text) || row.after && !row.values[0].trim()) break
         }
         if (underline.test(cx.peekLine())) break
         end = cx.lineStart + line.text.length
