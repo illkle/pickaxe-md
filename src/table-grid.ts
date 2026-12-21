@@ -1,12 +1,12 @@
 import { isolateHistory, redo, undo } from "@codemirror/commands"
-import { EditorSelection, Text, Transaction, type SelectionRange } from "@codemirror/state"
+import { EditorSelection, EditorState, Text, Transaction, type SelectionRange } from "@codemirror/state"
 import { selectionStyles } from "./format-state.js"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { blockMenu, isImageCommand, runImageCommand } from "./block-menu.js"
 import { activateLink, dragTargets } from "./markers.js"
 import { isFormat } from "./format.js"
-import { measurePoint, cellFormatter, cellStyles, cellTarget, paint, place, startEditing, type Placement } from "./table-cell.js"
+import { measurePoint, cellFormatter, cellStyles, cellTarget, paint, place, selectionLock, startEditing, type Placement } from "./table-cell.js"
 import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
@@ -23,6 +23,17 @@ function inside({ top, bottom, left, right }: TableSelection, { row, col }: Cell
   return row >= top && row <= bottom && col >= left && col <= right
 }
 
+// The native caret may already have moved on mousedown. Capture it for
+// a host action before the asynchronous selectionchange reaches CM. Do
+// not round-trip through MouseEvent.clientX, which loses subpixel data.
+function menuSelection(editor: EditorView) {
+  const root: DocumentOrShadowRoot & { getSelection?(): Selection | null } = editor.root
+  const native = root.getSelection?.() ?? editor.dom.ownerDocument.getSelection()
+  if (editor.hasFocus && native?.isCollapsed && native.anchorNode && editor.contentDOM.contains(native.anchorNode))
+    return EditorSelection.cursor(editor.posAtDOM(native.anchorNode, native.anchorOffset))
+  return editor.state.selection.main
+}
+
 export function visibleGrids(view: EditorView) {
   return Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-lp-table:not(.cm-lp-static-table)"), el => grids.get(el)!)
 }
@@ -36,6 +47,7 @@ export class TableGrid {
   private area?: { anchor: Cell, head: Cell, bounds: TableSelection }
   private cancelDrag?: () => void
   private closeMenu?: () => void
+  private lockTimer?: number
   private ignoreClick = false
   private restoring = false
   private readonly previews = new Map<HTMLTableCellElement, AbortController>()
@@ -70,10 +82,11 @@ export class TableGrid {
     table.tabIndex = -1
     table.onkeydown = event => {
       if (event.target !== table) return
-      // Shift-click leaves focus on the grid. Tab returns to the
-      // original editor. Do not send typing to its inactive caret.
-      if (this.area && this.editing) {
-        if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // Shift-click and context clicks can focus the table itself.
+      // Tab returns to an existing editor. Escape, arrows and typing
+      // must not enter an unrelated cell or edit its inactive caret.
+      if (this.editing || !this.area) {
+        if (this.editing && event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
           this.editing.editor.focus()
           event.preventDefault()
         }
@@ -124,6 +137,7 @@ export class TableGrid {
     this.previews.clear()
     this.closeMenu?.()
     this.cancelDrag?.()
+    this.box.ownerDocument.defaultView?.clearTimeout(this.lockTimer)
     this.editing?.editor.destroy()
     this.editing = undefined
     grids.delete(this.box)
@@ -407,22 +421,40 @@ export class TableGrid {
     } catch { /* Clipboard permission denied. Leave the source untouched. */ }
   }
 
-  private deselect() {
+  // A rectangle keeps the cell editor mounted for its caret, keyboard
+  // navigation and clipboard. Once the selection settles, plain input
+  // must not change the first cell underneath the rectangle.
+  private lockCell(locked: boolean) {
+    const win = this.box.ownerDocument.defaultView!
+    win.clearTimeout(this.lockTimer)
+    const editor = this.editing?.editor
+    if (!editor || editor.state.readOnly === locked) return
+    const apply = () => {
+      if (editor === this.editing?.editor && !!this.area === locked)
+        editor.dispatch({ effects: selectionLock.reconfigure(locked ? EditorState.readOnly.of(true) : []) })
+    }
+    if (locked) this.lockTimer = win.setTimeout(apply, 50)
+    else apply()
+  }
+
+  private deselect(changing = false) {
     if (!this.area) return
     for (const el of Array.from(this.table.querySelectorAll("[aria-selected=true]"))) {
       el.removeAttribute("aria-selected")
       el.removeAttribute("data-edges")
     }
     this.area = undefined
+    if (!changing) this.lockCell(false)
     this.table.classList.remove("cm-lp-has-selection")
   }
   private select(anchor: Cell, head: Cell, force = false) {
     if (!this.cell(head)) return
     if (this.area && same(this.area.anchor, anchor) && same(this.area.head, head) && (force || !same(anchor, head))) return
-    this.deselect()
-    if (same(anchor, head) && !force) return
+    if (same(anchor, head) && !force) return this.deselect()
+    this.deselect(true)
     const area = bounds(anchor, head)
     this.area = { anchor, head, bounds: area }
+    this.lockCell(true)
     this.table.classList.add("cm-lp-has-selection")
     for (let row = area.top; row <= area.bottom; row++) for (let col = area.left; col <= area.right; col++) {
       const cell = this.cell({ row, col })
@@ -452,12 +484,7 @@ export class TableGrid {
     const value = editor?.state.doc.toString() ?? cellText(this.text(pos))
     const target = editor && offset != null ? textTarget(editor.state, offset) :
       !axis && !editor && !keyboard && !area ? cellTarget(this.view, this.cell(pos), event, value) : null
-    if (editor && !keyboard && !onPadding && !block && editor.state.selection.main.empty) {
-      // A context click can target a word. An existing text selection
-      // remains intact even when the pointer is over a different word.
-      if (offset != null) editor.dispatch({ selection: { anchor: offset } })
-    }
-    const textSelection = editor?.state.selection.main ?? null
+    const textSelection = editor && !keyboard && !onPadding && !block ? menuSelection(editor) : editor?.state.selection.main ?? null
     const context: TableContext = {
       kind: axis ?? (area ? "selection" : editor ? "text" : "cell"), textSelection,
       trigger: keyboard ? "keyboard" : "pointer", onPadding, target: block?.target.kind === "image" ? block.target : target,
@@ -488,7 +515,7 @@ export class TableGrid {
       },
     }
     const checked = area ? cellStyles(cellText(this.text({ row: area.top, col: area.left })))
-      : editor && !block ? selectionStyles(editor.state)
+      : editor && textSelection && !block ? selectionStyles(editor.state, textSelection)
       : undefined
     this.closeMenu = showMenu(event, context, this.options, keyboard, block?.items, checked) ?? undefined
   }
@@ -594,6 +621,7 @@ export class TableGrid {
     }
     if (alt || mod) return false
     if (key === "Enter" && shift && editor) {
+      if (editor.state.readOnly) return true
       editor.dispatch(editor.state.replaceSelection("\n"), { userEvent: "input.type", scrollIntoView: true })
       return true
     }

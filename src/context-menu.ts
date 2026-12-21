@@ -65,24 +65,42 @@ function defaults(ctx: EditorContext, insert: EditorInsertCommands = {}) {
 /** Optional document context menu. Nested editors own their own menus. */
 export function editorMenu(options: EditorMenuOptions = {}): Extension {
   return [menuTheme, ViewPlugin.fromClass(class {
-    constructor(readonly view: EditorView) {}
+    constructor(readonly view: EditorView) {
+      // Folding widgets own pointer events, including CodeMirror's
+      // placeholder. They don't reach the editor's DOM event handlers.
+      view.contentDOM.addEventListener("contextmenu", this.foldMenu)
+    }
 
-    update(update: ViewUpdate) { if (update.docChanged) this.destroy() }
-    destroy() { closePopup(this.view) }
+    private foldMenu = (event: MouseEvent) => {
+      const target = event.target as Element
+      if (target.closest(".cm-editor") === this.view.dom && target.closest(".cm-lp-fold, .cm-lp-ellipsis"))
+        this.show(event, false, true)
+    }
 
-    show(event: MouseEvent, keyboard: boolean) {
+    update(update: ViewUpdate) { if (update.docChanged) closePopup(this.view) }
+    destroy() {
+      this.view.contentDOM.removeEventListener("contextmenu", this.foldMenu)
+      closePopup(this.view)
+    }
+
+    show(event: MouseEvent, keyboard: boolean, fold = false) {
       const { view } = this
       if (event.defaultPrevented || view.state.readOnly || view.composing) return false
       const block = blockMenu(view, keyboard ? undefined : event.target as Element)
       if (!block && !keyboard && (event.target as Element).closest("table")) return false
       let text: TextMenuTarget | null = null
-      if (!block && keyboard) text = textTarget(view.state, view.state.selection.main.head)
+      if (fold) {
+        // The arrow may sit outside the editor's text and must not
+        // displace the caret, even when another input has focus.
+        if ((event.target as Element).closest(".cm-lp-ellipsis")) view.focus()
+      } else if (!block && keyboard) text = textTarget(view.state, view.state.selection.main.head)
       else if (!block) {
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
         if (pos == null) return false
         text = textTarget(view.state, pos)
         if (!view.state.selection.ranges.some(r => r.from <= pos && pos <= r.to))
           view.dispatch({ selection: { anchor: pos }, userEvent: "select" })
+        view.focus()
       }
       const { doc, selection } = view.state
       const { from, to } = selection.main

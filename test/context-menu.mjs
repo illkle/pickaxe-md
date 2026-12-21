@@ -8,6 +8,7 @@ test("Document context menu in Chrome", async t => {
     stdin: { resolveDir: process.cwd(), contents: `
       import { EditorView } from "@codemirror/view"
       import { EditorSelection, EditorState } from "@codemirror/state"
+      import { folding } from "pickaxe-md/folding"
       import { core, setPreviewMode } from "pickaxe-md/core"
       import { createTables, insertTable } from "pickaxe-md/tables"
       import { footnotes, insertFootnote } from "pickaxe-md/footnotes"
@@ -46,7 +47,7 @@ test("Document context menu in Chrome", async t => {
         const image = images(()=>"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="blue"/></svg>'))
         window.view = new EditorView({ parent: document.body, doc,
           extensions:[core({features:[tables,footnotes,image, internalLinks({open:ref=>events.push(ref.path)})],
-            onOpenLink:url=>events.push(url)}),callouts,kind==="html"?htmlBlocks(()=>true):[],
+            onOpenLink:url=>events.push(url)}),callouts,kind==="fold"?folding:[],kind==="html"?htmlBlocks(()=>true):[],
             editorMenu({...options, insert:kind==="bare"?undefined:insert}),EditorState.readOnly.of(kind==="locked")] })
         view.focus()
       }
@@ -521,6 +522,64 @@ test("Document context menu in Chrome", async t => {
     await item("heading2").click()
     assert.deepEqual(await read(), ["## one word end", [5, 5]])
     assert.equal(await menu.count(), 0)
+  })
+
+  await t.test("pointer menus keep the caret active for typing, Escape and submenu keys", async () => {
+    await mount("one word end")
+    await select([8,4])
+    await right(6)
+    assert.ok(await page.evaluate(() => view.hasFocus))
+    await key.press("ArrowDown")
+    await key.press("ArrowDown")
+    await key.press("ArrowDown")
+    await key.press("ArrowRight")
+    for (const id of ["format","bold"]) assert.equal(await item(id).getAttribute("data-current"), "")
+    await key.press("Enter")
+    assert.deepEqual(await read(), ["one **word** end", [10,6]])
+    assert.ok(await run("undo"))
+    await right(6)
+    await item("format").hover()
+    await item("bold").hover()
+    assert.ok(await page.evaluate(() => view.hasFocus))
+    await key.type("z")
+    assert.deepEqual(await read(), ["one z end", [5,5]])
+    assert.equal(await menu.count(), 0)
+    assert.ok(await run("undo"))
+    await right(6)
+    await key.press("Escape")
+    assert.deepEqual(await read(), ["one word end", [4,4]])
+    await right(6)
+    await key.press("Shift+ArrowLeft")
+    assert.deepEqual(await read(), ["one word end", [6,5]])
+    await key.press("Escape")
+  })
+
+  await t.test("right clicks on folding controls preserve source offsets and focus", async () => {
+    const doc = "intro\n\n# Section\nbody\n# Next"
+    await mount(doc,"fold")
+    const arrow = page.locator(".cm-lp-fold").first(), dots = page.locator(".cm-lp-ellipsis")
+    await select([4,1])
+    await arrow.click({button:"right"})
+    assert.equal(await item("link").count(), 1)
+    assert.deepEqual(await read(), [doc,[4,1]])
+    await key.press("Escape")
+    await arrow.click()
+    await dots.click({button:"right"})
+    assert.equal(await item("link").count(), 1)
+    assert.deepEqual(await read(), [doc,[1,1]])
+    await key.press("Escape")
+    await page.evaluate(() => document.body.appendChild(document.createElement("input")).focus())
+    await arrow.click({button:"right"})
+    assert.equal(await item("link").count(), 1)
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), "INPUT")
+    await key.press("Escape")
+    assert.equal(await menu.count(), 0)
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), "INPUT")
+    await dots.click({button:"right"})
+    assert.ok(await page.evaluate(() => view.hasFocus))
+    assert.equal(await dots.count(), 1)
+    await key.press("Escape")
+    await page.locator("body > input").evaluate(el=>el.remove())
   })
 
   await t.test("keyboard focus returns to the editor and optional inserts are independent", async () => {

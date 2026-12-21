@@ -1,7 +1,7 @@
 import { parser } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
-import { EditorSelection, Prec, Text } from "@codemirror/state"
+import { Compartment, EditorSelection, Prec, Text } from "@codemirror/state"
 import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, selectDocEnd, selectDocStart,
   selectPageDown, selectPageUp } from "@codemirror/commands"
 import { inlineEditor, inlineHTML, parentEditor, type InlineHTML } from "./inline-editor.js"
@@ -263,6 +263,8 @@ export function place(editor: EditorView, placement: Placement) {
   editor.focus()
 }
 
+export const selectionLock = new Compartment()
+
 export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, text: string, measure: boolean,
   onKey: (event: KeyboardEvent, view: EditorView) => boolean, onUpdate: (update: ViewUpdate) => void) {
   if (measure) {
@@ -288,6 +290,7 @@ export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, t
   const editor = new EditorView({
     parent: cell, doc: text,
     extensions: [
+      selectionLock.of([]),
       Prec.highest(EditorView.domEventHandlers({ keydown: onKey })),
       Prec.highest(keymap.of([
         { key: "PageUp", run: outer(cursorPageUp), shift: outer(selectPageUp) },

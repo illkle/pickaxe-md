@@ -68,6 +68,7 @@ test("Table interactions in Chrome", async t => {
       window.mode = value => view.dispatch({effects:setPreviewMode.of(value)})
       window.undo = () => undo(view)
       window.redo = () => redo(view)
+      window.cellLocked = () => !!EditorView.findFromDOM(document.querySelector(".cm-lp-cell-editor"))?.state.readOnly
       window.cell = () => {
         const node = document.querySelector(".cm-lp-cell-editor")
         if (!node) return null
@@ -337,6 +338,32 @@ test("Table interactions in Chrome", async t => {
     }
   })
 
+  await t.test("a pointer menu keeps input in the active cell or on the table that opened it", async () => {
+    await mount()
+    await cell(1,1).click(right)
+    await press("Escape x")
+    assert.equal(await current(), null)
+    assert.equal(await read(), original)
+    await cell(0,0).click()
+    await press("End Shift+Home")
+    await cell(0,0).locator(".cm-line").click(right)
+    assert.deepEqual(await current(), [0,0,"Name",4,0,true])
+    await press("ArrowDown ArrowDown ArrowDown ArrowRight")
+    assert.equal(await action("bold").getAttribute("data-current"), "")
+    await press("x")
+    assert.equal(await read(), original.replace("Name","x"))
+    assert.equal(await get('[role="menu"]').count(), 0)
+    await checkUndo()
+    await mount()
+    await cell(1,1).click()
+    await press("Home")
+    await cell(2,2).click(right)
+    await press("Escape a Backspace")
+    assert.equal(await read(), original)
+    await press("Tab")
+    assert.deepEqual(await current(), [1,1,"2",0,0,true])
+  })
+
   await t.test("keyboard submenus, Escape restores the cell editor, outside press and teardown", async () => {
     await mount()
     await cell(1,1).click()
@@ -512,7 +539,7 @@ test("Table interactions in Chrome", async t => {
     assert.equal((await read()).match(/\*\*/g).length, 10)
   })
 
-  await t.test("right-click picks a text offset but preserves an existing selection and distinguishes padding", async () => {
+  await t.test("right-click keeps a range inside it, picks a new offset outside and distinguishes padding", async () => {
     await mount("render")
     const field = cell(0,0)
     await field.click()
@@ -522,8 +549,10 @@ test("Table interactions in Chrome", async t => {
     assert.deepEqual(await page.evaluate(() => [context.trigger, context.onPadding, context.textSelection.head]),
       ["pointer",false,2])
     await press("Home Shift+ArrowRight Shift+ArrowRight")
-    await page.mouse.click(box.x + 48, box.y + 10, right)
+    await page.mouse.click(box.x + 17, box.y + 10, right)
     assert.deepEqual(await page.evaluate(() => [context.textSelection.anchor,context.textSelection.head]), [0,2])
+    await page.mouse.click(box.x + 48, box.y + 10, right)
+    assert.deepEqual(await page.evaluate(() => [context.textSelection.anchor,context.textSelection.head]), [3,3])
     await page.mouse.click(box.x + 3, box.y + 10, right)
     assert.deepEqual(await page.evaluate(() => [context.onPadding,events.at(-1).at(-1).includes("row")]), [true,false])
     await press("Shift+F10")
@@ -1087,9 +1116,14 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await count(), 0)
     assert.deepEqual(await current(), [1,1,"2",1,1,true])
     assert.equal(await read(), original)
-    await press("Shift+ArrowRight Shift+ArrowDown a")
-    assert.equal(await read(), original.replace("| 2 |", "| 2a |"))
+    await press("Shift+ArrowRight Shift+ArrowDown")
+    await page.waitForFunction(() => cellLocked())
+    await press("a Shift+Enter b")
+    assert.equal(await read(), original)
     assert.equal(await count(), 4)
+    await press("ArrowLeft a")
+    assert.equal(await read(), original.replace("| 2 |", "| a2 |"))
+    assert.equal(await count(), 0)
     await checkUndo()
   })
 
@@ -1338,13 +1372,16 @@ test("Table interactions in Chrome", async t => {
     await checkUndo()
   })
 
-  await t.test("a drag activates its starting cell and a text paste keeps the rectangle", async () => {
+  await t.test("a drag keeps the active cell while plain paste leaves a settled rectangle untouched", async () => {
     await mount()
     await drag(cell(1,1), cell(2,2))
     assert.equal(await count(), 4)
     assert.deepEqual(await current(), [1,1,"2",0,1,true])
+    await page.waitForFunction(() => cellLocked())
     await page.evaluate(() => clip("paste", { "text/plain": "a\tb\nc\td" }))
-    assert.equal(await read(), original.replace("| 2 |", "| a\tb<br>c\td |"))
+    assert.equal(await read(), original)
+    await page.evaluate(() => clip("paste", { "obsidian/table":JSON.stringify({rows:[["a","b"],["c","d"]],alignment:[null,null]}) }))
+    assert.match(await read(), /\| a \| b \|\n\| A \| c \| d \|/)
     assert.equal(await count(), 4)
     await checkUndo()
     await mount()

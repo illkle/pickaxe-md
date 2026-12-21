@@ -46,8 +46,11 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
   const doc = trigger.ownerDocument, win = doc.defaultView!
   const controller = new win.AbortController()
   const listen = { capture: true, signal: controller.signal }
-  const panels: HTMLElement[] = []
-  const keepCaret = kind === "picker" && !keyboard
+  const panels: HTMLDivElement[] = []
+  // Menus opened with the pointer leave the note or cell focused.
+  // Keyboard activation uses real focus for accessible menu navigation.
+  const keepCaret = !keyboard
+  let active: HTMLDivElement
   function trim(from: number) {
     for (const el of panels.splice(from)) el.remove()
   }
@@ -75,9 +78,17 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
   win.addEventListener("resize", () => close(), listen)
   win.addEventListener("blur", () => close(), { signal: controller.signal })
 
+  if (keepCaret) win.addEventListener("keydown", event => {
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if (event.key !== "Escape" && !view.dom.contains(view.root.activeElement)) return
+    active.onkeydown?.(event)
+  }, listen)
+
   function panel(entries: readonly MenuItem[], x: number, y: number, parent?: HTMLButtonElement) {
     const menu = doc.createElement("div")
     const depth = panels.push(menu) - 1
+    if (!parent) active = menu
+    if (keepCaret) menu.onmousedown = e => e.preventDefault()
     menu.className = "cm-lp-menu cm-lp-" + kind + "-menu"
     if (kind !== "picker") menu.classList.add("cm-lp-command-menu")
     menu.setAttribute("role", "menu")
@@ -90,6 +101,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     const buttons: HTMLButtonElement[] = []
     let choice: HTMLButtonElement | undefined
     function choose(button: HTMLButtonElement) {
+      active = menu
       choice?.removeAttribute("data-current")
       choice = button
       button.setAttribute("data-current", "")
@@ -97,8 +109,9 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     function focus(index: number) {
       const enabled = buttons.filter(b => !b.disabled)
       const next = enabled[(index + enabled.length) % enabled.length]
-      const target = next ?? menu
-      target.focus({ preventScroll: true })
+      if (keepCaret) {
+        if (next) choose(next)
+      } else (next ?? menu).focus({ preventScroll: true })
       next?.scrollIntoView({ block: "nearest" })
     }
     function submenu(button: HTMLButtonElement, item: MenuItem, enter: boolean) {
@@ -142,9 +155,10 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       // Opening the menu under a stationary mouse can fire pointerenter.
       // Only a real move should override the keyboard's focused choice.
       button.onpointermove = () => {
-        if (button.matches(":focus") && (!item.children?.length || button.getAttribute("aria-expanded") === "true")) return
-        if (keepCaret) { choose(button); return }
-        if (!button.disabled) button.focus({ preventScroll: true })
+        const current = keepCaret ? choice === button && active === menu : button.matches(":focus")
+        if (current && (!item.children?.length || button.getAttribute("aria-expanded") === "true")) return
+        if (keepCaret) choose(button)
+        else if (!button.disabled) button.focus({ preventScroll: true })
         submenu(button, item, false)
       }
       button.onclick = event => {
@@ -154,38 +168,27 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       buttons.push(button)
       menu.append(button)
     }
-    // A pointer-opened swatch keeps the insertion point focused. Only
-    // navigation within the palette is intercepted. Typing remains a
-    // normal editor action, including in an embedded cell editor.
-    if (keepCaret) {
-      menu.onmousedown = e => e.preventDefault()
-      view.dom.addEventListener("keydown", e => {
-        if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !view.hasFocus) return
-        if (e.key === "Escape") close(true)
-        else if (e.key === "Enter") choice?.click()
-        else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-          const index = choice ? buttons.indexOf(choice) : e.key === "ArrowUp" ? 0 : -1
-          choose(buttons[(index + buttons.length + (e.key === "ArrowUp" ? -1 : 1)) % buttons.length])
-          choice?.scrollIntoView({ block: "nearest" })
-        } else if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
-        e.preventDefault()
-        e.stopPropagation()
-      }, listen)
-    }
     menu.onkeydown = e => {
-      const current = e.target as HTMLButtonElement
-      const index = buttons.filter(b => !b.disabled).indexOf(current)
-      if (e.key === "ArrowRight" && current.hasAttribute("aria-haspopup")) current.click()
+      const current = keepCaret ? choice : e.target as HTMLButtonElement
+      const index = current ? buttons.filter(b => !b.disabled).indexOf(current) : -1
+      if (e.key === "ArrowRight" && current?.hasAttribute("aria-haspopup")) current.click()
       else if ((e.key === "ArrowLeft" || e.key === "Escape") && parent) {
         trim(depth)
         parent.setAttribute("aria-expanded", "false")
-        parent.focus({ preventScroll: true })
-      } else if (e.key === "Escape" || e.key === "Tab") close(true)
-      else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+        if (keepCaret) active = panels[depth - 1]
+        else parent.focus({ preventScroll: true })
+      } else if (e.key === "Escape" || (keyboard && e.key === "Tab")) close(keyboard)
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp" || (keyboard && (e.key === "Home" || e.key === "End"))) {
         trim(depth + 1)
-        if (current.hasAttribute("aria-expanded")) current.setAttribute("aria-expanded", "false")
+        if (current?.hasAttribute("aria-expanded")) current.setAttribute("aria-expanded", "false")
         focus(e.key === "Home" ? 0 : e.key === "End" ? -1 : e.key === "ArrowUp" ? Math.max(index, 0) - 1 : index + 1)
-      } else return
+      } else if (keepCaret && e.key === "Enter") {
+        if (current?.hasAttribute("aria-haspopup")) close()
+        else current?.click()
+      } else if (!keepCaret || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return
+      // An Escape in a pointer menu also simplifies the active editor
+      // selection. Text input, Tab and modified keys belong to that editor.
+      if (keepCaret && kind !== "picker" && e.key === "Escape") return
       e.preventDefault()
       e.stopPropagation()
     }
@@ -203,7 +206,6 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
   const rect = keyboard && kind === "picker" ? trigger.getBoundingClientRect() : null
   const root = panel(items, rect?.left ?? event.clientX, rect?.bottom ?? event.clientY)
   if (keyboard) root.focus(0)
-  else if (!keepCaret) panels[0].focus({ preventScroll: true })
   return close
 }
 

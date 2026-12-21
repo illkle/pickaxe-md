@@ -10,7 +10,7 @@ import { previewMode, setPreviewMode } from "./index.js"
 import { tableModel } from "./table-model.js"
 import { TableGrid, grids, visibleGrids } from "./table-grid.js"
 import type { TableOptions } from "./table-menu.js"
-import { menuTheme } from "./menu.js"
+import { closePopup, menuTheme } from "./menu.js"
 import { inlineEditor, inlineHTML, inlineImage, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { cellTheme } from "./table-cell.js"
 
@@ -74,6 +74,7 @@ const restoredBoundary = Annotation.define<boolean>()
 // Focus the nested editor after CM finishes applying the parent update.
 const follow = (display: ReturnType<typeof previewBlocks>) => EditorView.updateListener.of(update => {
   const { view, state, startState } = update
+  if (update.docChanged) closePopup(view)
   if (!update.selectionSet && !update.focusChanged && !update.transactions.some(tr => tr.effects.some(e => e.is(setPreviewMode)))) return
   if (!view.hasFocus || state.readOnly || view.composing || previewMode(state) !== "live" ||
       state.selection.ranges.length !== 1 || update.transactions.some(tr => tr.annotation(restoredBoundary))) return
