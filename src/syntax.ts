@@ -101,11 +101,17 @@ const syntax: MarkdownConfig = {
         if (earlier >= 0 && !/\s/.test(text[earlier + size])) return -1
       }
       const rest = text.slice(end)
-      if (size === 3 && rest.endsWith(char) && !rest.endsWith(mark)) {
-        const split = rest.endsWith(char + char) ? 1 : 2
-        const nested = cx.parser.parseInline(text.slice(start + split), pos + split)
-        return cx.addElement(cx.elt(split === 1 ? "OpenItalic" : "OpenStrong", pos, cx.end,
-          [cx.elt("OpenMark", pos, pos + split), ...nested]))
+      if (size === 3 && next < 0) {
+        // "***a** b" leaves just the outer italic span open. As soon
+        // as a second closing run appears, Lezer can match both spans.
+        const close = text.indexOf(char, end)
+        if (close > end && !/[\s\\]/.test(text[close - 1])) {
+          const split = text[close + 1] === char ? 1 : 2
+          if (text.indexOf(char.repeat(split), close + 3 - split) >= 0) return -1
+          const nested = cx.parser.parseInline(text.slice(start + split), pos + split)
+          return cx.addElement(cx.elt(split === 1 ? "OpenItalic" : "OpenStrong", pos, cx.end,
+            [cx.elt("OpenMark", pos, pos + split), ...nested]))
+        }
       }
       if (rest.includes("</") || /[*_~=]/.test(text.slice(0, start)) && /[*_~=]/.test(rest)) return -1
       const kind = !emph ? char === "=" ? "OpenHighlight" : "OpenStrike" :

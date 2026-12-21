@@ -1,4 +1,4 @@
-import { selectionStyles } from "./menu-format.js"
+import { selectionStyles } from "./format-state.js"
 import type { EditorSelection, Extension } from "@codemirror/state"
 import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from "@codemirror/view"
 import { blockMenu, imageLabels, isImageCommand, runImageCommand, type BlockMenuTarget } from "./block-menu.js"

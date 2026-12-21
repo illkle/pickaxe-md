@@ -4,6 +4,7 @@ import type { DecorationSet } from "@codemirror/view"
 import { literalRanges } from "./index.js"
 import type { Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
+import { literalInline } from "./inline-literals.js"
 
 const styles: Record<string, string> = {
   StrongEmphasis: "bold", OpenStrong: "bold", Emphasis: "italic", OpenItalic: "italic",
@@ -11,13 +12,13 @@ const styles: Record<string, string> = {
   InlineComment: "comment", BlockComment: "comment", OpenBoth: "bold", Highlight: "highlight", OpenHighlight: "highlight",
 }
 
-export function selectionStyles(state: EditorState) {
-  return menuStyles(syntaxTree(state), state.doc, state.selection.main, state.facet(literalRanges))
+export function selectionStyles(state: EditorState, range = state.selection.main) {
+  return formatState(syntaxTree(state), state.doc, range, state.facet(literalRanges))
 }
 
 // Commands use the styles shared by all selected text. A caret reports
 // the token immediately to its left. Delimiters themselves have no style.
-export function menuStyles(tree: Tree, doc: Text, range: SelectionRange, literals: readonly DecorationSet[] = []) {
+export function formatState(tree: Tree, doc: Text, range: SelectionRange, literals: readonly DecorationSet[] = []) {
   const first = doc.lineAt(range.from), last = doc.lineAt(range.to)
   const headings = new Map<number, number>()
   let color = "Default"
@@ -34,7 +35,8 @@ export function menuStyles(tree: Tree, doc: Text, range: SelectionRange, literal
       span(doc.lineAt(from).from, to, "code")
       return false
     }
-    if (name === "LinkMark" || name === "Hashtag") span(from, name === "LinkMark" ? to : from + 1, "marker")
+    if (name === "LinkMark" || name === "Hashtag" && !literalInline(node))
+      span(from, name === "LinkMark" ? to : from + 1, "marker")
     const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name)
     if (heading) {
       const row = doc.lineAt(from)
@@ -49,14 +51,7 @@ export function menuStyles(tree: Tree, doc: Text, range: SelectionRange, literal
       }
     }
     const style = styles[name]
-    if (!style) return
-    // An alternative spelling nested in the same emphasis style stays
-    // literal, so its punctuation still has the surrounding style.
-    if (style === "bold" || style === "italic") {
-      for (let parent = node.parent; parent; parent = parent.parent) {
-        if (styles[parent.name] === style || parent.name === "OpenBoth") return
-      }
-    }
+    if (!style || literalInline(node)) return
     const comment = style === "comment"
     let start = comment ? from + 2 : node.firstChild!.to
     const end = comment ? to - (to >= from + 4 && doc.sliceString(to - 2, to) === "%%" ? 2 : 0)
@@ -76,7 +71,7 @@ export function menuStyles(tree: Tree, doc: Text, range: SelectionRange, literal
   let uniform: Set<string> | undefined, heading: number | undefined, next = 0
   for (let i = first.number; i <= last.number; i++) {
     const row = doc.line(i)
-    if (first.number !== last.number && !row.text.trim()) continue
+    if ((first.number !== last.number || range.empty) && !row.text.trim()) continue
     const level = headings.get(i) ?? 0
     heading = heading == null || heading === level ? level : -1
     if (uniform?.size === 0) continue

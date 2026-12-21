@@ -111,6 +111,8 @@ A further comparison covered 392 pointer drags across rendered and editable span
 
 In 26 callout menu cases, the resulting Markdown and selection matched 24 times. The other two cases preserve the optional metadata after the type (for example, `[!info|blue]`) when choosing a different type. The reference discarded it.
 
+Formatting checks used 63,676 commands on synthetic text, including partial delimiters, nested styles and fenced code. Markdown and both selection endpoints matched in 62,826 cases. All 12,386 highlight commands matched, including splits at spaces and changes between colors. Remaining differences include ambiguous adjacent comments, overlapping emphasis and unfinished multiline code. The library keeps selections inside the document and avoids deleting delimiters in a neighboring comment.
+
 For rectangular selections and modifier clicks, 396 gestures matched every selection range, main index and the result of Escape. Left-button drags hold the pre-drag layout. A middle-button drag reveals markup as the pointer moves.
 
 For headings, all 10,037 key steps matched across the six levels, including titles with bold, code, tags and trailing hashes. An additional 7,306 steps matched on titles with unusual spacing and mixed inline markup.

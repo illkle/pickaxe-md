@@ -2,6 +2,7 @@ import { Decoration, EditorView } from "@codemirror/view"
 import { previewSelection, type PreviewFeature } from "./index.js"
 import { conceal, measuringInline, touchesInline } from "./markers.js"
 import { highlightColor } from "./colors.js"
+import { literalInline } from "./inline-literals.js"
 
 const hidden = Decoration.replace({ previewPrefix: true })
 const shown = Decoration.mark({ class: "cm-lp-mark" })
@@ -36,13 +37,7 @@ export const inline: PreviewFeature = {
     const style = styles.get(ref.name)
     if (!style) return
     const node = ref.node
-    // Emphasis cannot start a second run of the same style just by
-    // switching delimiter characters, e.g. *one _two_ three*.
-    if (style === "em" || style === "strong") {
-      for (let p = node.parent; p; p = p.parent) {
-        if (styles.get(p.name) === style || p.name === "OpenBoth") return
-      }
-    }
+    if (literalInline(node)) return
     const open = node.firstChild, close = node.lastChild
     if (!open || !close) return
     const end = open.name === "OpenMark" ? node.to : close.from

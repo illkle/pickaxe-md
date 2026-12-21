@@ -1,6 +1,6 @@
 import { isolateHistory, redo, undo } from "@codemirror/commands"
 import { EditorSelection, Text, Transaction, type SelectionRange } from "@codemirror/state"
-import { selectionStyles } from "./menu-format.js"
+import { selectionStyles } from "./format-state.js"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { blockMenu, isImageCommand, runImageCommand } from "./block-menu.js"

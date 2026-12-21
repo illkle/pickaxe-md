@@ -1,6 +1,7 @@
 import { Decoration, EditorView } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { highlightColor } from "./colors.js"
+import { literalInline } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
 
 const styles: Record<string, string> = {
@@ -33,7 +34,7 @@ export const sourceText: PreviewFeature = {
       if (row.text.slice(0, from - row.from).includes(">")) return
     }
     const style = styles[name]
-    if (style) ranges.push(Decoration.mark({ class: "cm-lp-" + style }).range(from, to))
+    if (style && !literalInline(node.node)) ranges.push(Decoration.mark({ class: "cm-lp-" + style }).range(from, to))
     if (name === "ListMark") {
       const row = state.doc.lineAt(from)
       ranges.push(Decoration.line({ class: "cm-lp-raw-item cm-lp-hanging" }).range(row.from))

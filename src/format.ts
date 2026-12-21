@@ -1,8 +1,10 @@
 import { syntaxTree } from "@codemirror/language"
-import { EditorSelection, type ChangeSet, type EditorState, type SelectionRange } from "@codemirror/state"
+import { EditorSelection, type ChangeSet, type EditorState, type SelectionRange, type Text } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
-import { clearFormatting, contentStart, lineContent, toggleComments, toggleHighlights } from "./format-ranges.js"
+import { selectionStyles } from "./format-state.js"
+import { literalInline } from "./inline-literals.js"
+import { clearFormatting, lineContent, toggleComments, toggleHighlights } from "./format-ranges.js"
 import { highlightColor, palette } from "./colors.js"
 
 export const formatLabels = {
@@ -44,7 +46,7 @@ export function stripFormatting(node: SyntaxNode, text: string, command: FormatC
   let result = "", start = 0, whole = false
   const visit = (n: SyntaxNode) => {
     const mark = marks[n.name]
-    const strip = mark && (!match || match === mark)
+    const strip = mark && (!match || match === mark) && !literalInline(n)
     let size = mark?.length
     if (strip) {
       if (mark === "`") size = n.firstChild!.to - n.firstChild!.from
@@ -86,9 +88,9 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
     const open = node.name.startsWith("Open")
     const delim = open ? ({ OpenItalic: "*", OpenStrong: "**", OpenBoth: mark === "*" ? "*" : "**", OpenStrike: "~~",
       OpenHighlight: "==", OpenCode: "`" } as Record<string, string>)[node.name] : marks[node.name]
-    if (!delim || (mark && delim !== mark)) return
-    const width = delim === "`" ? node.node.firstChild!.to - node.from : delim.length
-    let a = node.from, b = node.to, size = width
+    if (!delim || (mark && delim !== mark) || literalInline(node.node)) return
+    const width = delim.length
+    let a = node.from, b = node.to, size = delim === "`" ? node.node.firstChild!.to - node.from : width
     if (delim === "*" || delim === "**") {
       // A triple run has one visible boundary for both emphasis commands.
       const parent = node.node.parent, inner = node.node.getChild("StrongEmphasis")
@@ -120,21 +122,33 @@ export function formatInline(view: EditorView, command: FormatCommand) {
   if (command.startsWith("highlight")) return toggleHighlights(view, command === "highlight" ? undefined : colorPrefix(command))
   const mark = marker(command)
   const edits = new Map<string, { from: number, to: number, insert: string }>()
+  const partial = new Set<number>()
+  let after: Text | undefined
   function add(from: number, to: number, insert = "") {
+    if (!insert && to === from + 2) partial.add(from + 1)
     edits.set(from + "/" + to + "/" + insert, { from, to, insert })
   }
-  function remove(span: Span) {
-    add(span.from, mark && span.start - span.from === 3 ? span.from + span.width : span.start)
-    if (!span.open) add(span.end, mark && span.to - span.end === 3 ? span.end + span.width : span.to)
+  function remove(span: Span, from = span.from, to = span.to) {
+    if (span.from <= to && span.start >= from) add(span.from, span.from + span.width)
+    if (!span.open && span.end <= to && span.to >= from) add(span.end, span.end + span.width)
   }
   // A single command has one direction. For mixed selections the first
   // range determines whether to apply or remove this style.
-  let removeOnly: boolean | undefined
+  const removeOnly = selectionStyles(state, state.selection.ranges[0]).has(command)
   const plan = (range: SelectionRange) => {
     const { from, to } = trim(state, range.from, range.to)
     const cursor = (pos: number) => (changes: ChangeSet) => EditorSelection.cursor(changes.mapPos(pos, -1))
     const mapped = (a: number, b: number) => (changes: ChangeSet) => {
-      const start = changes.mapPos(a, 1), end = changes.mapPos(b, -1)
+      // A boundary inside a double marker still has one column within
+      // the token. Preserve it when possible without leaving the document
+      // or splitting a surrogate pair in the resulting text.
+      const offset = (at: number, side: -1 | 1) => {
+        const pos = changes.mapPos(at, side)
+        if (!partial.has(at) || pos === changes.newLength) return pos
+        const pair = (after ??= changes.apply(state.doc)).sliceString(pos, pos + 2)
+        return /^[\ud800-\udbff][\udc00-\udfff]/.test(pair) ? pos : pos + 1
+      }
+      const start = offset(a, 1), end = offset(b, -1)
       return range.head < range.anchor ? EditorSelection.range(end, start) : EditorSelection.range(start, end)
     }
     if (command === "code" && state.doc.lineAt(from).to >= to) {
@@ -143,19 +157,17 @@ export function formatInline(view: EditorView, command: FormatCommand) {
       if (node.name === "CodeBlock" || node.parent?.name === "CodeBlock") return range.empty ? cursor(from) : mapped(from, to)
     }
     const matches = spans(state, from, to, mark)
-    const content = contentStart(state, from, to)
-    const enclosing = matches.find(n => n.from <= content && n.to >= to)
-    if (range.empty && enclosing && from === enclosing.end && !enclosing.open)
-      return cursor(enclosing.end + enclosing.width)
-    const insideMark = range.empty && from > 0 && /[*_]/.test(state.doc.sliceString(from - 1, from)) &&
-      state.doc.sliceString(from - 1, from) !== state.doc.sliceString(from, from + 1)
-    const formatted = !!enclosing && !insideMark && (range.empty
-      ? from > enclosing.start && (from < enclosing.end || enclosing.open) && !state.doc.sliceString(from, from + mark.length).startsWith(mark)
-      : from < enclosing.end && to > enclosing.start)
-    removeOnly ??= formatted
-    if (removeOnly || formatted) {
-      if (removeOnly && formatted) remove(enclosing)
-      return range.empty ? cursor(from) : mapped(from, to)
+    if (removeOnly && !(command === "code" && !matches.length && state.doc.lineAt(from).to < to)) {
+      // Remove one layer in the run at the start of the selection. A
+      // matching closing delimiter at the caret is a request to exit it.
+      const enclosing = matches.find(n => n.from <= from && from < n.to) ??
+        matches.find(n => n.to === from)
+      const next = state.doc.sliceString(from, from + mark.length)
+      if (range.empty && (next === mark || mark.startsWith("*") && next === "_".repeat(mark.length)))
+        return cursor(from + mark.length)
+      if (enclosing) remove(enclosing)
+      else for (const n of matches) remove(n, from, to)
+      return range.empty ? cursor(from) : mapped(from, Math.min(to, enclosing?.to ?? to))
     }
     if (range.empty) {
       const word = state.wordAt(from)
@@ -168,7 +180,7 @@ export function formatInline(view: EditorView, command: FormatCommand) {
         // Markup outside the word remains editable, even when unfinished.
         const erase = (a: number, b: number) => {
           if (a > right || b < left) return
-          const end = b - a === 3 ? a + n.width : b
+          const end = a + n.width
           add(a, end)
           boundary = Math.min(boundary, a)
           if (end <= from) delta -= end - a
@@ -195,7 +207,11 @@ export function formatInline(view: EditorView, command: FormatCommand) {
       if (!part) continue
       let left = part.from, right = part.to
       for (const n of matches) {
-        if (n.from >= right || n.to <= left || n.from < line.from || n.to > line.to) continue
+        if (n.from > right || n.to < left || n.from < line.from || n.to > line.to) continue
+        if (n.from === right || n.to === left) {
+          remove(n, left, right)
+          continue
+        }
         remove(n)
         left = Math.min(left, n.from)
         right = Math.max(right, n.to)

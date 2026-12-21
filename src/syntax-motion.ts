@@ -3,6 +3,7 @@ import { EditorSelection, type EditorState } from "@codemirror/state"
 import { Direction, type Command, type KeyBinding } from "@codemirror/view"
 import type { Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
+import { literalInline } from "./inline-literals.js"
 
 // The syntax shortcut walks formatted runs, including punctuation, and
 // skips plain prose. Lezer also emits structural nodes for every paragraph.
@@ -32,6 +33,7 @@ function stops(state: EditorState) {
   tree.iterate({ enter(n) {
     const { name, from, to } = n
     if (from < prefixEnd && to <= prefixEnd) return false
+    if (literalInline(n.node)) return false
     if (span.test(name)) add(from, to)
     else if (/^(ATX|Setext)Heading\d$/.test(name)) {
       if (!name.startsWith("ATX") || !/^#+\t/.test(text(from, Math.min(to, from + 7)))) lines(from, to)

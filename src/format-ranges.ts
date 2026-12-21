@@ -1,17 +1,10 @@
 import { syntaxTree } from "@codemirror/language"
 import type { SyntaxNode } from "@lezer/common"
-import { EditorSelection, type EditorState, type Line, type SelectionRange } from "@codemirror/state"
+import { ChangeSet, EditorSelection, type EditorState, type Line, type SelectionRange } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
 import { highlightColor } from "./colors.js"
-
-// Ignore heading, quote and list markers when testing whether the
-// selection is already formatted. A task checkbox is part of the range.
-export function contentStart(state: EditorState, from: number, to: number) {
-  const end = Math.min(state.doc.lineAt(from).to, to)
-  const prefix = /^[ \t]*(?:(?:>[ \t]?)+(?:\[![^\]]+\][-+]?)?[ \t]*|#{1,6}[ \t]+|(?:[-+*]|\d+[.)])[ \t]+)?/.exec(
-    state.doc.sliceString(from, end))![0]
-  return from + prefix.length
-}
+import { literalInline } from "./inline-literals.js"
+import { selectionStyles } from "./format-state.js"
 
 export function lineContent(state: EditorState, line: Line, range: SelectionRange) {
   const prefix = /^(?:\s*>[ \t]?)*[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?|#{1,6}[ \t]+)?/.exec(line.text)![0]
@@ -20,7 +13,8 @@ export function lineContent(state: EditorState, line: Line, range: SelectionRang
   const end = Math.min(line.to, range.to)
   if (start >= end || /^#{1,6}\s.*\s#+\s*$/.test(line.text)) return
   for (let node: SyntaxNode | null = syntaxTree(state).resolve(start, 1); node; node = node.parent) {
-    if (node.name === "FencedCode" || node.name === "HeaderMark" && node.parent?.name.startsWith("Setext")) return
+    if (node.name === "FencedCode" && (range.from < line.from || range.to > line.to) ||
+        node.name === "HeaderMark" && node.parent?.name.startsWith("Setext")) return
   }
   const text = line.text.slice(start - line.from, end - line.from)
   const from = start + text.length - text.trimStart().length, to = start + text.trimEnd().length
@@ -38,7 +32,8 @@ export function clearFormatting(view: EditorView) {
       if (from <= range.to && to >= range.from && from < to) tokens.push({ from, to })
     }
     const slice = (a: number, b: number) => state.doc.sliceString(a, b)
-    syntaxTree(state).iterate({ from: Math.max(0, range.from - 4), to: range.to + 4, enter({ name, from, to, node }) {
+    syntaxTree(state).iterate({ from: state.doc.lineAt(range.from).from, to: range.to + 4, enter({ name, from, to, node }) {
+      if ((name === "OpenCode" || name === "InlineCode") && literalInline(node)) return false
       if (name === "InlineComment" || name === "BlockComment") {
         remove(from, from + 2)
         if (to >= from + 4 && slice(to - 2, to) === "%%") remove(to - 2, to)
@@ -56,24 +51,27 @@ export function clearFormatting(view: EditorView) {
         remove(from, from + 1)
         remove(to - 1, to)
       } else if (name === "Hashtag") {
-        remove(from, from + 1)
+        if (!literalInline(node)) remove(from, from + 1)
       } else if (name === "QuoteMark" || name === "HeaderMark" || name === "ListMark") {
         const line = state.doc.lineAt(from)
         const rest = line.text.slice(to - line.from)
         if (name === "ListMark" && !rest) return
         const space = /^[ \t]/.test(rest) ? 1 : 0
-        remove(from, to + space)
         const title = name === "QuoteMark" && /^\[![^\]]+\][-+]?[ \t]*/.exec(rest.slice(space))
-        if (title) remove(to + space, to + space + title[0].length)
+        remove(from, to + space + (title ? title[0].length : 0))
       } else if (name === "HighlightMark" || name === "OpenMark") {
         const color = node.parent?.from === from && slice(from, to) === "==" ? highlightColor(slice(to, to + 2)) : null
         remove(from, to + (color?.symbol?.length ?? 0))
-      } else if (name === "EmphasisMark" && node.parent?.name === "Emphasis" &&
-          node.parent.getChild("StrongEmphasis")?.from === node.parent.from + 1 &&
-          node.parent.getChild("StrongEmphasis")?.to === node.parent.to - 1) {
-        if (from === node.parent.from) remove(from, from + 3)
-        else remove(to - 3, to)
-      } else if (["LinkMark", "EmphasisMark", "StrikethroughMark", "CodeMark", "TaskMarker"].includes(name)) {
+      } else if (name === "EmphasisMark" && node.parent) {
+        if (literalInline(node.parent)) return
+        // A shared triple boundary is one token, even if the bold
+        // and italic spans end (or begin) at different positions.
+        const adjacent = from === node.parent.from ? node.nextSibling?.firstChild : node.prevSibling?.lastChild
+        if (adjacent?.name === "EmphasisMark" && (adjacent.from === to || adjacent.to === from) &&
+            adjacent.parent && !literalInline(adjacent.parent))
+          remove(Math.min(from, adjacent.from), Math.max(to, adjacent.to))
+        else remove(from, to)
+      } else if (["LinkMark", "StrikethroughMark", "CodeMark", "TaskMarker"].includes(name)) {
         remove(from, to)
       }
     } })
@@ -106,157 +104,154 @@ function pairs(state: EditorState, range: SelectionRange, comment: boolean) {
 
 export function toggleComments(view: EditorView) {
   const { state } = view
-  const changes = new Map<string, { from: number, to: number, insert: string }>()
+  const edits = new Map<string, { from: number, to: number, insert: string }>()
   const edit = (from: number, to: number, insert = "") =>
-    changes.set([from, to, insert].join("/"), { from, to, insert })
-  const regions = state.selection.ranges.map(range => {
-    const found = pairs(state, range, true)
-    const content = contentStart(state, range.from, range.to)
-    const enclosing = found.find(p => range.empty ? p.start < range.from && range.from <= p.end :
-      p.from <= content && p.to >= range.to && p.start < p.end)
-    return { found, range, enclosing }
-  })
-  const remove = regions.every(r => r.enclosing)
-  const ranges = regions.map(({ found, range, enclosing }) => {
-    if (enclosing) {
-      if (!remove) return range
-      edit(enclosing.from, enclosing.start)
-      if (enclosing.end < enclosing.to) edit(enclosing.end, enclosing.to)
-      return range
+    edits.set([from, to, insert].join("/"), { from, to, insert })
+  const commented = state.selection.ranges.map(r => selectionStyles(state, r).has("comment"))
+  const remove = commented.every(Boolean)
+  const targets = state.selection.ranges.map((range, index) => {
+    if (!remove && commented[index]) return { range, added: false }
+    // A caret wraps just its word. A drag into either end of an existing
+    // comment includes that whole comment, even across blank lines.
+    const selected = !remove && range.empty ? state.wordAt(range.from) ?? range : range
+    const found = pairs(state, selected, true)
+    let { from, to } = selected
+    const first = state.doc.lineAt(from).to > from ? found.find(p => p.from <= from && from < p.to) : undefined
+    if (remove) {
+      const current = first ?? (state.doc.lineAt(from).from < from ? found.find(p => p.from < from && p.to >= from) : undefined)
+      if (current) { from = current.from; to = current.to }
+    } else if (!range.empty) {
+      from = first?.from ?? from
+      if (state.doc.lineAt(to).from < to) to = found.find(p => p.from < to && p.to >= to)?.to ?? to
     }
-    const word = range.empty ? state.wordAt(range.head) : null
-    const from = word?.from ?? range.from, to = word?.to ?? range.to
-    let start = from, end = to, left = from, right = to
-    if (from === to) {
-      const bound = found.find(p => p.from <= from && from <= p.to)
-      if (bound) {
-        if (bound.start === bound.end && from === bound.start) return range
-        const pos = from <= bound.start ? bound.from : bound.to
-        edit(pos, pos, "%%")
-        return { cursor: pos, offset: pos === bound.from ? 2 : 0 }
+    for (const p of found) {
+      if (p.from <= to && p.start >= from) edit(p.from, p.start)
+      if (p.end < p.to && p.end <= to && p.to >= from) edit(p.end, p.to)
+    }
+    if (!remove) {
+      if (from === to) edit(from, from, "%%%%")
+      else {
+        edit(from, from, "%%")
+        edit(to, to, "%%")
       }
-      edit(from, from, "%%%%")
-      return { cursor: from, offset: 2 }
     }
-    for (const part of found) {
-      if (part.from > to || part.to < from) continue
-      if (part.start === part.end && part.from <= from && part.to >= to)
-        return { cursor: from, offset: 2 }
-      if (part.from <= from) {
-        start = -1
-        if (from < part.start) left = part.from
-      } else edit(part.from, part.start)
-      if (part.to >= to && part.to > part.end) {
-        end = -1
-        if (to > part.end) right = part.end
-      } else if (part.to > part.end && part.to > from) edit(part.end, part.to)
-    }
-    if (start >= 0) edit(start, start, "%%")
-    if (end >= 0) edit(end, end, "%%")
-    return range.head < range.anchor ? EditorSelection.range(right, left) : EditorSelection.range(left, right)
+    return { range: selected, added: !remove }
   })
-  const set = state.changes([...changes.values()].sort((a, b) => a.from - b.from || a.to - b.to))
-  const selection = EditorSelection.create(ranges.map(r => "cursor" in r
-    ? EditorSelection.cursor(set.mapPos(r.cursor, -1) + r.offset)
-    : r.map(set)), state.selection.mainIndex)
-  view.dispatch({ changes: set, selection, userEvent: "input.type.format", scrollIntoView: true })
+  const changes = state.changes([...edits.values()])
+  const selection = EditorSelection.create(targets.map(({ range, added }) => {
+    const mapped = range.map(changes)
+    return added && mapped.empty ? EditorSelection.cursor(Math.min(changes.newLength, mapped.head + 2)) : mapped
+  }), state.selection.mainIndex)
+  view.dispatch({ changes, selection, userEvent: "input.type.format", scrollIntoView: true })
   return true
 }
 
-// Changing the color affects the current highlight. A wider selection
-// merges matching highlights and splits spans of a different color at
-// the selection boundaries. Keep the original symbol when possible.
-export function toggleHighlights(view: EditorView, color?: string) {
-  const { state } = view
-  const changes = new Map<string, { from: number, to: number, insert: string }>()
-  const edit = (from: number, to: number, insert = "") =>
-    changes.set([from, to, insert].join("/"), { from, to, insert })
-  const symbol = (p: Pair) => state.doc.sliceString(p.from + 2, p.start)
-  const same = (value: string) => color == null || value === color || !!color &&
-    highlightColor(value).symbol === color
+type Interval = { from: number, to: number }
+type Highlight = Interval & { color: string }
 
-  const targets = state.selection.ranges.map(range => {
-    const found = pairs(state, range, false)
-    let word = range.empty ? state.wordAt(range.head) : null
-    if (range.empty && !found.length) {
-      // A still-open highlight is one active run through the end of the line.
-      const line = state.doc.lineAt(range.head)
-      const side = range.head === line.to ? -1 : 1
-      for (let node: SyntaxNode | null = syntaxTree(state).resolve(range.head, side); node; node = node.parent) {
-        if (node.name !== "OpenHighlight" && node.name !== "Highlight") continue
-        if (node.from < line.from) {
-          if (range.head > node.to - 2) {
-            const open = "==" + (color ?? "")
-            edit(node.to - 2, node.to - 2, open + "==")
-            return { cursor: node.to - 2, offset: open.length + range.head - (node.to - 2) }
-          }
-          break
-        }
-        word = EditorSelection.range(Math.max(node.from, line.from), Math.min(node.to, line.to))
+function highlightTarget(state: EditorState, range: SelectionRange, found: Pair[]): Interval[] {
+  const first = state.doc.lineAt(range.from)
+  if (range.empty) {
+    // At either edge of a visible pair, act on the pair, even when
+    // wordAt would choose the unformatted word on the other side.
+    if (found.length) return [found[0]]
+    const side = range.head === first.to || range.head > first.from && state.doc.sliceString(range.head - 1, range.head) === "=" ? -1 : 1
+    for (let node: SyntaxNode | null = syntaxTree(state).resolve(range.head, side); node; node = node.parent) {
+      if (node.name !== "OpenHighlight" && node.name !== "Highlight") continue
+      if (node.from < first.from) {
+        if (range.head > node.to - 2) return [{ from: node.to - 2, to: node.to - 2 }]
         break
       }
+      return [{ from: node.from, to: Math.min(node.to, first.to) }]
     }
-    if (range.empty && !word && !found.length) {
-      const open = "==" + (color ?? "")
-      edit(range.head, range.head, open + "==")
-      return { cursor: range.head, offset: open.length }
+    return [state.wordAt(range.head) ?? range]
+  }
+  const lines: Interval[] = []
+  const last = state.doc.lineAt(range.to).number
+  for (let n = first.number; n <= last; n++) {
+    const part = lineContent(state, state.doc.line(n), range)
+    if (part) lines.push(part)
+  }
+  return lines
+}
+
+// Preserve the pieces of the old color outside the new selection. Spaces
+// between different colors should be unstyled, not part of either run.
+function paintHighlights(state: EditorState, base: ChangeSet, old: Highlight[], paint: Highlight[]) {
+  const plain = base.apply(state.doc)
+  const runs = [...paint]
+  let index = 0
+  for (const { from, to, color } of old) {
+    let start = from
+    while (index < paint.length && paint[index].to <= from) index++
+    for (let i = index; i < paint.length && paint[i].from < to; i++) {
+      const next = paint[i]
+      let end = next.from
+      if (color !== next.color) while (end > start && /\s/.test(plain.sliceString(end - 1, end))) end--
+      if (start < end) runs.push({ from: start, to: end, color })
+      start = next.to
+      if (color !== next.color) while (start < to && /\s/.test(plain.sliceString(start, start + 1))) start++
     }
-    const selected = word ?? range
-    const first = state.doc.lineAt(selected.from), last = state.doc.lineAt(selected.to)
-    let target = range
-    for (let i = first.number; i <= last.number; i++) {
-      const line = state.doc.line(i)
-      const part = !range.empty ? lineContent(state, line, selected) : selected
-      if (!part) continue
-      const matches = found.filter(p => range.empty || p.to > part.from && p.from < part.to)
-      const current = matches.find(p => range.empty || p.from <= part.from && p.to >= part.to)
-      if (current && same(symbol(current))) {
-        edit(current.from, current.start)
-        edit(current.end, current.to)
-        continue
-      }
-      if (current && (range.empty || part.from <= current.start && part.to >= current.end)) {
-        const { from, start, end, to } = current
-        edit(from, start, "==" + color)
-        if (range.empty) target = EditorSelection.cursor(range.head <= start ? from : Math.min(range.head, end))
-        else {
-          const left = range.from < start ? Math.min(range.from, from) : range.from
-          const right = range.to > end && range.to <= to ? end : range.to
-          target = range.head < range.anchor ? EditorSelection.range(right, left) : EditorSelection.range(left, right)
-        }
-        continue
-      }
-      let left = part.from, right = part.to
-      const colors = new Set(matches.map(symbol))
-      const existing = colors.size === 1 ? symbol(matches[0]) : ""
-      const chosen = same(existing) ? existing : color ?? ""
-      let open = "==" + chosen, close = "=="
-      for (const p of matches) {
-        const old = symbol(p)
-        if (left > p.start && left <= p.end && !same(old)) open = "==" + open
-        else {
-          if (left >= p.from) left = p.start
-          edit(p.from, p.start)
-        }
-        if (right < p.end && right >= p.start && !same(old)) close += "==" + old
-        else {
-          if (right <= p.to) {
-            right = p.end
-            if (range.to >= p.end && range.to <= p.to && !range.empty) target = range.head < range.anchor ?
-              EditorSelection.range(right, range.from) : EditorSelection.range(range.from, right)
-          }
-          edit(p.end, p.to)
-        }
-      }
-      edit(left, left, open)
-      edit(right, right, close)
+    if (start < to) runs.push({ from: start, to, color })
+  }
+  const merged: Highlight[] = []
+  for (const run of runs.sort((a, b) => a.from - b.from || a.to - b.to)) {
+    const last = merged.at(-1)
+    if (last && last.color === run.color && last.to >= run.from) last.to = Math.max(last.to, run.to)
+    else merged.push(run)
+  }
+  const markers = merged.flatMap(({ from, to, color }) => [
+    { from, insert: "==" + color }, { from: to, insert: "==" },
+  ])
+  return base.compose(ChangeSet.of(markers, plain.length))
+}
+
+export function toggleHighlights(view: EditorView, color?: string) {
+  const { state } = view
+  const targets: Interval[] = []
+  const old = new Map<number, Pair>()
+  for (const range of state.selection.ranges) {
+    const found = pairs(state, range, false)
+    const parts = highlightTarget(state, range, found)
+    for (const { from, to } of parts) {
+      const last = targets.at(-1)
+      if (last && from <= last.to) last.to = Math.max(to, last.to)
+      else targets.push({ from, to })
     }
-    return target
+    for (const p of found) if (parts.some(part => part.to > p.from && part.from < p.to)) old.set(p.from, p)
+  }
+  if (!targets.length) return true
+  const spans = [...old.values()]
+  const symbol = (p: Pair) => state.doc.sliceString(p.from + 2, p.start)
+  // Reuse square color markers already present in the selected text.
+  const markers = new Map<string, string>()
+  for (const p of spans) {
+    const value = symbol(p), key = highlightColor(value).symbol
+    if (!markers.has(key)) markers.set(key, value)
+  }
+  const base = state.changes(spans.flatMap(p => [{ from: p.from, to: p.start }, { from: p.end, to: p.to }]))
+  const offsets = (from: number, to: number, value: string) => ({
+    from: base.mapPos(from), to: base.mapPos(to), color: markers.get(value) ?? value,
   })
-  const set = state.changes([...changes.values()].sort((a, b) => a.from - b.from || a.to - b.to))
-  const selection = EditorSelection.create(targets.map(r => "cursor" in r
-    ? EditorSelection.cursor(set.mapPos(r.cursor, -1) + r.offset)
-    : r.map(set)), state.selection.mainIndex)
-  view.dispatch({ changes: set, selection, userEvent: "input.type.format", scrollIntoView: true })
+  let index = 0, remove = color == null || spans.every(p => highlightColor(symbol(p)).symbol === color)
+  const paint = targets.map(({ from, to }) => {
+    while (index < spans.length && spans[index].to <= from) index++
+    let covered = from, common: string | undefined
+    for (let i = index; i < spans.length && spans[i].from < to; i++) {
+      const p = spans[i]
+      if (p.from <= covered) covered = p.to
+      if (p.start < to && from < p.end) {
+        const value = highlightColor(symbol(p)).symbol
+        common = common == null || common === value ? value : ""
+      }
+    }
+    if (covered === from || covered < to) remove = false
+    return offsets(from, to, color ?? common ?? "")
+  })
+  const changes = remove ? base : paintHighlights(state, base,
+    spans.map(p => offsets(p.start, p.end, highlightColor(symbol(p)).symbol)), paint)
+  const cursor = !spans.length && paint.length === 1 && paint[0].from === paint[0].to
+  const selection = cursor ? EditorSelection.cursor(Math.min(changes.newLength, state.selection.main.head + 2 + paint[0].color.length)) : undefined
+  view.dispatch({ changes, selection, userEvent: "input.type.format", scrollIntoView: true })
   return true
 }
