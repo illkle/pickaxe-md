@@ -782,6 +782,53 @@ test("Extended Live Preview in Chrome", async t => {
     assert.deepEqual(await offsets(),[42])
   })
 
+  await t.test("alternate delete shortcuts reveal hidden text and keep adjacent titles intact", async () => {
+    const doc = "Start\n\n# Top\nbody\n\n# Next\nend"
+    const start = doc.indexOf("\nbody"), end = doc.indexOf("\n# Next")
+    const close = async (position, revealBeforeDelete = true) => {
+      await mount(doc, { folding: { revealBeforeDelete } })
+      await page.evaluate(range => selectRanges(range), position)
+      await get(".cm-lp-fold").first().click()
+      assert.deepEqual(await page.evaluate(() => folded()), [[start,end]])
+    }
+    const mac = process.platform === "darwin"
+    for (const press of ["Shift+Backspace","Shift+Delete", ...mac ? [
+      "Control+h","Control+Alt+h","Control+d","Control+k","Control+Backspace",
+      "Alt+Shift+Backspace","Meta+Shift+Backspace",
+    ] : []]) {
+      await close([start + 2])
+      await key.press(press)
+      assert.equal(await read(), doc, press)
+      assert.deepEqual(await page.evaluate(() => folded()), [], press)
+    }
+    await close([end,start])
+    await key.press("Backspace")
+    assert.equal(await read(), doc.slice(0,start) + doc.slice(end))
+    assert.ok(await run("undo"))
+    assert.equal(await read(), doc)
+    if (!mac) return
+    for (const position of [[start + 2],[end],[start,start + 2],[end - 1,start + 1]]) {
+      await close(position, false)
+      await key.press("Control+Backspace")
+      assert.equal(await read(), doc.slice(0,start) + doc.slice(end))
+      assert.equal(await head(), start)
+      assert.ok(await run("undo"))
+      assert.equal(await read(), doc)
+    }
+    await close([end], false)
+    await key.press("Shift+Delete")
+    assert.equal(await read(), doc)
+    assert.equal(await head(), end)
+    for (const position of [[end,end + 2],[end + 2,end]]) {
+      await close(position, false)
+      await key.press("Control+Backspace")
+      assert.equal(await read(), doc.replace("# Next"," Next"))
+      assert.equal(await head(), end + 1)
+      assert.ok(await run("undo"))
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("edits around a fold never silently delete hidden text", async () => {
     const doc = "Start\n\n# Parent\nbody\n\n## Child\ntext\n\n# Next\nend"
     const arrow = get(".cm-lp-fold").first()

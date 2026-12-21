@@ -247,7 +247,54 @@ function revealBeforeDelete(forward: boolean): Command {
   }
 }
 
+const backward = revealBeforeDelete(false), forward = revealBeforeDelete(true)
+
+// Some deletion shortcuts (e.g. Control-Backspace and Shift-Delete on
+// macOS) reach contenteditable without going through a CM key binding.
+function nativeDelete(event: InputEvent, view: EditorView) {
+  const { state } = view
+  if (!event.cancelable || event.isComposing || view.composing || state.readOnly ||
+      !/^delete(?:Content|Word|SoftLine|HardLine)(?:Backward|Forward)$/.test(event.inputType)) return false
+  const folds = foldedRanges(state)
+  if (!folds.size) return false
+  const back = event.inputType.endsWith("Backward")
+  if (state.facet(settings).revealBeforeDelete !== false && (back ? backward : forward)(view)) return true
+  const { main, ranges } = state.selection
+  if (ranges.length > 1) return false
+  let outer: { from: number, to: number } | undefined
+  folds.between(main.from, main.from, (from, to) => {
+    if (!outer || from < outer.from) outer = { from, to }
+  })
+  if (!outer) return false
+  const { from, to } = outer
+  // The caret can still point into the body after a collapse. Deleting
+  // the ellipsis removes exactly that body. A DOM diff could instead
+  // consume the following newline and put the caret in the next title.
+  if ((event.inputType === "deleteContentBackward" || event.inputType === "deleteWordBackward") &&
+      main.to > from && main.to <= to) {
+    view.dispatch({ changes: { from, to }, selection: { anchor: from }, userEvent: "delete.backward", scrollIntoView: true })
+    return true
+  }
+  if (main.from !== to) return false
+  // At the end of a fold both sides of CM's trailing widget buffer map
+  // to the same Markdown offset. Chrome joins the next line on deletion
+  // from the far side. Put the native endpoint right beside the ellipsis.
+  const selection = view.dom.ownerDocument.getSelection()
+  if (!selection?.anchorNode || !selection.focusNode) return false
+  const offset = (node: Node, pos: number) => {
+    const marker = node.childNodes[pos - 2] as Element | undefined
+    return marker?.classList?.contains("cm-lp-ellipsis") && view.contentDOM.contains(marker) &&
+      view.posAtDOM(node, pos - 1) === to ? pos - 1 : pos
+  }
+  const anchor = offset(selection.anchorNode, selection.anchorOffset)
+  const head = offset(selection.focusNode, selection.focusOffset)
+  if (anchor !== selection.anchorOffset || head !== selection.focusOffset)
+    selection.setBaseAndExtent(selection.anchorNode, anchor, selection.focusNode, head)
+  return false
+}
+
 const baseFolding = [
+  EditorView.domEventHandlers({ beforeinput: nativeDelete }),
   codeFolding({ placeholderDOM(view, unfold) {
     const button = view.dom.ownerDocument.createElement("button")
     button.type = "button"
@@ -327,12 +374,16 @@ const baseFolding = [
 ]
 
 export function createFolding(options: FoldingOptions = {}): Extension {
-  const guard = options.revealBeforeDelete === false ? [] : Prec.highest(keymap.of(
-    ["", "Alt-", "Mod-"].flatMap(prefix => [
-      { key: prefix + "Backspace", run: revealBeforeDelete(false) },
-      { key: prefix + "Delete", run: revealBeforeDelete(true) },
+  const guard = options.revealBeforeDelete === false ? [] : Prec.highest(keymap.of([
+    ...["", "Alt-", "Mod-"].flatMap(prefix => [
+      { key: prefix + "Backspace", run: backward, shift: backward },
+      { key: prefix + "Delete", run: forward, shift: forward },
     ]),
-  ))
+    { mac: "Ctrl-h", run: backward },
+    { mac: "Ctrl-Alt-h", run: backward },
+    { mac: "Ctrl-d", run: forward },
+    { mac: "Ctrl-k", run: forward },
+  ]))
   return [settings.of(options), baseFolding, guard]
 }
 
