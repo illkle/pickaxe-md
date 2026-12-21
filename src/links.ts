@@ -65,12 +65,15 @@ export function links(options: LinkOptions = {}): PreviewFeature {
             if (n.name === "LinkReference") break
             if (n.name === "Link" || n.name === "Autolink" || n.name === "URL") {
               const node = n.name === "URL" ? n : n.getChild("URL")
-              if (node) url = destination(state.doc.sliceString(node.from, node.to), n.name !== "Link") ?? undefined
+              if (node) {
+                const kind = n.name === "Link" ? "link" : node.parent?.name === "LinkReference" ? "definition" : "auto"
+                url = destination(state.doc.sliceString(node.from, node.to), kind) ?? undefined
+              }
               else if (n.name === "Link") {
                 const label = n.getChild("LinkLabel")
                 if (label) {
                   const raw = reference(state, state.sliceDoc(label.from + 1, label.to - 1) || state.sliceDoc(n.from + 1, label.from - 1))
-                  if (raw) url = destination(raw, false) ?? undefined
+                  if (raw) url = destination(raw, "link") ?? undefined
                 }
               }
             }
@@ -112,7 +115,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         if (title) ranges.push(Decoration.mark({ class: "cm-lp-link-title" }).range(title.from, title.to))
         return
       }
-      if (source) return
+      if (source && ref.name !== "URL") return
       if (ref.name === "Hashtag") {
         const attributes = { "data-lp-tag": state.doc.sliceString(ref.from + 1, ref.to) }
         if (/^ATXHeading/.test(ref.node.parent?.name ?? "")) {
@@ -124,18 +127,25 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       if (ref.name === "URL") {
         const parent = ref.node.parent?.name
         if (parent && ["Link", "Image", "Autolink"].includes(parent)) return
-        const active = touchesInline(ref, state)
+        const active = source || touchesInline(ref, state)
         const definition = ref.node.parent
         if (!active && definition?.name === "LinkReference" && state.doc.lineAt(definition.from).from < definition.from) {
           ranges.push(Decoration.replace({ previewSuffix: true }).range(ref.from, ref.to))
           return
         }
         const raw = state.doc.sliceString(ref.from, ref.to)
-        const url = destination(raw, true)
+        const url = destination(raw, parent === "LinkReference" ? "definition" : "auto")
         if (url) {
           const trim = Number(raw.startsWith("<") && raw.endsWith(">"))
-          if (trim && !active) conceal(ranges, ref.from, ref.from + 1, ref.to - 1, ref.to)
-          ranges.push(linkMark(url, active, true, !!options.onOpenLink).range(ref.from + trim, ref.to - trim))
+          if (trim) {
+            if (active) {
+              const bracket = Decoration.mark({ class: "cm-lp-mark" })
+              ranges.push(bracket.range(ref.from, ref.from + 1), bracket.range(ref.to - 1, ref.to))
+            } else conceal(ranges, ref.from, ref.from + 1, ref.to - 1, ref.to)
+          }
+          const end = active && trim && raw.includes(" ") ? ref.from + raw.indexOf(" ") : ref.to - trim
+          ranges.push(linkMark(url, active, true, !!options.onOpenLink).range(ref.from + trim, end))
+          if (end < ref.to - trim) ranges.push(Decoration.mark({ class: "cm-lp-link-label" }).range(end, ref.to - trim))
         }
         return
       }
@@ -146,13 +156,21 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       if (!left || !right || left.to >= right.from) return
       const label = node.getChild("LinkLabel")
       const placeholder = !url && (label || right.to < ref.to || /^(?:[:(]| \[)/.test(state.doc.sliceString(ref.to, ref.to + 2)))
-      if (!url && !placeholder) return
+      if (!url && !placeholder) {
+        if (ref.name !== "Link") return
+        const line = state.doc.lineAt(ref.from)
+        if (state.doc.sliceString(left.to, left.to + 1) === "!" && /^(?:[ \t]*> ?)+$/.test(line.text.slice(0, ref.from - line.from))) return
+        // A single bracketed label stays visible even without a definition.
+        revealLink(ref, ranges)
+        ranges.push(Decoration.mark({ class: "cm-lp-link-label" }).range(left.to, right.from))
+        return
+      }
       const raw = url ? state.doc.sliceString(url.from, url.to) : label ?
         reference(state, state.doc.sliceString(label.from + 1, label.to - 1) || state.doc.sliceString(left.to, right.from)) : undefined
-      const value = raw && destination(raw, ref.name === "Autolink")
-      if (!value && !placeholder) return
+      const value = raw && destination(raw, ref.name === "Autolink" ? "auto" : "link")
+      if (!value && !placeholder && ref.name !== "Autolink") return
       const active = touchesInline(ref, state)
-      const mark = value ? linkMark(value, active, ref.name === "Autolink", !!options.onOpenLink) : Decoration.mark({ class: "cm-lp-link" })
+      const mark = value ? linkMark(value, active, ref.name === "Autolink", !!options.onOpenLink) : Decoration.mark({ class: active ? "cm-lp-link-label" : "cm-lp-link" })
       ranges.push(mark.range(left.to, right.from))
       if (active || state.doc.lineAt(right.from).to < ref.to) {
         revealLink(ref, ranges)

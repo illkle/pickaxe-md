@@ -66,7 +66,8 @@ export const footnotes: CoreFeature = {
     EditorView.baseTheme({
       ".cm-lp-note": { verticalAlign: "text-top", fontSize: ".8em", cursor: "pointer" },
       ".cm-lp-note[data-lp-note]": { color: "var(--cm-lp-muted,#888)" },
-      ".cm-lp-definition .cm-lp-note": { verticalAlign: "baseline", textDecoration: "underline" },
+      ".cm-lp-definition .cm-lp-note": { verticalAlign: "baseline" },
+      ".cm-lp-definition .cm-lp-note:hover": { textDecoration: "underline" },
       ".cm-line.cm-lp-definition": { fontSize: ".875em" },
       ".cm-lp-note-indent": { display: "inline-block", minWidth: "2.25em", textIndent: "0" },
       ".cm-lp-definition.cm-lp-continuation": { position: "relative" },
@@ -118,7 +119,10 @@ export const footnotes: CoreFeature = {
       if (active) attributes["data-lp-editing"] = ""
     }
     ranges.push(Decoration.mark({ class: "cm-lp-note", attributes }).range(n.from, end))
-    if (label && !active) {
+    if (!label || active) {
+      const marker = Decoration.mark({ class: "cm-lp-mark" })
+      ranges.push(marker.range(n.from, n.from + 2), marker.range(end - (label ? 2 : 1), end))
+    } else {
       const close = n.from + 2 + attributes["data-lp-note"].length
       conceal(ranges, n.from, n.from + 2, close, close)
       ranges.push(Decoration.replace({ previewPrefix: true }).range(close, end))

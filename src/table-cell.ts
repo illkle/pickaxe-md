@@ -134,7 +134,7 @@ export function paint(cell: HTMLElement, raw: string,
       const url = node.name === "URL" ? node : node.getChild("URL")
       if (url) {
         const raw = text.slice(url.from, url.to)
-        const external = externalDestination(raw, node.name !== "Link")
+        const external = externalDestination(raw, node.name === "Link" ? "link" : "auto")
         if (external) {
           el.dataset.lpUrl = external
           el.className = "cm-lp-link"
@@ -175,7 +175,9 @@ export function paint(cell: HTMLElement, raw: string,
       else literal(el, pos, child.from)
       if (!brackets && (node.name === "Link" || node.name === "Image") && child.name === "LinkMark" &&
         text[child.from] === "]") return
-      const tag = bare(child) ? null : child.name === "URL" && !["Link", "Image", "Autolink"].includes(node.name) ? "u" : tags[child.name]
+      const standalone = child.name === "URL" && !["Link", "Image", "Autolink"].includes(node.name)
+      const tag = standalone && externalDestination(text.slice(child.from, child.to), "auto") ?
+        "u" : bare(child) ? null : tags[child.name]
       const paired = approved?.get(child.from)
       if (paired && child.name === "HTMLTag") {
         if (paired[0] === "/") el = el.parentElement!
@@ -186,6 +188,8 @@ export function paint(cell: HTMLElement, raw: string,
         }
       } else if (child.name === "HTMLTag" && /^<br\s*\/?>$/i.test(text.slice(child.from, child.to))) {
         el.append(doc.createElement("br"))
+      } else if (standalone && !tag) {
+        literal(el, child.from, child.to)
       } else if (child.name === "CellFootnote" || child.name === "CellInlineNote") {
         if (child.name === "CellFootnote") literal(el, child.from + 2, child.to - 1)
         else {

@@ -64,7 +64,7 @@ test("Extended Live Preview in Chrome", async t => {
           },
         }
         window.view = new EditorView({ parent: document.body, doc,
-          extensions: [extensions({ onOpenLink: url => events.push(url) }, host).map(ext => ext === folding && opts.folding
+          extensions: [extensions({ appearance: opts.appearance, onOpenLink: url => events.push(url) }, host).map(ext => ext === folding && opts.folding
             ? createFolding(opts.folding) : ext), EditorState.readOnly.of(!!opts.readOnly)] })
         view.focus()
       }
@@ -615,6 +615,42 @@ test("Extended Live Preview in Chrome", async t => {
     await mount("Start\n\n![Logo|50x60](logo.png)\n\n```\n[[ignore]] [^x] ==text==\n```")
     assert.equal(await get(".cm-lp-image img").getAttribute("height"), "60")
     assert.equal(await get(".cm-lp-internal,.cm-lp-note,.cm-lp-highlight").count(), 0)
+  })
+
+  await t.test("fenced code colors, raw HTML and literal text in light and dark editors", async () => {
+    const doc = "x\n\n```js\nconst answer = 42\nconsole.log('hello') // comment\n```\n\n<b class='test'>**literal**</b>"
+    const colors = selectors => page.evaluate(selectors => selectors.map(selector =>
+      getComputedStyle(view.contentDOM.querySelector(selector)).color.match(/\d+/g)
+        .map(n => (+n).toString(16).padStart(2, "0")).join("")), selectors)
+    for (const [appearance, expected] of [
+      ["dark", ["fa99cd", "dadada", "fb464c", "a882ff", "53dfdd", "e0de71", "44cf6e", "666666", "b3b3b3"]],
+      ["light", ["d53984", "222222", "e93147", "7852ee", "00bfbc", "e0ac00", "08b94e", "ababab", "5c5c5c"]],
+    ]) {
+      await mount(doc, { appearance })
+      assert.deepEqual(await colors([".cm-lp-language button"]), expected.slice(-1))
+      for (const state of ["live", "source"]) {
+        await mode(state)
+        await cursor(doc.indexOf("literal"))
+        assert.deepEqual(await colors([".tok-keyword", ".tok-definition", ".tok-operator", ".tok-number",
+          ".tok-variableName:not(.tok-definition)", ".tok-propertyName", ".tok-string", ".tok-comment"]), expected.slice(0, -1))
+        assert.deepEqual(await colors([".cm-lp-html-tag", ".cm-lp-html-attribute", ".cm-lp-html-value", ".cm-lp-html-bracket"]),
+          [expected[2], expected[5], expected[6], expected[8]])
+        assert.equal(await get(".cm-lp-strong").count(), 0)
+        assert.equal(await read(), doc)
+      }
+    }
+  })
+
+  await t.test("code info strings use the first language and leave a copy icon for anonymous blocks", async () => {
+    const doc = "above\n\n```js {1,2}\nfirst\n```\n\n```\nsecond\n```\n\n```unknown:title\nthird\n```"
+    await mount(doc)
+    const buttons = get('[aria-label="Copy code"]')
+    assert.deepEqual(await buttons.allTextContents(), ["JavaScript", "", "unknown"])
+    assert.deepEqual(await buttons.first().evaluate(el => {
+      const row = el.closest(".cm-line").getBoundingClientRect(), b = el.getBoundingClientRect()
+      return [b.top - row.top, row.right - b.right, b.height]
+    }), [6, 6, 26])
+    assert.equal(await read(), doc)
   })
 
   await t.test("a code body reveals both fences, copying excludes Markdown", async () => {

@@ -51,6 +51,7 @@ export function conceal(ranges: Range<Decoration>[], from: number, start: number
 
 export const linkText = EditorView.baseTheme({
   ".cm-lp-destination": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", wordBreak: "break-all" },
+  ".cm-lp-destination.cm-lp-mark": { color: "var(--cm-lp-faint,#888)" },
   ".cm-lp-link-label": { color: "var(--cm-lp-accent,#9870ea)", wordBreak: "break-word" },
 })
 
@@ -72,11 +73,11 @@ export function revealLink(ref: SyntaxNodeRef, ranges: Range<Decoration>[]) {
   if (ref.to <= right.to) return
   const url = ref.node.getChild("URL") ?? ref.node.getChild("LinkLabel")
   if (!url) {
-    ranges.push(marker.range(right.to, ref.to))
+    ranges.push(Decoration.mark({ class: "cm-lp-destination cm-lp-mark" }).range(right.to, ref.to))
     return
   }
   const trim = Number(url.name === "LinkLabel")
-  const from = url.from + trim, to = url.to - trim
+  const from = url.from + trim, to = ref.node.getChild("LinkTitle")?.to ?? url.to - trim
   ranges.push(destination.range(right.to, ref.to))
   if (from > right.to) ranges.push(marker.range(right.to, from))
   if (to < ref.to) ranges.push(marker.range(to, ref.to))
@@ -178,10 +179,14 @@ export function linkGestures(resolve: LinkResolver) {
   })]
 }
 
-export function externalDestination(text: string, auto: boolean) {
+export function externalDestination(text: string, kind: "link" | "auto" | "definition") {
   const value = text.replace(/^<(.+)>$/, (_, url: string) => url.replace(/ /g, "%20")).replace(/\\([()])/g, "$1")
   if (/^(?:https?:\/\/|mailto:)\S+$/i.test(value)) return value
-  if (auto && /^www\./i.test(value)) return "https://" + value
-  if (auto && /^[^\s:@]+@[^\s:@]+$/.test(value)) return "mailto:" + value
+  if (kind === "link") return null
+  if (/^www\.[^./\s]+\.[^./\s]+/i.test(value)) return "https://" + value
+  // A definition can hold a relative filename containing @. Only an
+  // explicit <address> or mailto: makes it a mail destination there.
+  if ((kind !== "definition" || text.startsWith("<")) &&
+      /^[^\s:@]+@[^\s:@.][^\s:@]*\.[a-z]{2,}$/i.test(value)) return "mailto:" + value
   return null
 }

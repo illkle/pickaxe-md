@@ -1,9 +1,9 @@
 import { syntaxTree } from "@codemirror/language"
-import { NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
+import { NodeProp, NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
 import { htmlPaste, pasteSupport } from "./paste.js"
 import { literalRanges, previewMode, previewSelection } from "./index.js"
-import { Prec } from "@codemirror/state"
-import { Decoration, EditorView, WidgetType } from "@codemirror/view"
+import { Prec, type Range } from "@codemirror/state"
+import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view"
 import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
 import { previewBlocks, previewNodes } from "./preview-blocks.js"
@@ -115,6 +115,53 @@ function inlineSpans(nodes: readonly SyntaxNode[], read: (a: number, b: number) 
   return result
 }
 
+const htmlTokens = new Map([
+  ["StartTag", "bracket"], ["EndTag", "bracket"], ["StartCloseTag", "bracket"], ["SelfClosingEndTag", "bracket"],
+  ["TagName", "tag"], ["AttributeName", "attribute"], ["AttributeValue", "value"], ["UnquotedAttributeValue", "value"],
+].map(([name, kind]) => [name, Decoration.mark({ class: "cm-lp-html-" + kind })]))
+
+// Markdown already mounts Lezer's HTML tree on tags and blocks. Color
+// those source tokens directly without ever assigning markup to innerHTML.
+function htmlColors(view: EditorView, tree: Tree) {
+  const ranges: Range<Decoration>[] = []
+  for (const { from, to } of view.visibleRanges) {
+    tree.iterate({ from, to, enter(node) {
+      if (node.name === "FencedCode" || node.name === "CodeBlock") return false
+      if (node.name !== "HTMLTag" && node.name !== "HTMLBlock") return
+      const mounted = node.node.tree?.prop(NodeProp.mounted)
+      if (!mounted) return
+      const base = node.from + (mounted.overlay?.[0]?.from ?? 0)
+      mounted.tree.iterate({ from: from - base, to: to - base, enter(token) {
+        const style = htmlTokens.get(token.name)
+        if (style && token.from < token.to && token.to + base > from && token.from + base < to)
+          ranges.push(style.range(token.from + base, token.to + base))
+      } })
+    } })
+  }
+  return Decoration.set(ranges, true)
+}
+
+const htmlSyntax = ViewPlugin.define(view => {
+  let tree = syntaxTree(view.state)
+  return {
+    decorations: htmlColors(view, tree),
+    update(update) {
+      const current = syntaxTree(update.state)
+      if (tree !== current || update.viewportChanged)
+        this.decorations = htmlColors(view, tree = current)
+    },
+  }
+}, { decorations: value => value.decorations })
+
+const htmlTheme = EditorView.baseTheme({
+  ".cm-lp-html-bracket": { color: "var(--cm-lp-muted,#888)" },
+  ".cm-lp-html-tag": { color: "light-dark(#e93147,#fb464c)" },
+  ".cm-lp-html-attribute": { color: "light-dark(#e0ac00,#e0de71)" },
+  ".cm-lp-html-value": { color: "light-dark(#08b94e,#44cf6e)" },
+  ":is(.cm-lp-html,.cm-lp-html-inline) :is(b,strong)": { fontWeight: "600" },
+  ":is(.cm-lp-html,.cm-lp-html-inline) a": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline" },
+})
+
 /** Render complete host-approved blocks and inline elements with no active attributes. */
 export function htmlBlocks(allow: (raw: string) => boolean) {
   const blocks = previewBlocks("HTMLBlock", (node, state, ranges) => {
@@ -133,12 +180,13 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     const { from } = node, to = spans.get(from)
     if (to == null) return
     const raw = state.doc.sliceString(from, to)
-    const editing = !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+    const editing = previewMode(state) === "source" ||
+      !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
     const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
       Decoration.replace({ widget: new HTMLPreview(raw, false) })
     ranges.push(presentation.range(from, to))
-  }, { changed: tr => tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
-  const extension = [inline, literalRanges.from(inline, value => value.decorations)]
+  }, { source: true, changed: tr => tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
+  const extension = [inline, literalRanges.from(inline, value => value.decorations), Prec.high(htmlSyntax), htmlTheme]
   return [blocks, extension, inlineHTML.of({
     extension,
     tags(tree, text) {

@@ -7,7 +7,7 @@ import { orderedLists, pasteList } from "./list-editing.js"
 import { markdown } from "@codemirror/lang-markdown"
 import { Prec, type Extension } from "@codemirror/state"
 import { appearance, type Appearance } from "./appearance.js"
-import { blocks } from "./blocks.js"
+import { blocks, inlineComments } from "./blocks.js"
 import { editorOptions, type EditorOptions } from "./editor.js"
 import { headings } from "./headings.js"
 import { livePreview, type PreviewMode, type PreviewFeature } from "./index.js"
@@ -56,7 +56,7 @@ export function core(options: CoreOptions = {}): Extension {
       sourceFeatures: [headings, sourceText, externalLinks, ...extra.filter(f => f.source)] }),
     inlineEditor.of(() => nested ??= [
       parser.language,
-      livePreview({ features: [inline, externalLinks, ...extra.filter(f => f.inline)] }),
+      livePreview({ features: [inline, inlineComments, externalLinks, ...extra.filter(f => f.inline)] }),
       movement,
       editorOptions({ ...options, indentationGuides: false, lineNumbers: false, readableLineLength: 0 }),
     ]),

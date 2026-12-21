@@ -377,6 +377,27 @@ test("Chrome editing interactions", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("mail links distinguish a real address from a relative path or incomplete domain", async () => {
+    const doc = "x\n\na@b.c user@host.x1 <name@local> <valid@example.org>\n\n[a]: path@a.com\n\n[b]: <b@a.com>"
+    await mount(doc)
+    const list = page.locator("[data-lp-url]")
+    const links = () => list.evaluateAll(els => els.map(el => [el.innerText, el.dataset.lpUrl]))
+    const expected = [["valid@example.org", "mailto:valid@example.org"], ["b@a.com", "mailto:b@a.com"]]
+    assert.deepEqual(await links(), expected)
+    await list.first().click()
+    await list.last().click()
+    assert.deepEqual(await page.evaluate(() => window.events), expected.map(([, url]) => url))
+    await page.evaluate(() => source())
+    for (const text of ["a@b.c", "name@local", "path@a.com", "valid@example.org", "b@a.com"]) {
+      const coords = await page.evaluate(pos => view.coordsAtPos(pos), doc.indexOf(text) + 2)
+      await key.down("ControlOrMeta")
+      await page.mouse.click(coords.left, (coords.top + coords.bottom) / 2)
+      await key.up("ControlOrMeta")
+    }
+    assert.deepEqual(await page.evaluate(() => window.events), [...expected, ...expected].map(([, url]) => url))
+    assert.equal(await read(), doc)
+  })
+
   await t.test("reference links open the same target from preview, the definition and raw source", async () => {
     const doc = 'x\n\n[alias][Ref]\n\n[ref]: https://example.org "Title"'
     await mount(doc)

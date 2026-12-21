@@ -47,6 +47,8 @@ function crossed(edges: readonly number[], before: EditorSelection, after: Edito
 }
 
 interface Watch {
+  /** Keep literal markers in Source, without any replacements. */
+  source?: boolean
   selection?: "document" | false
   changed?: (tr: Transaction) => boolean
 }
@@ -61,7 +63,7 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
     const edges = previous ?? []
     const wrappers: Range<BlockWrapper>[] = []
     const ranges: Range<Decoration>[] = []
-    if (previewMode(state) === "live") {
+    if (watch.source || previewMode(state) === "live") {
       for (const name of types) for (const node of previewNodes(state, name)) {
         if (!previous && watch.selection !== false) edges.push(node.from, node.to)
         render(node, state, ranges, wrappers)
@@ -77,7 +79,7 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
       if (tr.docChanged || tr.reconfigured || syntaxTree(before) !== syntaxTree(after) || previewMode(before) !== previewMode(after))
         return build(after)
       if (before.readOnly !== after.readOnly || watch.changed?.(tr) ||
-          watch.selection !== false && crossed(value.edges, select(before), select(after)))
+          watch.selection !== false && previewMode(after) === "live" && crossed(value.edges, select(before), select(after)))
         return build(after, value.edges)
       return value
     },

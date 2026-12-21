@@ -42,10 +42,10 @@ export function nodeTarget(state: EditorState, node: SyntaxNode, read: (from: nu
     const id = read(label.from + 1, label.to - 1) || read(from + 1, label.from - 1)
     const raw = reference(state, id)
     return { kind: "reference", value: id, from: label.from + 1 - offset, to: label.to - 1 - offset,
-      url: raw ? externalDestination(raw, false) ?? undefined : undefined }
+      url: raw ? externalDestination(raw, "link") ?? undefined : undefined }
   }
   const raw = read(url.from, url.to)
-  const external = externalDestination(raw, !inline)
+  const external = externalDestination(raw, inline ? "link" : node.parent?.name === "LinkReference" ? "definition" : "auto")
   const trim = !inline && raw.startsWith("<") && raw.endsWith(">") ? 1 : 0
   const start = url.from + trim - offset
   const end = (inline ? to - 1 : url.to - trim) - offset

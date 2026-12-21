@@ -5,7 +5,8 @@ import { highlightColor } from "./colors.js"
 import { literalInline } from "./inline-literals.js"
 
 const hidden = Decoration.replace({ previewPrefix: true })
-const shown = Decoration.mark({ class: "cm-lp-mark" })
+const shown = Decoration.mark({ class: "cm-lp-mark cm-lp-inline-mark" })
+const escape = Decoration.mark({ class: "cm-lp-mark" })
 const styles = new Map([
   ["StrongEmphasis", "strong"], ["Emphasis", "em"], ["InlineCode", "code"],
   ["Strikethrough", "strike"], ["Highlight", "highlight"],
@@ -16,6 +17,7 @@ const styles = new Map([
 export const inline: PreviewFeature = {
   reveal: "never",
   theme: EditorView.baseTheme({
+    ".cm-lp-mark.cm-lp-inline-mark": { color: "inherit" },
     ".cm-lp-strong": { fontWeight: "var(--cm-lp-strong-weight, 600)" },
     ".cm-lp-em": { fontStyle: "italic" },
     ".cm-lp-strike": { textDecoration: "line-through" },
@@ -31,7 +33,7 @@ export const inline: PreviewFeature = {
     if (ref.name === "Escape") {
       const line = state.doc.lineAt(ref.from)
       const active = !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
-      ranges.push((active ? shown : hidden).range(ref.from, ref.from + 1))
+      ranges.push((active ? escape : hidden).range(ref.from, ref.from + 1))
       return
     }
     const style = styles.get(ref.name)

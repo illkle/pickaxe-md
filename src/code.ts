@@ -1,13 +1,31 @@
-import { classHighlighter, highlightTree } from "@lezer/highlight"
+import { classHighlighter, highlightTree, tagHighlighter, tags, type Highlighter } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode, previewSelection } from "./index.js"
 import type { CoreFeature } from "./core.js"
 
 const languages = new Map(Object.entries({
-  js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", typescript: "TypeScript",
-  py: "Python", python: "Python", html: "HTML", css: "CSS", json: "JSON", sql: "SQL",
+  js: "JavaScript", javascript: "JavaScript", node: "JavaScript", jsx: "JSX",
+  ts: "TypeScript", typescript: "TypeScript", tsx: "TypeScript-JSX",
+  python: "Python", html: "HTML", css: "CSS", json: "JSON", json5: "JSON", sql: "SQL",
+  sass: "Sass", scss: "SCSS", less: "LESS", markdown: "Markdown", php: "PHP",
+  xml: "XML", http: "HTTP", yaml: "YAML", yml: "YAML", toml: "TOML", ini: "Properties files",
+  sh: "Shell", bash: "Shell", zsh: "Shell", shell: "Shell", powershell: "PowerShell",
+  go: "Go", rust: "Rust", java: "Java", swift: "Swift", kotlin: "Kotlin", dart: "Dart",
+  c: "C", cpp: "C++", "c++": "C++", "c#": "C#", cs: "C#", csharp: "C#", "f#": "F#",
+  objc: "Objective-C", "objective-c": "Objective-C", dockerfile: "Dockerfile", nginx: "Nginx",
+  rb: "Ruby", ruby: "Ruby", lua: "Lua", haskell: "Haskell", scala: "Scala",
 }))
+
+// Keep Lezer's language-specific highlighting. A few finer distinctions
+// are lost by the default mapping to generic keyword and operator classes.
+const tokens = tagHighlighter([
+  { tag: tags.null, class: "tok-atom" },
+  { tag: tags.derefOperator, class: "tok-punctuation" },
+  { tag: tags.function(tags.punctuation), class: "tok-operator" },
+  { tag: tags.special(tags.brace), class: "tok-string2" },
+])
+const codeHighlighter: Highlighter = { style: tags => tokens.style(tags) ?? classHighlighter.style(tags) }
 
 class CopyCode extends WidgetType {
   constructor(readonly label: string, readonly length: number) { super() }
@@ -19,7 +37,7 @@ class CopyCode extends WidgetType {
     button.setAttribute("aria-label", "Copy code")
     button.title = "Copy code"
     const label = languages.get(this.label.toLowerCase()) ?? this.label
-    button.textContent = label || "Copy"
+    button.textContent = label
     button.onclick = async () => {
       const start = view.state.doc.lineAt(view.posAtDOM(button)).to + 1
       try {
@@ -28,7 +46,7 @@ class CopyCode extends WidgetType {
       } catch {
         button.textContent = "Copy failed"
       }
-      setTimeout(() => { button.textContent = label || "Copy" }, 1500)
+      setTimeout(() => { button.textContent = label }, 1500)
     }
     return button
   }
@@ -42,21 +60,30 @@ export const codeBlocks: CoreFeature = {
     ".cm-line.cm-lp-code-line": {
       direction: "ltr",
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em",
-      background: "light-dark(#fafafa,#232323)", paddingInline: "1.143em", paddingInlineEnd: "0", marginInline: "6px 2px",
+      "--cm-lp-code-bg": "light-dark(#fafafa,#232323)", background: "var(--cm-lp-code-bg)", paddingInline: "1.143em", paddingInlineEnd: "0", marginInline: "6px 2px",
     },
     ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
     ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },
     ".cm-line.cm-lp-language": { position: "relative", textAlign: "end" },
-    ".cm-lp-language button": { font: "12px system-ui, sans-serif", color: "inherit",
-      position: "absolute", insetInlineEnd: "8px", top: "9px", zIndex: "1", border: 0, background: "none", cursor: "pointer" },
-    ".cm-lp-language button:hover::after, .cm-lp-language button:focus-visible::after": { content: "' ⧉'" },
-    ".cm-lp-language button:hover": { textDecoration: "underline" },
+    ".cm-lp-language button": {
+      font: "12px/18px system-ui, sans-serif", color: "var(--cm-lp-muted,#888)",
+      position: "absolute", insetInlineEnd: "6px", top: "6px", zIndex: "1", border: 0, background: "none",
+      borderRadius: "4px", padding: "4px 8px", cursor: "pointer",
+    },
+    ".cm-lp-language button:empty": { width: "32px", height: "29px" },
+    ".cm-lp-language button:empty::after": {
+      content: '""', display: "block", width: "9px", height: "9px", margin: "2px 0 0 4px",
+      borderRadius: "2px", border: "1.5px solid", boxShadow: "-3px -3px 0 -1px var(--cm-lp-code-bg), -3px -3px",
+    },
+    ".cm-lp-language button:is(:hover,:focus-visible)": { backgroundColor: "light-dark(#0001,#fff1)" },
     ".cm-lp-fence": { color: "inherit" },
-    ".cm-lp-code-line .tok-keyword": { color: "light-dark(#a32368,#f8a5d0)" },
-    ".cm-lp-code-line .tok-number, .cm-lp-code-line .tok-bool": { color: "var(--cm-lp-accent,#986cde)" },
-    ".cm-lp-code-line .tok-string": { color: "light-dark(#318741,#98ce82)" },
-    ".cm-lp-code-line .tok-comment": { color: "var(--cm-lp-muted,#888)", fontStyle: "italic" },
-    ".cm-lp-code-line .tok-operator": { color: "light-dark(#bb3333,#ed7070)" },
+    ".cm-lp-code-line .tok-keyword": { color: "light-dark(#d53984,#fa99cd)" },
+    ".cm-lp-code-line .tok-number": { color: "light-dark(#7852ee,#a882ff)" },
+    ".cm-lp-code-line :is(.tok-string,.tok-string2)": { color: "light-dark(#08b94e,#44cf6e)" },
+    ".cm-lp-code-line .tok-comment": { color: "var(--cm-lp-faint,#888)" },
+    ".cm-lp-code-line .tok-operator": { color: "light-dark(#e93147,#fb464c)" },
+    ".cm-lp-code-line .tok-variableName:not(.tok-definition)": { color: "light-dark(#00bfbc,#53dfdd)" },
+    ".cm-lp-code-line .tok-propertyName": { color: "light-dark(#e0ac00,#e0de71)" },
   }),
   decorateLine(line, tree, ranges, _active, state) {
     const start = line.from + /^[ \t]*/.exec(line.text)![0].length
@@ -78,12 +105,13 @@ export const codeBlocks: CoreFeature = {
       ranges.push(Decoration.line({ class: classes }).range(line.from))
       if (label) {
         const info = n.getChild("CodeInfo")
-        const name = info ? state.sliceDoc(info.from, info.to) : ""
+        const name = info ? /^[\w+#-]*/.exec(state.sliceDoc(info.from, info.to))![0] : ""
         const end = marks[1] ? state.doc.lineAt(marks[1].from).from - 1 : n.to
         const widget = new CopyCode(name, Math.max(0, end - line.to - 1))
         ranges.push(Decoration.replace({ widget }).range(mark.from, line.to))
       } else if (hide) ranges.push(Decoration.replace({}).range(mark.from, mark.to))
-      if (!mark) highlightTree(tree, classHighlighter, (from, to, cls) => {
+      if (!mark) highlightTree(tree, codeHighlighter, (from, to, cls) => {
+        if (cls === "tok-variableName" && state.sliceDoc(from, to) === "undefined") cls = "tok-atom"
         if (cls !== "tok-monospace") ranges.push(Decoration.mark({ class: cls }).range(from, to))
       }, line.from, line.to)
       break

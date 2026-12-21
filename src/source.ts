@@ -1,5 +1,6 @@
 import { Decoration, EditorView } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
+import { externalDestination, revealLink } from "./markers.js"
 import { highlightColor } from "./colors.js"
 import { literalInline } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
@@ -8,10 +9,9 @@ const styles: Record<string, string> = {
   StrongEmphasis: "strong", OpenStrong: "strong", Emphasis: "em", OpenItalic: "em",
   OpenBoth: "strong cm-lp-em", InlineCode: "code cm-lp-raw-code", OpenCode: "code cm-lp-raw-code",
   Strikethrough: "strike", OpenStrike: "strike", Hashtag: "tag",
-  InlineComment: "mark", BlockComment: "mark", QuoteMark: "mark", ListMark: "mark",
+  InlineComment: "comment", BlockComment: "comment", QuoteMark: "mark", ListMark: "mark",
   Link: "raw-link", Image: "raw-link", Autolink: "raw-link", LinkMark: "mark",
   URL: "raw-url", HorizontalRule: "raw-muted", TaskMarker: "raw-muted",
-  HTMLTag: "mark", HTMLBlock: "mark",
 }
 const punctuation = Decoration.mark({ class: "cm-lp-mark" })
 
@@ -33,6 +33,24 @@ export const sourceText: PreviewFeature = {
       const row = state.doc.lineAt(from)
       if (row.text.slice(0, from - row.from).includes(">")) return
     }
+    // Bare URLs and definition destinations share the live link parser.
+    if (name === "URL") {
+      const parent = node.node.parent?.name
+      if (parent === "Autolink") {
+        if (!externalDestination(state.sliceDoc(from, to), "auto")) return
+      } else if (parent !== "Link" && parent !== "Image") return
+    }
+    if (name === "Escape") ranges.push(punctuation.range(from, from + 1))
+    if (name === "Link" || name === "Image") {
+      const row = state.doc.lineAt(from)
+      const marker = name === "Link" && /^(?:[ \t]*> ?)+$/.test(row.text.slice(0, from - row.from)) &&
+        /^\[![^\]]+\][+-]?(?:[ \t]+|$)/.exec(row.text.slice(from - row.from))
+      if (marker) {
+        ranges.push(punctuation.range(from, from + marker[0].length))
+        return
+      }
+      revealLink(node, ranges)
+    }
     const style = styles[name]
     if (style && !literalInline(node.node)) ranges.push(Decoration.mark({ class: "cm-lp-" + style }).range(from, to))
     if (name === "ListMark") {
@@ -49,10 +67,8 @@ export const sourceText: PreviewFeature = {
     }
     if (name === "WikiLink" || name === "ImageEmbed") {
       const start = from + (name === "ImageEmbed" ? 3 : 2)
-      const pipe = state.doc.sliceString(start, to - 2).indexOf("|")
       ranges.push(Decoration.mark({ class: "cm-lp-raw-link" }).range(from, to),
         punctuation.range(from, start), punctuation.range(to - 2, to))
-      if (pipe >= 0) ranges.push(punctuation.range(start + pipe, start + pipe + 1))
     }
   },
 }

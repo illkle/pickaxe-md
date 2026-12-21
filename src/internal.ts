@@ -201,7 +201,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
     ],
     decorate(ref, state, ranges) {
       const source = previewMode(state) === "source"
-      if (!source && ref.name === "BlockId") ranges.push(Decoration.mark({ class: "cm-lp-id" }).range(ref.from, ref.to))
+      if (ref.name === "BlockId") ranges.push(Decoration.mark({ class: "cm-lp-id" }).range(ref.from, ref.to))
       if (ref.name !== "WikiLink" && ref.name !== "Link") return
       const link = destination(ref.node, state)
       if (!link) return

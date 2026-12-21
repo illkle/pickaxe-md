@@ -31,7 +31,7 @@ const hidden = Decoration.replace({ previewPrefix: true })
 export const lists: PreviewFeature = {
   reveal: "never",
   theme: [hangingTheme, EditorView.baseTheme({
-    ".cm-lp-bullet, .cm-lp-number": { color: "var(--cm-lp-muted, #888)" },
+    ".cm-lp-bullet, .cm-lp-number": { color: "var(--cm-lp-faint, #888)" },
     ".cm-lp-list-mark, .cm-lp-bullet, .cm-lp-number": { marginInlineStart: ".75em", fontVariantNumeric: "tabular-nums" },
     ".cm-lp-bullet": { display: "inline-block", position: "relative", width: ".45em",
       textAlign: "center", textIndent: "0", lineHeight: "1", WebkitTextFillColor: "transparent" },

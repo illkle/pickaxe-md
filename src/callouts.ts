@@ -7,19 +7,19 @@ import { calloutIcon, calloutMenu } from "./callout-menu.js"
 
 // Paths use the same 24-unit view box so title metrics do not depend on symbol fonts.
 const kinds: Record<string, [string, string]> = {
-  note: ["M4 16 17 3l4 4L8 20l-5 1z M14 6l4 4", "#4285f4"],
-  abstract: ["M5 3h14v18H5z M8 8h8M8 12h8M8 16h5", "#26b9be"],
-  info: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 11v5M12 7v.2", "#318af7"],
-  todo: ["M20 12v8H4V4h12 M9 10l4 4 9-10", "#318af7"],
-  tip: ["M12 2c1 6-4 7-2 12-3-1-3-3-3-5-7 9 2 15 9 12 7-3 4-11-4-19Z M12 18c2-1 3-3 2-5", "#53dfdd"],
-  success: ["M3 12l6 6L21 5", "#3db670"],
-  question: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M9 9a3 3 0 1 1 4 3l-1 2M12 17v.2", "#ecaa4a"],
-  warning: ["M10.3 4a2 2 0 0 1 3.4 0L22 18a2 2 0 0 1-1.7 3H3.7A2 2 0 0 1 2 18Z M12 9v5M12 17v.2", "#eda653"],
-  failure: ["M5 5l14 14M19 5 5 19", "#eb5959"],
-  danger: ["M14 2 4 14h7l-1 8 10-12h-7z", "#eb5959"],
-  bug: ["M7 12a5 5 0 0 1 10 0v4a5 5 0 0 1-10 0zM9 8 7 4M15 8l2-4M3 14h4M17 14h4M4 8l3 3M17 11l3-3M4 20l3-3M17 17l3 3", "#eb5959"],
-  example: ["M4 6h1M4 12h1M4 18h1M9 6h11M9 12h11M9 18h11", "#a68af6"],
-  quote: ["M3 5h7v8l-5 6H3l3-6H3z M14 5h7v8l-5 6h-2l3-6h-3z", "#999999"],
+  note: ["M4 16 17 3l4 4L8 20l-5 1z M14 6l4 4", "light-dark(#086ddd,#027aff)"],
+  abstract: ["M5 3h14v18H5z M8 8h8M8 12h8M8 16h5", "light-dark(#00bfbc,#53dfdd)"],
+  info: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 11v5M12 7v.2", "light-dark(#086ddd,#027aff)"],
+  todo: ["M20 12v8H4V4h12 M9 10l4 4 9-10", "light-dark(#086ddd,#027aff)"],
+  tip: ["M12 2c1 6-4 7-2 12-3-1-3-3-3-5-7 9 2 15 9 12 7-3 4-11-4-19Z M12 18c2-1 3-3 2-5", "light-dark(#00bfbc,#53dfdd)"],
+  success: ["M3 12l6 6L21 5", "light-dark(#08b94e,#44cf6e)"],
+  question: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M9 9a3 3 0 1 1 4 3l-1 2M12 17v.2", "light-dark(#ec7500,#e9973f)"],
+  warning: ["M10.3 4a2 2 0 0 1 3.4 0L22 18a2 2 0 0 1-1.7 3H3.7A2 2 0 0 1 2 18Z M12 9v5M12 17v.2", "light-dark(#ec7500,#e9973f)"],
+  failure: ["M5 5l14 14M19 5 5 19", "light-dark(#e93147,#fb464c)"],
+  danger: ["M14 2 4 14h7l-1 8 10-12h-7z", "light-dark(#e93147,#fb464c)"],
+  bug: ["M7 12a5 5 0 0 1 10 0v4a5 5 0 0 1-10 0zM9 8 7 4M15 8l2-4M3 14h4M17 14h4M4 8l3 3M17 11l3-3M4 20l3-3M17 17l3 3", "light-dark(#e93147,#fb464c)"],
+  example: ["M4 6h1M4 12h1M4 18h1M9 6h11M9 12h11M9 18h11", "light-dark(#7852ee,#a882ff)"],
+  quote: ["M3 5h7v8l-5 6H3l3-6H3z M14 5h7v8l-5 6h-2l3-6h-3z", "#9e9e9e"],
 }
 for (const [type, aliases] of Object.entries({
   abstract: ["summary","tldr"], tip: ["hint","important"], success: ["check","done"], question: ["help","faq"],

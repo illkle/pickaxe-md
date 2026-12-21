@@ -9,7 +9,8 @@ export function appearance(mode: Appearance) {
     EditorView.theme({
       "&": {
         colorScheme: mode === "auto" ? "light dark" : mode,
-        color: "light-dark(#222, #dadada)", backgroundColor: "light-dark(#fff, #1c1c1c)",
+        "--cm-lp-text": "light-dark(#222, #dadada)",
+        color: "var(--cm-lp-text)", backgroundColor: "light-dark(#fff, #1c1c1c)",
         "--cm-lp-muted": "light-dark(#5c5c5c, #b3b3b3)",
         "--cm-lp-faint": "light-dark(#ababab, #666)",
         "--cm-lp-border": "light-dark(#e4e4e4, #333)",
@@ -30,7 +31,9 @@ export function appearance(mode: Appearance) {
       },
       ".cm-content .cm-lp-bullet::selection": { backgroundColor: "transparent" },
       ".cm-lp-mark": { color: "var(--cm-lp-faint)" },
-      ".cm-lp-comment": { color: "var(--cm-lp-muted)", opacity: "1" },
+      ".cm-lp-comment .cm-lp-complete": { color: "inherit" },
+      ".cm-lp-comment": { color: "var(--cm-lp-faint)", opacity: "1" },
+      ".cm-lp-comment :is(.cm-lp-strong,.cm-lp-em,.cm-lp-code,.cm-lp-highlight)": { color: "var(--cm-lp-text)" },
     }, { dark: mode === "dark" }),
   ]
 }

@@ -51,7 +51,8 @@ export const tasks: PreviewFeature = {
       transform: "rotate(-45deg)", direction: "ltr",
     },
     "input.cm-lp-task:disabled": { cursor: "default" },
-    ".cm-lp-task-mark": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+    ".cm-lp-task-mark.cm-lp-mark": { color: "var(--cm-lp-muted,#888)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+    ".cm-lp-complete-marker": { textDecoration: "line-through" },
     ".cm-lp-complete": { color: "var(--cm-lp-muted, #888)", textDecoration: "line-through" },
   }),
   decorate(ref, state, ranges) {
@@ -66,6 +67,7 @@ export const tasks: PreviewFeature = {
     }
     const start = Math.max(line.from, ref.node.parent?.parent?.from ?? ref.from)
     if (previewSelection(state).ranges.some(r => r.from <= ref.to && r.to >= start)) {
+      if (/^[xX]$/.test(symbol)) ranges.push(Decoration.mark({ class: "cm-lp-complete-marker" }).range(start, ref.to))
       ranges.push(Decoration.mark({ class: "cm-lp-task-mark cm-lp-mark" }).range(ref.from, ref.to))
       return
     }
