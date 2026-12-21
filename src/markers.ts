@@ -1,4 +1,4 @@
-import { Facet, type EditorState, type Line, type Range } from "@codemirror/state"
+import { Facet, StateField, type EditorState, type Line, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import type { SyntaxNodeRef } from "@lezer/common"
 import { literalRanges, previewSelection } from "./index.js"
@@ -13,10 +13,18 @@ export const renderedLine = Facet.define<(state: EditorState, line: Line) => boo
 export const linkOpeners = Facet.define<(view: EditorView, kind: "internal" | "external", value: string) =>
   ((event: MouseEvent) => void) | undefined>()
 
+// During the first pointer measurement the embedded editor must still
+// show its rendered labels, including at the default offset zero.
+export const measuringInline = StateField.define<boolean>({
+  create: () => true,
+  update: (value, tr) => value && !tr.selection && !tr.docChanged,
+})
+
 // A single enclosing span is the unit of disclosure. Adjacent spans still
 // have independent markers, including when there are several carets.
 const span = /^(StrongEmphasis|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenBoth|OpenHighlight|OpenStrike|Link|InlineNote)$/
 export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node.from) {
+  if (state.field(measuringInline, false)) return false
   let outer = node.node
   while (outer.parent && span.test(outer.parent.name)) outer = outer.parent
   const line = state.doc.lineAt(at)

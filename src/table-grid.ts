@@ -1,10 +1,10 @@
 import { isolateHistory, redo, undo } from "@codemirror/commands"
 import { EditorSelection, Text, Transaction, type SelectionRange } from "@codemirror/state"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
-import { inlineKeys, type InlineImage } from "./inline-editor.js"
+import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { activateLink } from "./markers.js"
 import { isFormat } from "./format.js"
-import { caretAt, cellFormatter, cellTarget, paint, place, renderedOffset, startEditing, type Placement } from "./table-cell.js"
+import { measurePoint, cellFormatter, cellTarget, paint, place, startEditing, type Placement } from "./table-cell.js"
 import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
@@ -37,7 +37,8 @@ export class TableGrid {
   private readonly previews = new Map<HTMLTableCellElement, AbortController>()
   private readonly lifetime: AbortController
   constructor(readonly view: EditorView, public raw: string, readonly options: TableOptions,
-    readonly image: InlineImage | undefined, private readonly reveal: (from: number, to: number) => void) {
+    readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined,
+    private readonly reveal: (from: number, to: number) => void) {
     const doc = view.dom.ownerDocument
     this.lifetime = new doc.defaultView!.AbortController()
     const box = this.box = doc.createElement("div")
@@ -92,7 +93,7 @@ export class TableGrid {
         this.previews.set(cell, controller)
       }
       return image(this.view, node, source, controller.signal)
-    }))
+    }), this.html)
   }
   destroy() {
     for (const controller of this.previews.values()) controller.abort()
@@ -122,7 +123,7 @@ export class TableGrid {
       this.current = pos
       this.previews.get(cell)?.abort()
       this.previews.delete(cell)
-      this.editing = { pos, editor: startEditing(this.view, cell, pos, cellText(this.text(pos)),
+      this.editing = { pos, editor: startEditing(this.view, cell, pos, cellText(this.text(pos)), placement != null && typeof placement === "object",
         (e, editor) => this.key(e, pos, editor), update => this.sync(pos, update)) }
     }
     this.refreshTools?.(pos)
@@ -555,8 +556,8 @@ export class TableGrid {
     return true
   }
 
-  // Read offsets in the rendered label before revealing its delimiters.
-  // A point on a different row is resolved by the newly mounted editor.
+  // Save the visual endpoints before replacing the rendered label. The
+  // embedded editor measures them with its own folding and inline styles.
   private finishDrag(origin: Cell) {
     const area = this.area
     if (same(this.editing?.pos, origin) || !this.live()) return
@@ -565,18 +566,12 @@ export class TableGrid {
     const rects = selection?.rangeCount && this.table.contains(selection.anchorNode)
       ? selection.getRangeAt(0).getClientRects() : []
     const start = rects[0], end = rects[rects.length - 1]
-    const cell = this.cell(origin)
-    const from = start && renderedOffset(cell, start.left, start.top + start.height / 2)
-    const to = end && renderedOffset(cell, end.right, end.top + end.height / 2)
     const before = area && (area.head.row < origin.row || area.head.row === origin.row && area.head.col < origin.col)
-    this.enter(origin, before ? 0 : Infinity)
-    const editor = this.editing?.editor
-    if (start && end && editor) {
-      const first = { x: start.left, y: start.top + start.height / 2 }
-      const last = { x: end.right, y: end.top + end.height / 2 }
-      const anchor = from ?? editor.posAtCoords(first, false), head = to ?? editor.posAtCoords(last, false)
-      editor.dispatch({ selection: { anchor: Math.min(anchor, head), head: Math.max(anchor, head) } })
-    }
+    const rtl = selection?.toString().match(/[\p{L}]/u)?.[0].match(/[\u0590-\u08ff]/)
+    this.enter(origin, start && end ? {
+      x: rtl ? start.right : start.left, y: start.top + start.height / 2,
+      end: { x: rtl ? end.left : end.right, y: end.top + end.height / 2 },
+    } : before ? 0 : Infinity)
     if (area) this.select(area.anchor, area.head, true)
     this.ignoreClick = true
   }
@@ -615,7 +610,7 @@ export class TableGrid {
       }
       if ((event.detail && this.ignoreClick) || (event.target as Element).closest(".cm-lp-cell-editor")) return
       if (activateLink(this.view, event)) return
-      this.enter(pos, event.detail ? caretAt(cell, event) : "all")
+      this.enter(pos, event.detail ? measurePoint(cell, event) : "all")
     }
   }
 

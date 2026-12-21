@@ -9,7 +9,7 @@ import { tableModel } from "./table-model.js"
 import { TableGrid, grids, visibleGrids } from "./table-grid.js"
 import type { TableOptions } from "./table-menu.js"
 import { menuTheme } from "./menu.js"
-import { inlineImage, type InlineImage } from "./inline-editor.js"
+import { inlineHTML, inlineImage, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { cellTheme } from "./table-cell.js"
 
 export type { TableCommand, TableContext, TableMenuItem, TableOptions } from "./table-menu.js"
@@ -18,20 +18,20 @@ export type { TableAction, TableSelection } from "./table-model.js"
 
 class Grid extends WidgetType {
   constructor(readonly raw: string, readonly readOnly: boolean, readonly selected: boolean,
-    readonly options: TableOptions, readonly image: InlineImage | undefined) { super() }
+    readonly options: TableOptions, readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined) { super() }
   eq(other: Grid) {
     return this.raw === other.raw && this.readOnly === other.readOnly && this.selected === other.selected &&
-      this.options === other.options && this.image === other.image
+      this.options === other.options && this.image === other.image && this.html === other.html
   }
   updateDOM(dom: HTMLElement) {
     const grid = grids.get(dom)
-    if (!grid || grid.raw !== this.raw || grid.options !== this.options || grid.image !== this.image ||
+    if (!grid || grid.raw !== this.raw || grid.options !== this.options || grid.image !== this.image || grid.html !== this.html ||
         dom.dataset.readonly !== String(this.readOnly)) return false
     dom.classList.toggle("cm-lp-table-selected", this.selected)
     return true
   }
   toDOM(view: EditorView) {
-    const grid = new TableGrid(view, this.raw, this.options, this.image, (from, to) => {
+    const grid = new TableGrid(view, this.raw, this.options, this.image, this.html, (from, to) => {
       view.dispatch({ effects: editSource.of({ from, to }), selection: { anchor: from + 1 }, scrollIntoView: true })
       view.focus()
     })
@@ -178,12 +178,13 @@ const theme = EditorView.baseTheme({
   ".cm-lp-table th": { fontWeight: "600" },
   ".cm-lp-table td, .cm-lp-table th": {
     minWidth: "4em", padding: "0", position: "relative", verticalAlign: "top", userSelect: "text",
-    border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "anywhere", boxSizing: "border-box",
+    border: "1px solid var(--cm-lp-border,#8885)", cursor: "text", overflowWrap: "normal", wordBreak: "normal", boxSizing: "border-box",
   },
   ".cm-lp-cell-text, .cm-lp-table .cm-lp-cell-editor": { padding: "4px 8px", boxSizing: "border-box", whiteSpace: "break-spaces" },
   ".cm-lp-table [aria-selected=true] .cm-lp-cell-text": { userSelect: "none" },
   ".cm-lp-cell-text:empty::before": { content: "'\u00a0'" },
-  ".cm-lp-table u": { color: "var(--cm-lp-accent,#9870ea)" },
+  ".cm-lp-cell-text b": { fontWeight: "600" },
+  ".cm-lp-table u, .cm-lp-cell-note": { color: "var(--cm-lp-accent,#9870ea)" },
   ".cm-lp-table-source": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em" },
   ".cm-lp-table table:focus, .cm-lp-table :is(td,th):focus": { outline: "none" },
   ".cm-lp-table table:not(.cm-lp-has-selection) :is(td,th):focus-within": {
@@ -232,7 +233,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     }
     if (!raw) return
     const selected = state.selection.ranges.some(r => r.from <= node.from && r.to >= node.to)
-    const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0])
+    const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0])
     ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
   })
   return { syntax: tableSyntax, source: true, theme: [sourceTable, display, follow, boundaries, navigation, theme, cellTheme, menuTheme,

@@ -757,6 +757,20 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  await t.test("empty and repeated wiki aliases do not turn a caret into a text selection", async () => {
+    for (const raw of ["[[Note|]]", "[[|]]", "[[Note||]]"]) {
+      const doc = "x\n\n" + raw + "\n\ny"
+      await mount(doc)
+      await key.press("ArrowDown")
+      await key.press("ArrowDown")
+      assert.equal(await head(), 3 + raw.length)
+      assert.equal(await selected(), "")
+      assert.equal(await read(), doc)
+    }
+    await mount("x\n\n[[Title|a|b]] [[#]] [[Title|#name]] [[|alias]]")
+    assert.deepEqual(await get(".cm-lp-internal").allTextContents(), ["ab", "#", "name", "alias"])
+  })
+
   await t.test("internal targets, title chains, hover cancellation and completions", async () => {
     const doc = "Start\n\n# Parent\n\n## Child\n\nline ^x\n\n[[#Parent#Child|head]] [[#^x]] [alias](My%20Note.md#^id)"
     await mount(doc)

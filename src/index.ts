@@ -189,6 +189,14 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
       }
       const pair = spec.previewPair
       if (!pair) return
+      // Even if a label has no text, the navigation command must not
+      // turn an empty caret into a selection of the entire link.
+      if (pair.start === pair.end) {
+        const edge = point < pair.start ? pair.from : pair.to
+        if (from === point) from = edge
+        if (to === point) to = edge
+        return
+      }
       // At a soft wrap the leading delimiters may be at the end of
       // the previous visual line. Respect the boundary chosen by CM.
       if (wrap && point === range.head && (point === pair.start && pair.from > state.doc.lineAt(point).from ||

@@ -13,7 +13,7 @@ test("Table interactions in Chrome", async t => {
       import { core, setPreviewMode } from "pickaxe-md/core"
       import { createTables } from "pickaxe-md/tables"
       import { internalLinks } from "pickaxe-md/internal"
-      import { richPaste } from "pickaxe-md/html"
+      import { htmlBlocks, richPaste } from "pickaxe-md/html"
       import { undo, redo } from "@codemirror/commands"
       window.mount = (doc, kind) => {
         window.view?.destroy()
@@ -39,6 +39,7 @@ test("Table interactions in Chrome", async t => {
           extensions: [core({appearance:"dark", features:[createTables(options),
             internalLinks(kind === "links" ? {open:ref=>events.push(ref.path)} : {})],
             onOpenLink:kind === "links" ? url=>events.push(url) : undefined}), richPaste(),
+            kind === "html" ? htmlBlocks(raw => !raw.includes("denied")) : [],
             EditorState.readOnly.of(kind === "readOnly"), kind === "filtered" ? EditorState.changeFilter.of(tr => !tr.newDoc.toString().includes("!")) : []] })
         view.focus()
       }
@@ -103,6 +104,54 @@ test("Table interactions in Chrome", async t => {
     await page.mouse.move(...await point(to), { steps: 8 })
     await page.mouse.up()
   }
+
+  await t.test("inactive cells render decoded labels without changing Markdown or fetching embedded resources", async () => {
+    const rows = [
+      ["[[Folder/Note#Area#Child]]", "Folder/Note > Area > Child"], ["[[#^key]]", "^key"], ["[[Note\\|0]]", "0"],
+      ["unclosed **text", "unclosed **text"], ["a %%comment%% b", "a  b"], ["a %%open", "a %%open"],
+      ["[id][unknown]", "[id][unknown]"], ["[local](note.md \"title\")", "local"], ["a ^block-id", "a "],
+      ["[^id] ^[note] ^[more]", "id [1] [2]"], ["&amp; &lt;b&gt; &#x1f342;", "& <b> 🍂"],
+      ["`a\\|b`", "a\\|b"], ["<b>**strong**</b>", "strong"], ["<span onclick='alert(1)'>hi</span>", "hi"],
+      ["<u>denied</u>", "<u>denied</u>"], ["<img src=absent>", "<img src=absent>"],
+    ]
+    const doc = "Start\n\n| A | B |\n|---|---|\n" + rows.map(([raw]) => "| " + raw + " | one |").join("\n") + "\n\nEnd"
+    await mount("html",doc)
+    assert.deepEqual(await get("td:first-child .cm-lp-cell-text").allTextContents(), rows.map(([,text]) => text))
+    assert.equal(await get("td [onclick], td img, td script").count(), 0)
+    assert.equal(await get("td b b").count(), 1)
+    await page.evaluate(() => mode("source"))
+    assert.equal(await get("table").count(), 0)
+    assert.equal(await read(), doc)
+    await mount("",doc)
+    assert.equal(await cell(13,0).textContent(), "<b>strong</b>")
+  })
+
+  await t.test("the first hit in a formatted cell measures the label before revealing source", async () => {
+    for (const [markup,selector,expected] of [
+      ["<em>hello</em> world","em",14],
+      ["**strong**","b",5],
+      ["one<br>**bold**","b",8],
+      ["a &amp; tail",".cm-lp-cell-text",2],
+    ]) {
+      const doc = "x\n\n| Header | More |\n|---|---|\n| "+markup+" | normal |\n\ny"
+      await mount("html",doc)
+      await cell(1,0).locator(selector).click()
+      const value = markup.replace("<br>", "\n")
+      assert.deepEqual(await current(), [1,0,value,expected,expected,true], markup)
+      await page.evaluate(() => mode("source"))
+      assert.equal(await read(),doc)
+    }
+  })
+
+  await t.test("a context click after hidden breaks targets the exact link in decoded text", async () => {
+    const doc = "x\n\n| Header | More |\n|---|---|\n| %%hide<br>me%% [[Note\\|Alias]] | normal |\n\ny"
+    await mount("render",doc)
+    await cell(1,0).locator(".cm-lp-internal").click(right)
+    assert.deepEqual(await page.evaluate(() => context.target), { kind:"internal",value:"Note",from:14,to:24 })
+    await page.evaluate(() => invoke("editLink"))
+    assert.deepEqual((await current()).slice(3),[14,24,true])
+    assert.equal(await read(),doc)
+  })
 
   await t.test("rendered links and active links or tags keep their table actions", async () => {
     const samples = [

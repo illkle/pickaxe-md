@@ -4,21 +4,33 @@ import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/v
 import { EditorSelection, Prec } from "@codemirror/state"
 import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, selectDocEnd, selectDocStart,
   selectPageDown, selectPageUp } from "@codemirror/commands"
-import { inlineEditor, parentEditor } from "./inline-editor.js"
+import { inlineEditor, inlineHTML, parentEditor, type InlineHTML } from "./inline-editor.js"
 import { htmlPaste, pasteSupport } from "./paste.js"
 import type { Cell } from "./table-model.js"
-import { externalDestination } from "./markers.js"
+import { externalDestination, measuringInline } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
 import { highlightColor } from "./colors.js"
 import { stripFormatting, surround, type FormatCommand } from "./format.js"
 import { nodeTarget } from "./menu-target.js"
 
 const inlineParser = parser.configure([coreSyntax, {
-  defineNodes: ["CellLink"],
+  defineNodes: ["CellLink", "CellFootnote", "CellInlineNote", "CellId"],
   parseInline: [{
     name: "TableInline", before: "Link",
     parse(cx, ch, pos) {
+      if (ch === 94) {
+        if (cx.char(pos + 1) === 91) {
+          const end = cx.text.indexOf("]", pos - cx.offset + 2)
+          if (end > pos - cx.offset + 2) return cx.addElement(cx.elt("CellInlineNote", pos, cx.offset + end + 1))
+        }
+        if (/\s/.test(cx.slice(pos - 1, pos)) && /^\^[\w-]+$/.test(cx.slice(pos, cx.end)))
+          return cx.addElement(cx.elt("CellId", pos, cx.end))
+      }
       if (ch !== 33 && ch !== 91) return -1
+      if (ch === 91 && cx.char(pos + 1) === 94) {
+        const note = /^\[\^[^\]\s]+\]/.exec(cx.text.slice(pos - cx.offset))
+        if (note) return cx.addElement(cx.elt("CellFootnote", pos, pos + note[0].length))
+      }
       const match = /^!?\[\[[^\]\n]+\]\]/.exec(cx.text.slice(pos - cx.offset))
       if (!match) return -1
       return cx.addElement(cx.elt("CellLink", pos, pos + match[0].length))
@@ -26,7 +38,7 @@ const inlineParser = parser.configure([coreSyntax, {
   }],
 }])
 const tags: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", InlineCode: "code",
-  Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", Highlight: "mark", InlineComment: "span", Hashtag: "span", Autolink: "u" }
+  Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", Highlight: "mark", Hashtag: "span", Autolink: "u" }
 
 // The first non-empty cell determines whether to add or remove a style.
 // Apply the same decision to the rest of the selected rectangle.
@@ -41,62 +53,74 @@ export function cellFormatter(command: FormatCommand) {
   }
 }
 
-// Offsets in the editable cell, before the parser's two-character prefix.
-const offsets = new WeakMap<Node, number>()
+// Store the start of each actionable label in the decoded cell. The
+// text can contain entities, hidden comments or generated separators, so
+// offsets taken from the rendered text need not match a Markdown offset.
+const labelStart = new WeakMap<Element, number>()
 const imageEnds = new WeakMap<Node, { from: number, to: number }>()
 
-// Inspect the displayed inline span without mounting a cell editor. The
-// saved text offsets already include Markdown delimiters and decoded breaks.
 export function cellTarget(view: EditorView, cell: HTMLElement, event: MouseEvent, value: string) {
   const label = (event.target as Element).closest("u,[data-lp-tag]")
-  if (!label || !cell.contains(label)) return null
-  const offset = renderedOffset(cell, event.clientX, event.clientY) ?? (label.firstChild && offsets.get(label.firstChild))
+  const offset = label && cell.contains(label) ? labelStart.get(label) : undefined
   if (offset == null) return null
   const text = "x " + value, tree = inlineParser.parse(text)
   const read = (a: number, b: number) => text.slice(a,b)
-  for (const side of [-1, 1] as const) {
-    for (let node: SyntaxNode | null = tree.resolve(offset + 2, side); node; node = node.parent) {
-      const target = nodeTarget(view.state, node, read, 2)
-      if (target) return target
-    }
+  for (let node: SyntaxNode | null = tree.resolve(offset + 2, 1); node; node = node.parent) {
+    const target = nodeTarget(view.state, node, read, 2)
+    if (target) return target
   }
   return null
 }
 
-export function renderedOffset(cell: HTMLElement, x: number, y: number) {
-  const rect = cell.getBoundingClientRect()
-  if (y < rect.top || y >= rect.bottom) return
-  const pos = cell.ownerDocument.caretPositionFromPoint?.(Math.max(rect.left + 2, Math.min(rect.right - 2, x)), y)
-  const offset = pos && offsets.get(pos.offsetNode)
-  if (pos && offset != null && cell.contains(pos.offsetNode)) return offset + pos.offset
-}
-
-export function caretAt(cell: HTMLElement, event: MouseEvent) {
+export function measurePoint(cell: HTMLElement, event: MouseEvent) {
   const target = event.target as HTMLElement
   const image = imageEnds.get(target)
   if (image) {
     const rect = target.getBoundingClientRect()
     return event.clientX <= rect.x + rect.width / 2 ? image.from : image.to
   }
-  const at = renderedOffset(cell, event.clientX, event.clientY)
-  if (at != null) return at
-  const rect = cell.getBoundingClientRect()
-  return event.clientX < rect.left + rect.width / 2 ? 0 : Infinity
+  const selection = cell.ownerDocument.getSelection()
+  if (selection?.rangeCount && selection.isCollapsed && cell.contains(selection.anchorNode)) {
+    const rect = selection.getRangeAt(0).getClientRects()[0]
+    if (rect) return { x: rect.left, y: rect.top + rect.height / 2 }
+  }
+  return { x: event.clientX, y: event.clientY }
 }
 
 export function paint(cell: HTMLElement, raw: string,
-  renderImage?: (node: SyntaxNode, raw: string) => HTMLElement | undefined) {
+  renderImage?: (node: SyntaxNode, raw: string) => HTMLElement | undefined, html?: InlineHTML) {
   // A prefix keeps a cell starting with "#" or "-" in an inline parsing context.
   const text = "x " + raw.trim().replace(/\\\|/g, "|")
   const doc = cell.ownerDocument
   cell.replaceChildren()
-  let removed = 2
-  function literal(el: HTMLElement, from: number, to: number) {
-    if (from >= to) return
-    const node = doc.createTextNode(text.slice(from, to))
-    offsets.set(node, from - removed)
-    el.append(node)
+  const tree = inlineParser.parse(text)
+  const approved = html && text.includes("<") ? html.tags(tree, text) : undefined
+  let footnote = 0
+  // Anchors are visited in document order, including across hidden spans.
+  const breaks = /<br\s*\/?>/gi
+  let next = breaks.exec(text), removed = 2
+  function offset(position: number) {
+    while (next && next.index + next[0].length <= position) {
+      removed += next[0].length - 1
+      next = breaks.exec(text)
+    }
+    return position - removed
   }
+  function literal(el: HTMLElement, from: number, to: number, replacement?: string) {
+    if (from >= to) return
+    el.append(replacement ?? text.slice(from, to))
+  }
+  function separated(el: HTMLElement, from: number, to: number, delimiter: string, separator: string) {
+    let at = from
+    for (let i = from; i < to; i++) if (text[i] === delimiter) {
+      literal(el, at, i)
+      literal(el, i, i + 1, separator)
+      at = i + 1
+    }
+    literal(el, at, to)
+  }
+  const bare = (node: SyntaxNode) => node.name === "Link" && !node.getChild("URL") &&
+    text.slice(node.to - 3, node.to) !== "]()"
   function append(el: HTMLElement, node: SyntaxNode) {
     if (node.name === "Link" || node.name === "Autolink" || node.name === "URL") {
       const url = node.name === "URL" ? node : node.getChild("URL")
@@ -118,11 +142,12 @@ export function paint(cell: HTMLElement, raw: string,
       const start = node.from + (text[node.from] === "!" ? 3 : 2)
       const [path, label] = text.slice(start, node.to - 2).split("|")
       if (text[node.from] !== "!") {
-        el.dataset.lpTarget = path
+        if (path) el.dataset.lpTarget = path
         el.className = "cm-lp-internal"
       }
-      if (label && !/^\d+(x\d+)?$/.test(label)) literal(el, start + path.length + 1, node.to - 2)
-      else literal(el, start, start + path.length)
+      if (label != null && text[node.from] !== "!") separated(el, start + path.length + 1, node.to - 2, "|", "\\|")
+      else if (label && !/^\d+(x\d+)?$/.test(label)) literal(el, start + path.length + 1, node.to - 2)
+      else separated(el, start + Number(path.startsWith("#")), start + path.length, "#", " > ")
       return
     }
     let pos = Math.max(2, node.from)
@@ -132,28 +157,64 @@ export function paint(cell: HTMLElement, raw: string,
       el.style.color = "inherit"
       if (color.symbol) pos += 4
     }
-    if (node.name === "InlineComment") el.className = "cm-lp-comment"
     if (node.name === "Hashtag") {
       el.className = "cm-lp-tag"
       el.dataset.lpTag = text.slice(node.from + 1, node.to)
     }
+    const brackets = bare(node)
     for (let child = node.firstChild; child; child = child.nextSibling) {
-      literal(el, pos, child.from)
-      const tag = child.name === "URL" && !["Link", "Image", "Autolink"].includes(node.name) ? "u" : tags[child.name]
-      if (child.name === "HTMLTag" && /^<br\s*\/?>$/i.test(text.slice(child.from, child.to))) {
+      if (node.name === "InlineCode") separated(el, pos, child.from, "|", "\\|")
+      else literal(el, pos, child.from)
+      if (!brackets && (node.name === "Link" || node.name === "Image") && child.name === "LinkMark" &&
+        text[child.from] === "]") return
+      const tag = bare(child) ? null : child.name === "URL" && !["Link", "Image", "Autolink"].includes(node.name) ? "u" : tags[child.name]
+      const paired = approved?.get(child.from)
+      if (paired && child.name === "HTMLTag") {
+        if (paired[0] === "/") el = el.parentElement!
+        else {
+          const element = doc.createElement(paired)
+          el.append(element)
+          el = element
+        }
+      } else if (child.name === "HTMLTag" && /^<br\s*\/?>$/i.test(text.slice(child.from, child.to))) {
         el.append(doc.createElement("br"))
-        removed += child.to - child.from - 1
+      } else if (child.name === "CellFootnote" || child.name === "CellInlineNote") {
+        if (child.name === "CellFootnote") literal(el, child.from + 2, child.to - 1)
+        else {
+          const note = doc.createElement("sup")
+          const link = doc.createElement("a")
+          link.className = "cm-lp-cell-note"
+          literal(link, child.from, child.to, "[" + ++footnote + "]")
+          note.append(link)
+          el.append(note)
+        }
+      } else if (child.name === "InlineComment" || child.name === "CellId") {
+        if (child.name === "InlineComment" && text.indexOf("%%", child.from + 2) < 0)
+          literal(el, child.from, child.to)
+      } else if (child.name === "Entity") {
+        const entity = text.slice(child.from, child.to)
+        if (/^&(?:[a-z][a-z0-9]{1,32}|#\d{1,8}|#x[\da-f]{1,6});$/i.test(entity)) {
+          // Decode only the single entity token. No element or attribute
+          // can be introduced into the host DOM by its value.
+          const decoder = doc.createElement("textarea")
+          decoder.innerHTML = entity
+          literal(el, child.from, child.to, decoder.value)
+        } else literal(el, child.from, child.to)
+      } else if (child.name === "OpenMark" || child.name === "LinkMark" && brackets) {
+        literal(el, child.from, child.to)
       } else if (tag) {
         if (renderImage && (child.name === "Image" || child.name === "CellLink" && text[child.from] === "!")) {
           const image = renderImage(child, text.slice(child.from, child.to))
           if (image) {
-            imageEnds.set(image, { from: child.from - removed, to: child.to - removed })
+            imageEnds.set(image, { from: offset(child.from), to: offset(child.to) })
             el.append(image)
             pos = child.to
             continue
           }
         }
         const part = doc.createElement(tag)
+        if (tag === "u" || child.name === "Hashtag") labelStart.set(part, offset(child.from))
+        if (child.name === "InlineCode") part.className = "cm-lp-code"
         append(part, child)
         el.append(part)
       } else if (child.name === "Escape") literal(el, child.from + 1, child.to)
@@ -164,25 +225,35 @@ export function paint(cell: HTMLElement, raw: string,
   }
   const content = doc.createElement("div")
   content.className = "cm-lp-cell-text"
-  append(content, inlineParser.parse(text).topNode)
+  append(content, tree.topNode)
   cell.append(content)
 }
 
-export type Placement = number | "all" | "lastLine"
+interface Point { x: number, y: number }
+export type Placement = number | "all" | "lastLine" | (Point & { end?: Point })
 
 export function place(editor: EditorView, placement: Placement) {
   const size = editor.state.doc.length
-  const head = placement === "all" ? size : placement === "lastLine"
-    ? editor.moveToLineBoundary(EditorSelection.cursor(size), false, true).from
+  const point = typeof placement === "object" ? placement : null
+  const head = typeof placement === "object" ? editor.posAtCoords(placement.end ?? placement, false)
+    : placement === "all" ? size
+    : placement === "lastLine" ? editor.moveToLineBoundary(EditorSelection.cursor(size), false, true).from
     : Math.min(size, placement)
-  editor.dispatch({ selection: { anchor: placement === "all" ? 0 : head, head } })
+  const anchor = point?.end ? editor.posAtCoords(point, false) : placement === "all" ? 0 : head
+  editor.dispatch({ selection: { anchor, head } })
   editor.focus()
 }
 
-export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, text: string,
+export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, text: string, measure: boolean,
   onKey: (event: KeyboardEvent, view: EditorView) => boolean, onUpdate: (update: ViewUpdate) => void) {
-  const style = cell.ownerDocument.defaultView!.getComputedStyle(cell)
-  const width = Math.max(1, cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
+  if (measure) {
+    // Match the static grid until the first hit test. Revealing source
+    // can otherwise widen a column and move the cell under the pointer.
+    const { width, height } = cell.getBoundingClientRect()
+    cell.style.width = width + "px"
+    cell.style.height = height + "px"
+    cell.ownerDocument.defaultView!.setTimeout(() => { cell.style.width = cell.style.height = "" })
+  }
   cell.replaceChildren()
   // Page and document shortcuts operate on the note. The parent already
   // holds the mapped cell selection, including its original direction.
@@ -210,20 +281,20 @@ export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, t
       ])),
       EditorView.contentAttributes.of({ "aria-label": "Row " + (pos.row + 1) + ", column " + (pos.col + 1) }),
       EditorView.editorAttributes.of({ class: "cm-lp-cell-editor" }),
-      EditorView.lineWrapping, pasteSupport, parentEditor.of(parent),
+      EditorView.lineWrapping, pasteSupport, parentEditor.of(parent), measure ? measuringInline : [],
       parent.state.facet(htmlPaste).map(convert => htmlPaste.of(convert)),
       parent.state.facet(inlineEditor).map(make => make()),
+      parent.state.facet(inlineEditor).length ? parent.state.facet(inlineHTML).map(provider => provider.extension) : [],
       EditorView.updateListener.of(onUpdate),
     ],
   })
-  editor.dom.style.minWidth = width + "px"
   return editor
 }
 
 export const cellTheme = EditorView.baseTheme({
   ".cm-lp-table .cm-lp-cell-editor": { height: "auto", outline: "none", textAlign: "inherit", font: "inherit", userSelect: "text" },
   ".cm-lp-cell-editor > .cm-scroller": { overflow: "visible", font: "inherit", letterSpacing: "inherit", textAlign: "inherit" },
-  ".cm-lp-cell-editor .cm-content": { padding: "0", margin: "0", maxWidth: "none", minWidth: "100%", font: "inherit", caretColor: "currentColor" },
+  ".cm-lp-cell-editor .cm-content": { padding: "0", margin: "0", maxWidth: "none", minWidth: "100%", width: "auto", wordBreak: "normal", overflowWrap: "normal", font: "inherit", caretColor: "currentColor" },
   ".cm-lp-cell-editor .cm-line": { padding: "0" },
   ".cm-lp-table .cm-lp-cell-editor.cm-focused": { outline: "none" },
 })

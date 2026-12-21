@@ -2,11 +2,13 @@ import { syntaxTree } from "@codemirror/language"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import { htmlPaste, pasteSupport } from "./paste.js"
 import { literalRanges, previewMode, previewSelection } from "./index.js"
-import { Prec, type EditorState } from "@codemirror/state"
+import { Prec } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
 import { previewBlocks } from "./preview-blocks.js"
+import { measuringInline } from "./markers.js"
+import { inlineHTML } from "./inline-editor.js"
 
 const tags = "a p div span section article strong b em i u del s mark sub sup small blockquote code pre kbd br hr h1 h2 h3 h4 h5 h6 ul ol li table thead tbody tr td th details summary".split(" ")
 function clean(doc: Document, html: string, paste = false) {
@@ -76,11 +78,12 @@ const inlineTags = new Set("a span strong b em i u del s mark sub sup small code
 
 // Pair Lezer tag tokens within one Markdown container. Nested tags belong
 // to the outer fragment. Incomplete and mismatched pairs remain editable.
-function inlineSpans(state: EditorState) {
+function inlineSpans(tree: Tree, read: (a: number, b: number) => string,
+  pair?: (start: number, close: number, end: number, tag: string) => void) {
   const result = new Map<number, number>()
   const opens: { start: number, tag: string }[] = []
   let parent: SyntaxNode | null = null
-  syntaxTree(state).iterate({ enter(n) {
+  tree.iterate({ enter(n) {
     if (n.name === "FencedCode" || n.name === "CodeBlock") return false
     if (n.name !== "HTMLTag") return
     const container = n.node.parent
@@ -88,7 +91,7 @@ function inlineSpans(state: EditorState) {
       opens.length = 0
       parent = container
     }
-    const token = state.doc.sliceString(n.from, n.to)
+    const token = read(n.from, n.to)
     const tag = /^<\/?([\w-]+)/.exec(token)?.[1].toLowerCase()
     if (!tag || !inlineTags.has(tag) || token.endsWith("/>")) return
     if (tag === "br") {
@@ -96,7 +99,10 @@ function inlineSpans(state: EditorState) {
     } else if (token.startsWith("</")) {
       const match = opens.pop()
       if (match?.tag !== tag) opens.length = 0
-      else if (!opens.length) result.set(match.start, n.to)
+      else {
+        pair?.(match.start, n.from, n.to, tag)
+        if (!opens.length) result.set(match.start, n.to)
+      }
     } else {
       opens.push({ start: n.from, tag })
     }
@@ -118,16 +124,29 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
   const inline = previewBlocks("HTMLTag", (node, state, ranges) => {
     const tree = syntaxTree(state)
     let spans = cache.get(tree)
-    if (!spans) cache.set(tree, spans = inlineSpans(state))
+    if (!spans) cache.set(tree, spans = inlineSpans(tree, (a, b) => state.doc.sliceString(a, b)))
     const { from } = node, to = spans.get(from)
     if (to == null) return
     const raw = state.doc.sliceString(from, to)
-    const editing = previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+    const editing = !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
     const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
       Decoration.replace({ widget: new HTMLPreview(raw, false) })
     ranges.push(presentation.range(from, to))
   })
-  return [blocks, inline, literalRanges.from(inline, value => value.decorations)]
+  const extension = [inline, literalRanges.from(inline, value => value.decorations)]
+  return [blocks, extension, inlineHTML.of({
+    extension,
+    tags(tree, text) {
+      const tags = new Map<number, string>()
+      inlineSpans(tree, (a, b) => text.slice(a,b), (start, close, end, name) => {
+        if (allow(text.slice(start, end))) {
+          tags.set(start, name)
+          tags.set(close, "/" + name)
+        }
+      })
+      return tags
+    },
+  })]
 }
 
 function pasteTables(converter: TurndownService) {

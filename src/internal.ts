@@ -115,10 +115,14 @@ function completion(suggest: NonNullable<InternalOptions["suggest"]>, format: In
 function destination(node: SyntaxNode, state: EditorState) {
   if (node.name === "WikiLink") {
     const raw = state.sliceDoc(node.from + 2, node.to - 2)
-    const [target, alias] = raw.split("|")
-    if (!target || alias === "") return
-    const from = alias ? node.from + 3 + target.length : node.from + 2 + Number(target.startsWith("#"))
-    return { target, from, to: node.to - 2 }
+    const target = raw.split("|", 1)[0]
+    let start = 0
+    if (target.length < raw.length) {
+      start = target.length
+      while (raw[start] === "|") start++
+    }
+    if (raw[start] === "#" && start + 1 < raw.length && raw[start + 1] !== "|") start++
+    return { target, from: node.from + 2 + start, to: node.to - 2 }
   }
   if (node.name !== "Link") return
   const url = node.getChild("URL"), [open, close] = node.getChildren("LinkMark")
@@ -131,6 +135,7 @@ function destination(node: SyntaxNode, state: EditorState) {
 
 export function internalLinks(options: InternalOptions = {}): CoreFeature {
   function opener(view: EditorView, target: string) {
+    if (!target) return
     const link = parseReference(target)
     if (link.path && !options.open) return
     return (event: MouseEvent) => {
@@ -246,11 +251,27 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       if (ref.name === "BlockId") ranges.push(Decoration.mark({ class: "cm-lp-id" }).range(ref.from, ref.to))
       if (ref.name !== "WikiLink" && ref.name !== "Link") return
       const link = destination(ref.node, state)
-      if (!link || link.from >= link.to) return
+      if (!link) return
       const active = touchesInline(ref, state)
       if (active) revealLink(ref, ranges)
-      else conceal(ranges, ref.from, link.from, link.to, ref.to)
-      ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes: { "data-lp-target": link.target, ...(active ? { "data-lp-editing": "" } : (options.open || options.dropText || link.target.startsWith("#")) && { draggable: "true", tabindex: "-1" }) } }).range(link.from, link.to))
+      else {
+        conceal(ranges, ref.from, link.from, link.to, ref.to)
+        if (ref.name === "WikiLink") {
+          for (const pipe of state.sliceDoc(link.from, link.to).matchAll(/\|(?:#(?=[^|]))?/g)) {
+            const pos = link.from + pipe.index
+            ranges.push(Decoration.replace({}).range(pos, pos + pipe[0].length))
+          }
+        }
+      }
+      if (link.from >= link.to) return
+      const attributes: Record<string, string> = {}
+      if (link.target) attributes["data-lp-target"] = link.target
+      if (active) attributes["data-lp-editing"] = ""
+      else if (link.target && (options.open || options.dropText || link.target.startsWith("#"))) {
+        attributes.draggable = "true"
+        attributes.tabindex = "-1"
+      }
+      ranges.push(Decoration.mark({ class: "cm-lp-internal", attributes }).range(link.from, link.to))
     },
   }
 }
