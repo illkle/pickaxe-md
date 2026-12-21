@@ -47,6 +47,9 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         ".cm-lp-link[data-lp-editing]:not(.cm-lp-destination)": { textDecoration: "none" },
         ".cm-lp-tag": { color: "var(--cm-lp-accent, #7d68d6)", backgroundColor: "color-mix(in srgb, var(--cm-lp-interactive,#8a5cf5) 10%, transparent)",
           borderRadius: "2em", padding: ".25em .65em", fontSize: ".875em" },
+        ".cm-lp-strong .cm-lp-tag, .cm-lp-highlight .cm-lp-tag": { color: "inherit" },
+        ".cm-lp-em .cm-lp-tag-end": { fontStyle: "normal" },
+        ".cm-lp-highlight .cm-lp-tag": { backgroundColor: "transparent" },
         ".cm-lp-tag-start": { borderStartEndRadius: "0", borderEndEndRadius: "0", paddingInlineEnd: "0" },
         ".cm-lp-tag-end": { borderStartStartRadius: "0", borderEndStartRadius: "0", paddingInlineStart: "0" },
       }),
@@ -98,7 +101,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         const from = label.from, end = label.to + 1
         const line = state.doc.lineAt(from)
         const active = source || previewSelection(state).ranges.some(r => r.from <= end && r.to >= from)
-        if (from === line.from) {
+        if (from === line.from && state.sliceDoc(from, from + 2) !== "[^") {
           ranges.push(Decoration.line({ class: "cm-lp-link-definition" }).range(line.from),
             Decoration.mark({ class: "cm-lp-link-id" }).range(from, end))
         } else {
@@ -118,9 +121,13 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       if (source && ref.name !== "URL") return
       if (ref.name === "Hashtag") {
         const attributes = { "data-lp-tag": state.doc.sliceString(ref.from + 1, ref.to) }
-        if (/^ATXHeading/.test(ref.node.parent?.name ?? "")) {
-          ranges.push(Decoration.mark({ class: "cm-lp-tag cm-lp-tag-start", attributes }).range(ref.from, ref.from + 1),
-            Decoration.mark({ class: "cm-lp-tag cm-lp-tag-end", attributes }).range(ref.from + 1, ref.to))
+        const parent = ref.node.parent?.name ?? ""
+        const embedded = /^(FormattingRun|StrongEmphasis|Emphasis|Highlight|Strikethrough|InlineNote|Open(?:InlineNote|Strong|Italic|Highlight|Strike))$/.test(parent)
+        if (embedded || /^ATXHeading/.test(parent)) {
+          if (embedded && !touchesInline(ref, state))
+            ranges.push(Decoration.replace({ previewPrefix: true }).range(ref.from, ref.from + 1))
+          else ranges.push(Decoration.mark({ class: "cm-lp-tag cm-lp-tag-start", attributes }).range(ref.from, ref.from + 1))
+          ranges.push(Decoration.mark({ class: "cm-lp-tag cm-lp-tag-end", attributes }).range(ref.from + 1, ref.to))
         } else ranges.push(Decoration.mark({ class: "cm-lp-tag", attributes }).range(ref.from, ref.to))
         return
       }
@@ -129,7 +136,8 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         if (parent && ["Link", "Image", "Autolink"].includes(parent)) return
         const active = source || touchesInline(ref, state)
         const definition = ref.node.parent
-        if (!active && definition?.name === "LinkReference" && state.doc.lineAt(definition.from).from < definition.from) {
+        if (!active && definition?.name === "LinkReference" && (state.doc.lineAt(definition.from).from < definition.from ||
+          state.sliceDoc(definition.from, definition.from + 2) === "[^")) {
           ranges.push(Decoration.replace({ previewSuffix: true }).range(ref.from, ref.to))
           return
         }

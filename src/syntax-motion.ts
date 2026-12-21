@@ -100,11 +100,11 @@ function stops(state: EditorState) {
         if (text(from + pipe - 1, from + pipe) === "\\") edge(from + pipe - 1)
         add(from + pipe, from + pipe + 1)
       }
-    } else if (name === "NoteRef" || name === "NoteLabel" || name === "InlineNote") {
+    } else if (name === "NoteRef" || name === "NoteLabel" || name === "InlineNote" || name === "OpenInlineNote") {
       const end = name === "NoteLabel" ? from + text(from, to).trimEnd().length : to
       add(from, end)
       edge(from + 2)
-      edge(end - (name === "NoteLabel" ? 2 : 1))
+      if (name !== "OpenInlineNote") edge(end - (name === "NoteLabel" ? 2 : 1))
     } else if (name === "NoteDefinition") {
       // Only the label and indentation have a style. Plain prose at the
       // end of the definition is reached from within the same line.

@@ -24,8 +24,13 @@ export const measuringInline = StateField.define<boolean>({
 
 // A continuous run of formatted tokens reveals together. Whitespace,
 // unformatted text and embedded blocks separate independent runs.
-const span = /^(StrongEmphasis|FormattingRun|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenHighlight|OpenStrike|Link|WikiLink|InlineNote|NoteRef|URL|Autolink)$/
-const neighbors = new WeakMap<Tree, Map<number, { from: number, to: number }>>()
+const span = /^(StrongEmphasis|FormattingRun|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenHighlight|OpenStrike|Link|WikiLink|InlineNote|OpenInlineNote|NoteLabel|NoteRef|URL|Autolink)$/
+interface InlineRun {
+  from: number
+  to: number
+  gaps?: { from: number, to: number }[]
+}
+const neighbors = new WeakMap<Tree, Map<number, InlineRun>>()
 function inlineRun(state: EditorState, node: SyntaxNode) {
   const tree = syntaxTree(state)
   let index = neighbors.get(tree)
@@ -37,8 +42,16 @@ function inlineRun(state: EditorState, node: SyntaxNode) {
     first = prev
   for (let next = last.nextSibling; next && next.from === last.to && span.test(next.name); next = last.nextSibling)
     last = next
-  const run = { from: first.from, to: last.to }
-  for (let part: SyntaxNode | null = first; part && part.from < run.to; part = part.nextSibling) index.set(part.from, run)
+  const run: InlineRun = { from: first.from, to: last.to }
+  for (let part: SyntaxNode | null = first; part && part.from < run.to; part = part.nextSibling) {
+    index.set(part.from, run)
+    // The # shares the italic marker on its left. The upright tag
+    // body separates that run from the italic text on the right.
+    if (part.name === "Emphasis" || part.name === "OpenItalic") {
+      for (const tag of part.getChildren("Hashtag"))
+        (run.gaps ??= []).push({ from: tag.from + 1, to: tag.to })
+    }
+  }
   return run
 }
 
@@ -52,6 +65,16 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
   if (from > line.from && outer.parent?.parent?.name === "ListItem" &&
       /^\s*\d+[.)] $/.test(line.text.slice(0, from - line.from))) from = line.from
   let to = Math.min(line.to, run.to)
+  if (run.gaps) {
+    let low = 0, high = run.gaps.length
+    while (low < high) {
+      const mid = (low + high) >> 1
+      if (run.gaps[mid].to <= at) low = mid + 1
+      else high = mid
+    }
+    if (low) from = Math.max(from, run.gaps[low - 1].to)
+    if (low < run.gaps.length) to = Math.min(to, run.gaps[low].from)
+  }
   // Embedded HTML has its own editing surface. Its edges split the
   // surrounding formatting into independently revealed pieces.
   for (const set of state.facet(literalRanges)) {

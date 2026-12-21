@@ -233,6 +233,19 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(),doc)
   })
 
+  await t.test("a bracket in a link, code or escape does not end a rendered inline note", async () => {
+    const values = ["^[a [link](https://a) b]", "^[a `]` b]", "^[x \\] y]", "^[]", "^[a [x] end"]
+    const doc = "top\n\n| A | B |\n|---|---|\n" + values.map(value => "| " + value + " | z |").join("\n") + "\n\nend"
+    await mount("", doc)
+    assert.deepEqual(await get("td:first-child .cm-lp-cell-text").allTextContents(),
+      ["[1]","[2]","[3]","[4]","^[a [x] end"])
+    await cell(1,0).click()
+    assert.equal((await current())[2], values[0])
+    await press("Tab")
+    assert.equal(await cell(1,0).textContent(),"[1]")
+    assert.equal(await read(), doc)
+  })
+
   await t.test("passive code finds matching backticks, keeps literal breaks and trims display padding only", async () => {
     const samples = [
       ["``<br>`","`<br>","<br>",0],

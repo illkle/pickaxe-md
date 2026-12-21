@@ -1,5 +1,7 @@
-import { previewMode, previewSelection } from "./index.js"
-import { syntaxTree } from "@codemirror/language"
+import { previewMode } from "./index.js"
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
+import type { MarkdownParser } from "@lezer/markdown"
+import { inlineNoteEnd } from "./inline-note.js"
 import { Text } from "@codemirror/state"
 import { Decoration, EditorView, type Command } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
@@ -7,19 +9,32 @@ import { owner } from "./inline-editor.js"
 import { linkPreview } from "./link-preview.js"
 import { conceal, touchesInline } from "./markers.js"
 
-const definition = /^\[\^([^\]\s]+)\]:[ \t]*/
+const definition = /^\[\^([^\]\s]*)\]:[ \t]*/
+const bodies = new WeakMap<MarkdownParser, MarkdownParser>()
 export const footnotes: CoreFeature = {
   inline: true, source: true,
   syntax: {
-    defineNodes: ["NoteRef", "InlineNote", { name: "NoteDefinition", block: true }, "NoteLabel"],
+    defineNodes: ["NoteRef", "InlineNote", "OpenInlineNote", { name: "NoteDefinition", block: true }, "NoteLabel"],
     parseBlock: [{
       name: "NoteDefinition", before: "LinkReference",
+      endLeaf(_cx, line) { return !line.pos && definition.test(line.text) },
       parse(cx, line) {
         const match = definition.exec(line.text.slice(line.pos))
         if (!match) return false
         const start = cx.lineStart + line.pos
+        // Definitions start in column zero. An indented reference or
+        // one inside a quote/list must not take over as the jump target.
+        if (/^(?: {4}| *\t)/.test(line.text) && cx.parentType().name === "Document") return false
+        if (line.pos) {
+          const content = line.text.slice(line.pos)
+          cx.addElement(cx.elt("Paragraph", start, start + content.length, cx.parser.parseInline(content, start)))
+          cx.nextLine()
+          return true
+        }
         const body = start + match[0].length
-        const children = [cx.elt("NoteLabel", start, body)]
+        const label = match[1]
+        const styles = /[*_`~\\=]/.test(label) ? cx.parser.parseInline(label, start + 2) : []
+        const children = [cx.elt("NoteLabel", start, start + label.length + 4, styles)]
         let end = cx.lineStart + line.text.length
         children.push(...cx.parser.parseInline(line.text.slice(body - cx.lineStart), body))
         while (cx.nextLine() && /^(?: {4}|\t)/.test(line.text)) {
@@ -45,13 +60,27 @@ export const footnotes: CoreFeature = {
           ]))
         }
         if (ch === 91) {
-          const ref = /^\[\^[^\]\s]+\]/.exec(cx.text.slice(pos - cx.offset))
+          const ref = /^\[\^[^\]\s]*\]/.exec(cx.text.slice(pos - cx.offset))
           if (ref) return cx.addElement(cx.elt("NoteRef", pos, pos + ref[0].length))
         }
+        return -1
+      },
+    }, {
+      name: "InlineNote", before: "Link",
+      parse(cx, ch, pos) {
         if (ch !== 94 || cx.char(pos + 1) !== 91) return -1
-        const end = cx.text.indexOf("]", pos - cx.offset + 2) + cx.offset
-        if (end <= pos + 2 || cx.slice(pos, end).includes("\n")) return -1
-        return cx.addElement(cx.elt("InlineNote", pos, end + 1, cx.parser.parseInline(cx.slice(pos + 2, end), pos + 2)))
+        const end = inlineNoteEnd(cx, pos)
+        const newline = end == null ? cx.text.indexOf("\n", pos - cx.offset) : -1
+        const to = end ?? (newline < 0 ? cx.end : newline + cx.offset)
+        // Another ^[ inside the body is literal. Parse all other inline
+        // syntax normally, without recursively opening nested notes.
+        let parser = bodies.get(cx.parser)
+        if (!parser) bodies.set(cx.parser, parser = cx.parser.configure({ remove: ["InlineNote"] }))
+        const children = parser.parseInline(cx.slice(pos + 2, to), pos + 2)
+        // The opening bracket is not a word boundary for a tag.
+        if (children[0]?.from === pos + 2 && parser.nodeSet.types[children[0].type].name === "Hashtag")
+          children.shift()
+        return cx.addElement(cx.elt(end == null ? "OpenInlineNote" : "InlineNote", pos, to + Number(end != null), children))
       },
     }],
   },
@@ -68,7 +97,7 @@ export const footnotes: CoreFeature = {
           if (n.name !== "NoteDefinition") return
           const label = n.node.getChild("NoteLabel")
           if (label && state.sliceDoc(label.from + 2, label.to).split("]")[0].toLowerCase() === id)
-            text = state.doc.sliceString(label.to, n.to).replace(/\n(?:\t| {4})/g, "\n")
+            text = state.doc.sliceString(label.to, n.to).replace(/^[ \t]+/, "").replace(/\n(?:\t| {4})/g, "\n")
           return false
         } })
         return text
@@ -76,6 +105,7 @@ export const footnotes: CoreFeature = {
     }),
     EditorView.baseTheme({
       ".cm-lp-note": { verticalAlign: "text-top", fontSize: ".8em", cursor: "pointer" },
+      ".cm-lp-note .cm-lp-tag": { fontSize: "inherit" },
       ".cm-lp-note[data-lp-note]": { color: "var(--cm-lp-muted,#888)" },
       ".cm-lp-definition .cm-lp-note": { verticalAlign: "baseline" },
       ".cm-lp-definition .cm-lp-note:hover": { textDecoration: "underline" },
@@ -94,7 +124,8 @@ export const footnotes: CoreFeature = {
         const parent = owner(view)
         const type = target.dataset.definition ? "NoteRef" : "NoteLabel"
         let anchor: number | undefined
-        syntaxTree(parent.state).iterate({ enter(n) {
+        const tree = ensureSyntaxTree(parent.state, parent.state.doc.length, Infinity) ?? syntaxTree(parent.state)
+        tree.iterate({ enter(n) {
           if (n.name === type && anchor == null &&
             parent.state.sliceDoc(n.from, n.to).split("]")[0].slice(2).toLowerCase() === target.dataset.lpNote!.toLowerCase()) anchor = n.from
         } })
@@ -119,13 +150,12 @@ export const footnotes: CoreFeature = {
       }
       return
     }
-    if (!["NoteLabel", "NoteRef", "InlineNote"].includes(n.name)) return
+    if (!["NoteLabel", "NoteRef", "InlineNote", "OpenInlineNote"].includes(n.name)) return
     const label = n.name === "NoteLabel"
-    const end = label ? n.from + state.doc.sliceString(n.from, n.to).trimEnd().length : n.to
-    const active = previewMode(state) === "source" || (label
-      ? previewSelection(state).ranges.some(r => r.from <= end && r.to >= n.from) : touchesInline(n, state))
+    const end = n.to
+    const active = previewMode(state) === "source" || touchesInline(n, state)
     const attributes: Record<string, string> = {}
-    if (n.name !== "InlineNote") {
+    if (label || n.name === "NoteRef") {
       attributes["data-lp-note"] = state.sliceDoc(n.from, n.to).split("]")[0].slice(2)
       if (label) attributes["data-definition"] = "true"
       if (active) attributes["data-lp-editing"] = ""
@@ -133,7 +163,8 @@ export const footnotes: CoreFeature = {
     ranges.push(Decoration.mark({ class: "cm-lp-note", attributes }).range(n.from, end))
     if (!label || active) {
       const marker = Decoration.mark({ class: "cm-lp-mark" })
-      ranges.push(marker.range(n.from, n.from + 2), marker.range(end - (label ? 2 : 1), end))
+      ranges.push(marker.range(n.from, n.from + 2))
+      if (n.name !== "OpenInlineNote") ranges.push(marker.range(end - (label ? 2 : 1), end))
     } else {
       const close = n.from + 2 + attributes["data-lp-note"].length
       conceal(ranges, n.from, n.from + 2, close, close)
@@ -157,7 +188,7 @@ export const insertFootnote: Command = view => {
   const parsed = syntaxTree(state).length
   if (parsed < state.doc.length) {
     for (const text of state.doc.iterLines(state.doc.lineAt(parsed).number)) {
-      const match = /^\s*\[\^(\d{1,15})\]:/.exec(text)
+      const match = /^\[\^(\d{1,15})\]:/.exec(text)
       if (match) highest = Math.max(highest, Number(match[1]))
     }
   }

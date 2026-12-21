@@ -1,6 +1,7 @@
 import { nativeSelection } from "./dom-selection.js"
 import { parser } from "@lezer/markdown"
 import { renderedInline } from "./rendered-inline.js"
+import { inlineNoteEnd } from "./inline-note.js"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
 import { Compartment, EditorSelection, Prec } from "@codemirror/state"
@@ -24,8 +25,8 @@ const inlineParser = parser.configure(coreSyntax).configure([renderedInline, {
     parse(cx, ch, pos) {
       if (ch === 94) {
         if (cx.char(pos + 1) === 91) {
-          const end = cx.text.indexOf("]", pos - cx.offset + 2)
-          if (end > pos - cx.offset + 2) return cx.addElement(cx.elt("CellInlineNote", pos, cx.offset + end + 1))
+          const end = inlineNoteEnd(cx, pos)
+          if (end != null) return cx.addElement(cx.elt("CellInlineNote", pos, end + 1))
         }
         if ((pos === cx.offset || /\s/.test(cx.slice(pos - 1, pos))) && /^\^[\w-]+$/.test(cx.slice(pos, cx.end)))
           return cx.addElement(cx.elt("CellId", pos, cx.end))

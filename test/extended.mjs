@@ -1197,6 +1197,43 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), nested)
   })
 
+  await t.test("footnotes after a paragraph, unfinished notes and nested link brackets keep distinct targets", async () => {
+    const doc = "Intro\n\nword[^item]\n[^item]:**answer**\n    details\n\n  [^other]: outside\n\n^[a [link](https://a) and [[t|alias]] with `]` and \\] here]\n\n^[unfinished *text*\nnext"
+    await mount(doc)
+    const line = i => get(".cm-line").nth(i).textContent()
+    assert.equal(await get("[data-definition]").count(), 1)
+    assert.equal(await line(3), "itemanswer")
+    assert.equal(await line(6), "  [^other]: outside")
+    assert.equal(await line(8), "^[a link and alias with ] and ] here]")
+    assert.equal(await line(10), "^[unfinished text")
+    assert.equal(await get(".cm-lp-note").last().textContent(), "^[unfinished text")
+    await get("[data-lp-note]").first().click(modifier)
+    assert.equal(await head(), doc.indexOf("[^item]:"))
+    assert.equal(await line(3), "[^item]:**answer**")
+    await get("[data-definition]").click(modifier)
+    assert.equal(await head(), doc.indexOf("[^item]"))
+    await cursor(doc.indexOf("alias"))
+    assert.equal(await line(8), doc.split("\n")[8])
+    await mode("source")
+    assert.equal(await read(), doc)
+    assert.deepEqual(await get(".cm-line").allTextContents(), doc.split("\n"))
+  })
+
+  await t.test("tags in styled text reveal the touching delimiters on each side of an italic run", async () => {
+    const doc = "x\n\n*a #tag b*\n\n__a #tag__\n\n^[a #tag] and ^[#tag]"
+    await mount(doc)
+    const line = i => get(".cm-line").nth(i).textContent()
+    assert.equal(await line(4), "a tag")
+    assert.equal(await line(6), "^[a tag] and ^[#tag]")
+    for (const [pos, text] of [[0,"*a #tag b"],[4,"*a #tag b"],[5,"a tag b"],[6,"a tag b"],[7,"a tag b*"],[10,"a tag b*"]]) {
+      await cursor(3 + pos)
+      assert.equal(await line(2), text)
+    }
+    await cursor(doc.indexOf("tag__") + 1)
+    assert.equal(await line(4), "__a #tag__")
+    assert.equal(await read(), doc)
+  })
+
   await t.test("language tokens, disclosure, named and inline notes, images and exact Source", async () => {
     await mount(example)
     assert.equal(await get(".tok-keyword").textContent(), "const")

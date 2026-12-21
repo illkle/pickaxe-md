@@ -54,7 +54,7 @@ function scan(cx: InlineContext) {
     // A delimiter in inline HTML must not close an outer Markdown
     // style. Retain the tags so the host can render or reveal them.
     if (name === "HTMLTag") html = Math.max(0, html + (htmlTag(cx.slice(part.from, part.to))?.depth ?? 0))
-    if (name === "Link" || name === "Image" || name === "InlineComment" || name === "InlineNote")
+    if (name === "Link" || name === "Image" || name === "InlineComment" || name === "InlineNote" || name === "OpenInlineNote")
       tokens.push(...cx.parser.parseInline(cx.slice(part.from, part.to), part.from))
     else tokens.push(part)
   }
@@ -65,8 +65,22 @@ function scan(cx: InlineContext) {
     while (index < protectedParts.length && protectedParts[index].to <= from) include(protectedParts[index++])
     const part = protectedParts[index]
     if (part && part.from < to) {
-      pattern.lastIndex = part.to - offset
-      continue
+      // A trailing double underscore can close a strong span after a
+      // tag. Internal underscores and a single suffix belong to the tag.
+      const suffix = symbol === "_" && active & 2 && symbols[2] === "_" &&
+        cx.parser.nodeSet.types[part.type].name === "Hashtag" && /_{2,3}$/.exec(cx.slice(part.from, part.to))
+      if (suffix && part.to - suffix[0].length > part.from + 1) {
+        const close = part.to - suffix[0].length
+        if (from < close) {
+          pattern.lastIndex = close - offset
+          continue
+        }
+        include(cx.elt("Hashtag", part.from, close))
+        index++
+      } else {
+        pattern.lastIndex = part.to - offset
+        continue
+      }
     }
     if (html) continue
     const before = text[start - 1], after = text[start + size]
