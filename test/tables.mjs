@@ -170,6 +170,26 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(),doc)
   })
 
+  await t.test("literal break tags and escaped pipes keep host menu coordinates after Tab and Source", async () => {
+    const raw = "`x<br>`<br/>hi<BR>[[Note\\|Alias]]"
+    const decoded = "`x<br>`<br/>hi\n[[Note|Alias]]"
+    const doc = "x\n\n| Header | More |\n|---|---|\n| " + raw + " | normal |\n\ny"
+    await mount("render", doc)
+    const link = cell(1,0).locator(".cm-lp-internal")
+    await link.click(right)
+    const from = decoded.indexOf("Note"), to = decoded.indexOf("]]")
+    assert.deepEqual(await page.evaluate(() => context.target), { kind:"internal",value:"Note",from,to })
+    await page.evaluate(() => invoke("editLink"))
+    assert.deepEqual(await current(), [1,0,decoded,from,to,true])
+    await press("Tab Shift+Tab")
+    assert.deepEqual(await current(), [1,0,decoded,0,decoded.length,true])
+    await page.evaluate(() => mode("source"))
+    assert.equal(await read(), doc)
+    await select(doc.indexOf("Note"))
+    await page.evaluate(() => mode("live"))
+    assert.deepEqual(await current(), [1,0,decoded,from,from,true])
+  })
+
   await t.test("rendered links and active links or tags keep their table actions", async () => {
     const samples = [
       ["[[Note\\|Label]]", ".cm-lp-internal", "Note", [2,12]],

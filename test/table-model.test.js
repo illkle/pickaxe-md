@@ -113,6 +113,40 @@ test("cell offsets map across pipes, soft breaks, Unicode and repeated typing", 
   assert.deepEqual(tableModel(plain.serialize()).rows.map(r => r.values.length), [2,2])
 })
 
+test("cell offsets decode only bare breaks outside backticks", () => {
+  const values = [
+    ["one<br/>two", "one<br/>two"], ["one<br />two", "one<br />two"],
+    ["x<Br>y", "x\ny"], ["x`foo<br>bar`y", "x`foo<br>bar`y"],
+    ["a``<br>``<br>b", "a``<br>``\nb"], ["`x<br>y", "`x\ny"],
+    ["`x\\|y<br>`<BR>[[a\\|b]]", "`x|y<br>`\n[[a|b]]"],
+  ]
+  for (const [raw, decoded] of values) {
+    const model = tableModel("| A | B |\n|---|---|\n| " + raw + " | b |")
+    assert.equal(cellText(raw), decoded)
+    const cell = { row: 1, col: 0 }
+    const start = model.offset(cell, 0)
+    for (let at = 0; at <= decoded.length; at++) {
+      const col = model.offset(cell, at) - start + 2
+      assert.deepEqual(model.locate(2, col, col), { pos: cell, anchor: at, head: at }, raw)
+    }
+  }
+})
+
+test("a terminal backslash never escapes the next cell or duplicates itself", () => {
+  for (const row of ["| v | w |", "|v|w|", "v|w"]) for (let n = 1; n <= 4; n++) {
+    const raw = row.startsWith("|") ? "|A|B|\n|---|---|\n" : "A|B\n---|---\n"
+    const model = tableModel(raw + row)
+    const text = "v" + "\\".repeat(n)
+    model.write(1, 0, text)
+    const again = tableModel(model.serialize())
+    assert.deepEqual(again.rows[1].values.map(cellText), [text, "w"])
+    assert.equal(model.offset({ row:1, col:0 }, text.length), model.serialize().indexOf("v") + text.length)
+  }
+  const model = tableModel("A|B\n---|---\nv|w\\")
+  model.edit("left", 1, 1)
+  assert.deepEqual(tableModel(model.serialize()).rows[1].values.map(cellText), ["w\\","v"])
+})
+
 test("short rows are virtual and a short alignment rule never loses a source cell", () => {
   const raw = "| A | B | raw |\n| --- | ---: |\n| c |\n| 1 | 2 | {{unknown}} |"
   const model = tableModel(raw)

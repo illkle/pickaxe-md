@@ -36,27 +36,48 @@ const stringify = (line: Row) => line.before + line.values.join("|") + line.afte
 
 export function escapeCell(text: string) {
   return text.replace(/\r\n?|\n/g, "<br>").replace(/\\.|\|/g, match => match === "|" ? "\\|" : match)
-    .replace(/(\\+)$/, end => end.length % 2 ? end + "\\" : end)
+}
+
+// Only the exact <br> spelling (case-insensitive) becomes one position
+// in the cell editor. Keep HTML variants and inline code editable verbatim.
+// A pending backtick run protects breaks only once it has a closing run.
+export function cellBreaks(text: string) {
+  const positions: number[] = []
+  if (!text.includes("<")) return positions
+  let open = 0, pending = 0
+  for (const token of text.matchAll(/`+|<br>/gi)) {
+    if (token[0][0] === "<") positions.push(token.index)
+    else {
+      if (open) positions.length = pending
+      open = Math.max(0, token[0].length - open)
+      pending = positions.length
+    }
+  }
+  return positions
 }
 
 export function cellText(raw: string) {
-  return raw.trim().replace(/\\\|/g, "|").replace(/<br\s*\/?>/gi, "\n")
+  const text = raw.trim().replace(/\\\|/g, "|")
+  let result = "", start = 0
+  for (const at of cellBreaks(text)) {
+    result += text.slice(start, at) + "\n"
+    start = at + 4
+  }
+  return result + text.slice(start)
 }
 
-// An escaped pipe and an HTML line break each occupy one position in
-// the cell document. A source caret inside either stays before it.
-function cellStep(text: string, index: number) {
-  if (text.startsWith("\\|", index)) return 2
-  if (text[index] === "<") return /^<br\s*\/?>/i.exec(text.slice(index))?.[0].length ?? 1
-  return 1
+// An escaped pipe and a soft break each occupy one position. A source
+// caret inside either stays before it.
+function cellStep(text: string, index: number, breaks: Set<number>) {
+  return text[index] === "\\" && text[index + 1] === "|" ? 2 : breaks.has(index) ? 4 : 1
 }
 
 function cellOffset(raw: string, offset: number) {
-  const text = raw.trim()
+  const text = raw.trim(), breaks = new Set(cellBreaks(text))
   const end = Math.min(text.length, offset - (raw.length - raw.trimStart().length))
   let position = 0
   for (let i = 0; i < end;) {
-    i += cellStep(text, i)
+    i += cellStep(text, i, breaks)
     if (i <= end) position++
   }
   return position
@@ -66,9 +87,19 @@ function delimiter(align: Alignment) {
   return align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---"
 }
 
+// Separate a final unpaired backslash from a following pipe with
+// padding. Doubling the slash would change the editable cell value.
+function padPipe(row: Row, index: number) {
+  const value = row.values[index]
+  if (!value?.endsWith("\\")) return
+  let start = value.length - 1
+  while (value[start - 1] === "\\") start--
+  if ((value.length - start) % 2) row.values[index] += " "
+}
+
 // If an edit made an outer cell empty its separator would otherwise be parsed
 // as an optional outer pipe on the next pass.
-function protectEdges(line: Row) {
+function protectEdges(line: Row, changed?: number) {
   const last = line.values.length - 1
   if (last < 0) return
   if (!last) {
@@ -78,6 +109,11 @@ function protectEdges(line: Row) {
     line.values[0] ||= " "
     line.values[last] ||= " "
   } else if (!line.values[last].trim()) line.after ||= "|"
+  if (changed != null) {
+    if (line.after || changed < last) padPipe(line, changed)
+  } else {
+    for (let i = 0; i <= last; i++) if (line.after || i < last) padPipe(line, i)
+  }
 }
 
 export function tableModel(raw: string) {
@@ -94,6 +130,7 @@ export function tableModel(raw: string) {
     return cell.endsWith(":") ? cell.startsWith(":") ? "center" : "right" : cell.startsWith(":") ? "left" : null
   }
   function fill(row: Row, count = width()) {
+    if (row.values.length < count) padPipe(row, row.values.length - 1)
     while (row.values.length < count) row.values.push(row === separator ? " --- " : "  ")
   }
   // An input supplies the entire value on each change. Keep the original
@@ -109,7 +146,7 @@ export function tableModel(raw: string) {
     const value = escapeCell(text)
     line.values[c] = cell.trim() ? cell.replace(/\S.*\S|\S/, () => value) : " " + value + " "
     if (!r && line.before && !line.values[c]) line.values[c] = " "
-    protectEdges(line)
+    protectEdges(line, c)
   }
   function setAlignment(c: number, align: Alignment) {
     fill(separator, c + 1)
@@ -233,9 +270,9 @@ export function tableModel(raw: string) {
     for (let c = 0; c < col; c++) start += line.values[c].length + 1
     const raw = line.values[col] ?? ""
     const padding = raw.length - raw.trimStart().length
-    const text = raw.slice(padding)
+    const text = raw.slice(padding), breaks = new Set(cellBreaks(text))
     let i = 0
-    while (at-- > 0 && i < text.length) i += cellStep(text, i)
+    while (at-- > 0 && i < text.length) i += cellStep(text, i, breaks)
     return start + padding + i
   }
   // Map both endpoints together. A range crossing a delimiter belongs

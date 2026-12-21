@@ -6,7 +6,7 @@ import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, selectDocEn
   selectPageDown, selectPageUp } from "@codemirror/commands"
 import { inlineEditor, inlineHTML, parentEditor, type InlineHTML } from "./inline-editor.js"
 import { htmlPaste, pasteSupport } from "./paste.js"
-import type { Cell } from "./table-model.js"
+import { cellBreaks, type Cell } from "./table-model.js"
 import { externalDestination, measuringInline } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
 import { highlightColor } from "./colors.js"
@@ -18,7 +18,7 @@ import { nodeTarget } from "./menu-target.js"
 // Passive cells render ordinary Markdown pairs. The editing grammar
 // becomes active when a cell gets a cursor.
 const inlineParser = parser.configure(coreSyntax).configure([{
-  remove: ["FormattingRuns"],
+  remove: ["FormattingRuns", "OpenCode"],
   defineNodes: ["CellLink", "CellFootnote", "CellInlineNote", "CellId"],
   parseInline: [{
     name: "TableInline", before: "Link",
@@ -109,14 +109,11 @@ export function paint(cell: HTMLElement, raw: string,
   const approved = html && text.includes("<") ? html.tags(tree, text) : undefined
   let footnote = 0
   // Anchors are visited in document order, including across hidden spans.
-  const breaks = /<br\s*\/?>/gi
-  let next = breaks.exec(text), removed = 2
+  const breaks = cellBreaks(text)
+  let next = 0
   function offset(position: number) {
-    while (next && next.index + next[0].length <= position) {
-      removed += next[0].length - 1
-      next = breaks.exec(text)
-    }
-    return position - removed
+    while (next < breaks.length && breaks[next] + 4 <= position) next++
+    return position - 2 - next * 3
   }
   function literal(el: HTMLElement, from: number, to: number, replacement?: string) {
     if (from >= to) return
@@ -190,7 +187,7 @@ export function paint(cell: HTMLElement, raw: string,
           el.append(element)
           el = element
         }
-      } else if (child.name === "HTMLTag" && /^<br\s*\/?>$/i.test(text.slice(child.from, child.to))) {
+      } else if (child.name === "HTMLTag" && /^<br(?=[\s/>])/i.test(text.slice(child.from, child.to))) {
         el.append(doc.createElement("br"))
       } else if (standalone && !tag) {
         literal(el, child.from, child.to)
