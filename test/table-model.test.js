@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { parser } from "@lezer/markdown"
 import { coreSyntax } from "../dist/syntax.js"
 import { tableSyntax } from "../dist/table-syntax.js"
-import { bounds, cellText, tableModel } from "../dist/table-model.js"
+import { bounds, cellText, tableModel, withinTableLimit } from "../dist/table-model.js"
 import { markdown, parseCells, parseText } from "../dist/table-clipboard.js"
 
 test("cell edits retain outer pipes, whitespace, unknown markup and escaped separators", () => {
@@ -265,4 +265,81 @@ test("pasting a wide rectangle grows short rows and preserves escaped edges", ()
   assert.equal(cellText(parsed.rows[1].values[1]),"end\\")
   assert.equal(cellText(parsed.rows[2].values[5000]),"4999")
   assert.equal(parsed.rows[0].values.length,5001)
+})
+
+test("single-row patches and column reflow match a full rewrite, including offsets", () => {
+  for (const raw of ["A | B\n--- | ---\nx | {{opaque}}\nz | tail",
+    "| A | B |\n| :---: | ---: |\n| a | [[n\\|t]] |\n| short |"]) {
+    for (const auto of [false, true]) {
+      const fast = tableModel(raw), full = tableModel(raw)
+      let source = raw
+      for (const pos of [{ row: 1, col: 0 }, { row: 2, col: 1 }, { row: 0, col: 1 }]) {
+        const { row, col } = pos
+        let width = auto ? full.columnWidths({ left: col, right: col })[0] : 0
+        for (const value of ["# Heading", "a", "ab", "a|b", "", "  ", "\n", "longer text\\", "🙂"]) {
+          const edit = fast.editCell(source, pos, value, width)
+          let leading = full.write(row, col, value)
+          if (auto) {
+            leading = full.alignColumn(pos, value, width)
+            width = full.rows[row].values[col].length
+          }
+          assert.equal(edit.leading, leading)
+          assert.equal(edit.text, full.serialize())
+          if (edit.patch) {
+            const { from, to, insert } = edit.patch
+            assert.equal(source.slice(0, from) + insert + source.slice(to), edit.text)
+            assert.ok(!insert.includes("\n"))
+          }
+          source = edit.text
+          const input = { text: value, leading }
+          assert.equal(fast.offset(pos, value.length, input), full.offset(pos, value.length, input))
+        }
+      }
+    }
+  }
+})
+
+test("typing within an aligned width only updates one row until the column grows", () => {
+  const pos = { row: 1, col: 0 }
+  const raw = "| abc | def |\n| --- | --- |\n| a   | b   |"
+  const model = tableModel(raw)
+  const first = model.editCell(raw, pos, "aa", 5)
+  const next = model.editCell(first.text, pos, "abc", 5)
+  assert.deepEqual(next.patch, { from: raw.lastIndexOf("\n") + 1, to: raw.length, insert: "| abc | b   |" })
+  const grown = model.editCell(next.text, pos, "more", 5)
+  assert.equal(grown.patch, undefined)
+  assert.equal(grown.text, "| abc  | def |\n| ---- | --- |\n| more | b   |")
+})
+
+test("structural edits invalidate warmed positions and widths", () => {
+  const model = tableModel("| A | B |\n| --- | --- |\n| x | long |\n| last | z |")
+  function verify() {
+    const fresh = tableModel(model.serialize())
+    const area = { left: 0, right: model.width - 1 }
+    assert.deepEqual(model.columnWidths(area), fresh.columnWidths(area))
+    for (let row = 0; row < model.rows.length; row++) for (let col = 0; col < model.width; col++)
+      assert.equal(model.offset({ row, col }, 0), fresh.offset({ row, col }, 0))
+  }
+  verify()
+  model.write(0, 0, "title")
+  verify()
+  model.move("column", 0, 1)
+  verify()
+  model.edit("duplicateRow", 1, 0)
+  verify()
+  model.edit("alignCenter", 1, 0)
+  verify()
+  model.remove(bounds({ row: 1, col: 0 }, { row: 1, col: 1 }))
+  verify()
+  model.paste({ row: 1, col: 1 }, { rows: [["long value", "new"]], alignment: [null, null] })
+  verify()
+  model.align()
+  verify()
+})
+
+test("grid limit includes virtual cells and discounts borders and escaped pipes", () => {
+  const full = "| a | b |\n| - | - |" + "\n| a\\|b | c |".repeat(49_999)
+  assert.ok(withinTableLimit(full))
+  assert.ok(!withinTableLimit(full + "\n| x | y |"))
+  assert.ok(!withinTableLimit(full.replace("| - | - |", "| - | - | - |")))
 })

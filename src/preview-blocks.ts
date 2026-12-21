@@ -1,7 +1,7 @@
 import { nativeSelection } from "./dom-selection.js"
 import { syntaxTree } from "@codemirror/language"
-import { Facet, StateField, type SelectionRange, type EditorState, type Range, type Transaction } from "@codemirror/state"
-import { BlockWrapper, Decoration, EditorView } from "@codemirror/view"
+import { Facet, StateField, type SelectionRange, type EditorState, type Range, type RangeSet, type Transaction } from "@codemirror/state"
+import { BlockWrapper, Decoration, EditorView, type DecorationSet } from "@codemirror/view"
 import { IterMode, NodeProp, type SyntaxNode, type Tree } from "@lezer/common"
 import { previewMode, previewRanges } from "./index.js"
 import { renderedLine } from "./markers.js"
@@ -80,6 +80,8 @@ function crossed(edges: readonly number[], before: readonly SelectionRange[], af
 interface Watch {
   /** Keep literal markers in Source, without any replacements. */
   source?: boolean
+  /** Independent, non-overlapping blocks whose output stays within their lines. */
+  local?: boolean
   selection?: "document" | "lineStart" | "line" | false
   changed?: (tr: Transaction) => boolean
 }
@@ -91,33 +93,68 @@ type Render = (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[]
 export function previewBlocks(type: string | readonly string[], render: Render, watch: Watch = {}) {
   const types = typeof type === "string" ? [type] : type
   const select = watch.selection === "document" ? (state: EditorState) => state.selection.ranges : previewRanges
-  function build(state: EditorState, previous?: number[]) {
+  type Output = { edges: number[], decorations: DecorationSet, wrappers: RangeSet<BlockWrapper> }
+  function build(state: EditorState, previous?: number[], patch?: { old: Output, from: number, to: number }): Output {
     const edges = previous ?? []
     const addBoundary = (pos: number) => { if (!previous) edges.push(pos) }
     const wrappers: Range<BlockWrapper>[] = []
     const ranges: Range<Decoration>[] = []
     if (watch.source || previewMode(state) === "live") {
-      for (const name of types) for (const node of previewNodes(state, name)) {
-        if (!previous && watch.selection !== false) {
-          edges.push(watch.selection === "lineStart" ? state.doc.lineAt(node.from).from : node.from, node.to)
-          if (watch.selection === "line") edges.push(state.doc.lineAt(node.from).from, state.doc.lineAt(node.to).to)
+      for (const name of types) {
+        const nodes = previewNodes(state, name)
+        let low = 0, high = nodes.length
+        if (patch) while (low < high) {
+          const mid = (low + high) >>> 1
+          if (nodes[mid].to < patch.from) low = mid + 1
+          else high = mid
         }
-        render(node, state, ranges, wrappers, addBoundary)
+        for (let i = low; i < nodes.length; i++) {
+          const node = nodes[i]
+          if (patch && node.from > patch.to) break
+          if (!previous && watch.selection !== false) {
+            edges.push(watch.selection === "lineStart" ? state.doc.lineAt(node.from).from : node.from, node.to)
+            if (watch.selection === "line") edges.push(state.doc.lineAt(node.from).from, state.doc.lineAt(node.to).to)
+          }
+          render(node, state, ranges, wrappers, addBoundary)
+          if (patch) {
+            patch.from = Math.min(patch.from, state.doc.lineAt(node.from).from)
+            patch.to = Math.max(patch.to, state.doc.lineAt(node.to).to)
+          }
+        }
       }
       if (!previous) edges.sort((a, b) => a - b)
     }
+    if (patch) {
+      const { from, to, old } = patch
+      const filter = (a: number) => a < from || a > to
+      const update = { filterFrom: from, filterTo: to, filter, sort: true }
+      return { edges, decorations: old.decorations.update({ ...update, add: ranges }),
+        wrappers: old.wrappers.update({ ...update, add: wrappers }) }
+    }
     return { edges, decorations: Decoration.set(ranges, true), wrappers: BlockWrapper.set(wrappers, true) }
   }
-  return StateField.define<ReturnType<typeof build>>({
+  return StateField.define<Output>({
     create: build,
     update(value, tr) {
       const before = tr.startState, after = tr.state
       if (tr.docChanged || tr.reconfigured || syntaxTree(before) !== syntaxTree(after) || previewMode(before) !== previewMode(after))
         return build(after)
-      if (before.readOnly !== after.readOnly || watch.changed?.(tr) ||
-          watch.selection !== false && previewMode(after) === "live" && crossed(value.edges, select(before), select(after)))
-        return build(after, value.edges)
-      return value
+      if (before.readOnly !== after.readOnly || watch.changed?.(tr)) return build(after, value.edges)
+      if (watch.selection === false || previewMode(after) !== "live") return value
+      const a = select(before), b = select(after)
+      if (!crossed(value.edges, a, b)) return value
+      // Only a moving endpoint can change whether a block is selected.
+      // Keep other widgets and the original boundary index intact.
+      if (watch.local && a.length === 1 && b.length === 1) {
+        let from = Infinity, to = -1
+        for (const edge of ["from", "to"] as const) {
+          if (a[0][edge] === b[0][edge]) continue
+          from = Math.min(from, a[0][edge], b[0][edge])
+          to = Math.max(to, a[0][edge], b[0][edge])
+        }
+        return build(after, value.edges, { old: value, from, to })
+      }
+      return build(after, value.edges)
     },
     provide: field => [
       wanted.of(types),

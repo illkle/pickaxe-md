@@ -153,6 +153,20 @@ function protectEdges(line: Row, changed?: number) {
   }
 }
 
+// A changed table needs a size check even if its mounted grid can be
+// reused. Count every pipe as a possible separator first. Only borderline
+// cases need exact counts for escaped pipes and optional outer borders.
+export function withinTableLimit(raw: string) {
+  let rows = 0, columns = 1, widest = 1
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "|") widest = Math.max(widest, ++columns)
+    else if (raw[i] === "\n") { rows++; columns = 1 }
+  }
+  // The number of newlines excludes the alignment row.
+  if (rows * widest <= 100_000) return true
+  return raw.split("\n").every(line => rows * splitTableRow(line).values.length <= 100_000)
+}
+
 export function tableModel(raw: string) {
   const [header, separator, ...body] = raw.split("\n").map(splitTableRow)
   const rows = [header, ...body]
@@ -161,6 +175,24 @@ export function tableModel(raw: string) {
   // is short, keep every source cell accessible without padding on focus.
   let columns = separator.values.length
   for (const row of rows) columns = Math.max(columns, row.values.length)
+  // Row zero is followed by the delimiter, which has no editable cells.
+  // Build offsets on demand and retain the prefix through the edited row.
+  const starts = [0]
+  const widths: (number | undefined)[] = []
+  let alignedCell: { row: number, col: number, others: number, size: number } | undefined
+  function rowStart(row: number) {
+    while (starts.length <= row) {
+      const i = starts.length
+      starts.push(starts[i - 1] + stringify(rows[i - 1]).length + 1 +
+        (i === 1 ? stringify(separator).length + 1 : 0))
+    }
+    return starts[row]
+  }
+  function invalidate() {
+    starts.length = 1
+    widths.length = 0
+    alignedCell = undefined
+  }
   const width = () => columns
   const getAlignment = (index: number): Alignment => {
     const cell = separator.values[index]?.trim() ?? ""
@@ -181,6 +213,7 @@ export function tableModel(raw: string) {
   }
   function keepGrid(changed?: Row) {
     if (separator.before || !rows.length || !(changed ? needsBorder(changed) : rows.some(needsBorder))) return
+    invalidate()
     for (const row of lines()) {
       row.before = "|"
       row.after ||= "|"
@@ -192,6 +225,9 @@ export function tableModel(raw: string) {
   // padding separately, so a space typed at the end never accumulates.
   const original = new WeakMap<Row, Map<number, string>>()
   function write(r: number, c: number, text: string) {
+    starts.length = Math.min(starts.length, r + 1)
+    widths[c] = undefined
+    alignedCell = undefined
     const line = rows[r]
     fill(line, c + 1)
     let cells = original.get(line)
@@ -238,6 +274,7 @@ export function tableModel(raw: string) {
     keepGrid()
   }
   function move(axis: "row" | "column", src: number, dest: number) {
+    invalidate()
     if (src === dest || dest < 0 || dest >= (axis === "row" ? rows.length : width())) return
     if (axis === "row") {
       rows.splice(dest, 0, ...rows.splice(src, 1))
@@ -250,6 +287,7 @@ export function tableModel(raw: string) {
     if (axis === "column") keepGrid()
   }
   function remove(area: TableSelection, clearOnly = false) {
+    invalidate()
     const { top, bottom, left, right } = area
     if (!clearOnly && left === 0 && right === width() - 1) {
       rows.splice(top, bottom - top + 1)
@@ -268,6 +306,7 @@ export function tableModel(raw: string) {
     }
   }
   function edit(action: TableAction, r: number, c: number, display?: (r: number, c: number) => string) {
+    invalidate()
     let row = r, col = c
     const key = (i: number, j: number) => display?.(i,j) ?? rows[i].values[j]?.trim() ?? ""
     if (action === "addRow" || action === "addRowAbove" || action === "duplicateRow") {
@@ -318,6 +357,7 @@ export function tableModel(raw: string) {
   }
   // Cell entry and structural commands may align the entire grid.
   function align(widths?: readonly number[]) {
+    invalidate()
     if (!rows.length || !columns) return
     const data = read({ top: 0, bottom: rows.length - 1, left: 0, right: columns - 1 })
     const formatted = layout(data, widths)
@@ -336,8 +376,10 @@ export function tableModel(raw: string) {
   function alignColumn({ row, col }: Cell, text: string, previousWidth: number) {
     const value = escapeCell(text), align = getAlignment(col)
     const values = rows.map((line, r) => row === r ? value : line.values[col]?.trim() ?? "")
-    const size = values.reduce((width, v) => Math.max(width, v.length + 2), 5)
+    const others = values.reduce((width, v, r) => r === row ? width : Math.max(width, v.length + 2), 5)
+    const size = Math.max(others, value.length + 2)
     if (size * (rows.length + 1) > 16 * 1024 * 1024) return
+    invalidate()
     rows.forEach((line, i) => {
       if (line.values.length > col) line.values[col] = padValue(values[i], align, size)
     })
@@ -347,13 +389,42 @@ export function tableModel(raw: string) {
     // Realigning the first column can indent a borderless header far
     // enough to turn it into a code block. Give it explicit pipes.
     if (!col) keepGrid()
+    alignedCell = { row, col, others, size }
+    return rememberPadding(row, col, value, size, align)
+  }
+  function rememberPadding(row: number, col: number, value: string, size: number, align: Alignment) {
     const line = rows[row]
     if (!cleared.has(line)) cleared.set(line, new Set())
     if (value) cleared.get(line)!.delete(col)
     else cleared.get(line)!.add(col)
     return padding(align, size - value.length)
   }
+  // The caller holds the last committed source. Most keystrokes affect one
+  // row. Only a border change or a column reflow needs a whole-grid diff.
+  function editCell(source: string, pos: Cell, text: string, previousWidth = 0) {
+    const { row, col } = pos, cached = alignedCell
+    const from = rowStart(row), to = from + stringify(rows[row]).length
+    const border = separator.before
+    let leading = write(row, col, text)
+    if (previousWidth) {
+      const value = escapeCell(text)
+      if (border && cached?.row === row && cached.col === col && cached.size === previousWidth &&
+          Math.max(cached.others, value.length + 2) === previousWidth) {
+        const align = getAlignment(col)
+        rows[row].values[col] = padValue(value, align, previousWidth)
+        leading = rememberPadding(row, col, value, previousWidth, align)
+        alignedCell = cached
+      } else {
+        leading = alignColumn(pos, text, previousWidth) ?? leading
+        return { text: serialize(), leading }
+      }
+    }
+    if (border !== separator.before) return { text: serialize(), leading }
+    const insert = stringify(rows[row])
+    return { text: source.slice(0, from) + insert + source.slice(to), leading, patch: { from, to, insert } }
+  }
   function paste({ row, col }: Cell, data: TableData) {
+    invalidate()
     const oldWidth = width()
     const right = col + data.alignment.length - 1, bottom = row + data.rows.length - 1
     if (width() <= right) {
@@ -377,9 +448,7 @@ export function tableModel(raw: string) {
   // and explicit line breaks. CodeMirror counts one position per line break.
   function offset({ row, col }: Cell, at: number, input?: { leading: number, text: string }) {
     const line = rows[row]
-    let start = line.before.length
-    if (row) start += stringify(separator).length + 1
-    for (let r = 0; r < row; r++) start += stringify(rows[r]).length + 1
+    let start = rowStart(row) + line.before.length
     if (col >= line.values.length) return start + line.values.join("|").length
     for (let c = 0; c < col; c++) start += line.values[c].length + 1
     if (input) return start + input.leading + escapeCell(input.text.slice(0, at)).length
@@ -410,7 +479,7 @@ export function tableModel(raw: string) {
     // A clipboard rectangle keeps the widths of its source columns,
     // including contents outside the copied rows.
     return Array.from({ length: right - left + 1 }, (_, c) =>
-      rows.reduce((width, row) => Math.max(width, (row.values[left + c]?.trim().length ?? 0) + 2), 5))
+      widths[left + c] ??= rows.reduce((width, row) => Math.max(width, (row.values[left + c]?.trim().length ?? 0) + 2), 5))
   }
   function aligned() {
     if (separator.values.length !== columns) return false
@@ -429,6 +498,6 @@ export function tableModel(raw: string) {
   }
   function serialize() { return rows.length && width() ? lines().map(stringify).join("\n") : "" }
   return { rows, get width() { return width() }, getAlignment, alignment: (c: number) => getAlignment(c) ?? "left",
-    write, edit, move, remove, read, paste, offset, locate, aligned, align, alignColumn, columnWidths, serialize }
+    write, editCell, edit, move, remove, read, paste, offset, locate, aligned, align, alignColumn, columnWidths, serialize }
 }
 export type TableModel = ReturnType<typeof tableModel>

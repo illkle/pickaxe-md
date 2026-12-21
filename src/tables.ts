@@ -8,7 +8,7 @@ import { tableSyntax } from "./table-syntax.js"
 import type { CoreFeature } from "./core.js"
 import { previewBlocks } from "./preview-blocks.js"
 import { previewMode, setPreviewMode } from "./index.js"
-import { tableModel } from "./table-model.js"
+import { tableModel, withinTableLimit } from "./table-model.js"
 import { TableGrid, grids, visibleGrids } from "./table-grid.js"
 import type { TableOptions } from "./table-menu.js"
 import { closePopup, menuTheme } from "./menu.js"
@@ -315,8 +315,8 @@ export function createTables(options: TableOptions = {}): CoreFeature {
   const cache = new NodeWeakMap<string | null>()
   const staticTables = staticBlock.of((node, text, state) => {
     if (node.name !== "Table") return
-    const raw = text.sliceString(node.from, node.to), model = tableModel(raw)
-    if (!model.width || model.rows.length * model.width > 100_000) return
+    const raw = text.sliceString(node.from, node.to)
+    if (!withinTableLimit(raw)) return
     return new Grid(raw, true, false, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0], state.facet(inlineEditor), true)
   })
   const display = previewBlocks("Table", (node, state, ranges) => {
@@ -327,10 +327,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     let raw = cache.get(node)
     if (raw === undefined) {
       raw = state.doc.sliceString(node.from, node.to)
-      if (raw) {
-        const model = tableModel(raw)
-        if (!model.width || model.rows.length * model.width > 100_000) raw = null
-      }
+      if (raw && !withinTableLimit(raw)) raw = null
       cache.set(node, raw)
     }
     if (!raw) return
@@ -341,7 +338,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     // browser stops delivering text and composition input altogether.
     ranges.push(Decoration.replace({ widget, block: true, inclusiveStart: node.from > 0,
       inclusiveEnd: node.to < state.doc.length }).range(node.from, node.to))
-  }, { selection: "document", changed: tr => tr.startState.field(sourceTable) !== tr.state.field(sourceTable) })
+  }, { local: true, selection: "document", changed: tr => tr.startState.field(sourceTable) !== tr.state.field(sourceTable) })
   // Protect an existing grid when typing, pasting or deleting just above
   // it. Map the old boundary through the complete edit so simultaneous
   // cursors share one separator and one history entry. Leave host document

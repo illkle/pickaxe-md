@@ -1,6 +1,8 @@
+import type { EditorView } from "@codemirror/view"
+import { readClipboard } from "./text-menu.js"
 import { numberCellNotes, portableText } from "./rendered-text.js"
 import { paint } from "./table-cell.js"
-import { escapeCell, markdown, tableModel, type TableData } from "./table-model.js"
+import { escapeCell, markdown, tableModel, type TableData, type TableModel, type TableSelection, type Cell } from "./table-model.js"
 
 export { markdown } from "./table-model.js"
 
@@ -69,4 +71,58 @@ export function parseText(text: string): TableData | undefined {
     const data = { rows, alignment: rows[0].map(() => null) }
     if (validate(data)) return data
   }
+}
+
+interface ClipboardGrid {
+  view: EditorView
+  model: TableModel
+  area?: TableSelection
+  current: Cell
+  editing: boolean
+  live(): boolean
+  paste(pos: Cell, data: TableData): void
+  cut(area: TableSelection): void
+}
+
+export function clipboardEvent(grid: ClipboardGrid, event: ClipboardEvent) {
+  const data = event.clipboardData
+  if (!data || !grid.live()) return
+  const area = grid.area
+  if (event.type === "paste") {
+    const block = parseCells(data)
+    const pos = area ? { row: area.top, col: area.left } : grid.current
+    if (block) grid.paste(pos, block)
+    else if (area && !grid.editing && data.getData("text/plain")) {
+      grid.paste(pos, { rows: [[data.getData("text/plain")]], alignment: [null] })
+    } else return
+  } else {
+    if (!area) return
+    copyCells(data, grid.model.read(area), grid.view.dom.ownerDocument, grid.model.columnWidths(area))
+    if (event.type === "cut") grid.cut(area)
+  }
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+export async function clipboardCommand(grid: ClipboardGrid, command: "cut" | "copy" | "paste", area: TableSelection) {
+  const doc = grid.view.dom.ownerDocument
+  const clipboard = doc.defaultView?.navigator.clipboard
+  const before = grid.view.state.doc
+  try {
+    if (command === "paste") {
+      const data = await readClipboard(doc)
+      if (!data || !grid.live() || before !== grid.view.state.doc) return
+      const block = parseCells(data), text = data.getData("text/plain")
+      if (block || text) grid.paste({ row: area.top, col: area.left },
+        block ?? { rows: [[text]], alignment: [null] })
+    } else {
+      // A copy event can transfer all four formats, including obsidian/table.
+      if (grid.area && doc.execCommand?.("copy")) {
+        if (command === "cut") grid.cut(area)
+      } else if (clipboard) {
+        await clipboard.writeText(markdown(grid.model.read(area), grid.model.columnWidths(area)))
+        if (command === "cut" && before === grid.view.state.doc && grid.live()) grid.cut(area)
+      }
+    }
+  } catch { /* Clipboard permission denied. Leave the source untouched. */ }
 }

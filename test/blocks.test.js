@@ -105,3 +105,18 @@ test("reused Markdown subtrees follow feature changes and edits far from the vie
   check({ selection: { anchor: state.sliceDoc().lastIndexOf("italics") } })
   check({ effects: optional.reconfigure([]) }, false)
 })
+
+test("local decoration updates match a fresh render across distant tables and indented dividers", () => {
+  const block = "text\n\n  ***\n\n| A | B |\n| --- | --- |\n| x | y |\n\n"
+  const doc = block.repeat(110), extensions = setup()
+  let state = complete(EditorState.create({ doc, extensions }))
+  const end = doc.lastIndexOf("y"), start = doc.indexOf("A")
+  const middle = block.length * 52
+  const sorted = state => snapshot(state).map(range => JSON.stringify(range)).sort()
+  for (const [anchor, head = anchor] of [[6], [8], [11], [middle], [middle + 7], [middle + 9],
+      [start, end], [end, middle + 10], [end, middle + 6], [end], [0, doc.length], [0]]) {
+    state = complete(state.update({ selection: { anchor, head } }).state)
+    const fresh = complete(EditorState.create({ doc, selection: state.selection, extensions }))
+    assert.deepEqual(sorted(state), sorted(fresh), "at " + anchor + " -> " + head)
+  }
+})

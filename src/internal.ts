@@ -1,6 +1,6 @@
 import { linkCompletion } from "./link-completion.js"
 import { linkPreview, type PreviewContent } from "./link-preview.js"
-import { syntaxTree } from "@codemirror/language"
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
@@ -22,10 +22,20 @@ export function parseReference(target: string): Reference {
 }
 
 export function findReference(state: EditorState, ref: Reference) {
+  if (!ref.block && !ref.headings.length) return 0
+  const tree = syntaxTree(state)
+  const pos = locate(state, ref, tree)
+  if (pos != null || tree.length >= state.doc.length) return pos
+  // Only an explicit lookup that missed the parsed prefix needs more
+  // input. Never send an as-yet-unparsed local target to the host.
+  const complete = ensureSyntaxTree(state, state.doc.length, Infinity)
+  return complete ? locate(state, ref, complete) : undefined
+}
+
+function locate(state: EditorState, ref: Reference, tree: ReturnType<typeof syntaxTree>) {
   const stack: { name: string, level: number }[] = []
   let found: number | undefined
-  if (!ref.block && !ref.headings.length) return 0
-  syntaxTree(state).iterate({ enter(n) {
+  tree.iterate({ enter(n) {
     if (found != null || ["FencedCode", "CodeBlock", "BlockComment"].includes(n.name)) return false
     const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
     if (heading) {

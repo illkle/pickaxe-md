@@ -96,7 +96,8 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "tables") {
-      for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid", "rendered-inline", "rendered-text"])
+      for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid",
+        "table-selection", "table-navigation", "table-drag", "table-editing", "rendered-inline", "rendered-text"])
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "code" || allowed.has("dist/syntax.js")) allowed.add("dist/long-code.js")

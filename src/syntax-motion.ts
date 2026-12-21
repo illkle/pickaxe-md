@@ -1,8 +1,8 @@
 import { continuedFormatting } from "./continued-formatting.js"
-import { syntaxTree } from "@codemirror/language"
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
 import { EditorSelection, type EditorState, type Line, type Text } from "@codemirror/state"
 import { Direction, type Command, type KeyBinding } from "@codemirror/view"
-import type { Tree } from "@lezer/common"
+import type { SyntaxNode, Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
 import { codeLabels, codePrefix } from "./inline-tokens.js"
 import { definitionContinuation } from "./definition.js"
@@ -15,10 +15,11 @@ import { codeTokenEdges, type CodeTokenizer } from "./markers.js"
 
 // The syntax shortcut walks formatted runs, including punctuation, and
 // skips plain prose. Lezer also emits structural nodes for every paragraph.
-// Project the styled spans onto ordered token edges once per syntax tree.
+// Project the styled spans onto ordered token edges only where the cursor needs them.
 type Token = { from: number, to: number, skip: boolean, through?: number }
 type ListStart = { number: number, width: number, to: number }
-const tokens = new WeakMap<Tree, { parts: Token[], containers: Set<number>, code: readonly CodeTokenizer[] }>()
+interface Stops { from: number, to: number, parts: Token[], containers: Set<number> }
+const tokens = new WeakMap<Tree, { pages: Map<number, Stops>, code: readonly CodeTokenizer[] }>()
 const span = /^(?:Emphasis|FormattingRun|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId)$/
 
 // HTML owns its text, including inside a styled list, quote or heading.
@@ -102,11 +103,40 @@ function listLines(doc: Text, starts: ListStart[], rows: Set<number>, literalRow
   }
 }
 
-function stops(state: EditorState) {
-  const tree = syntaxTree(state)
+// Only split between independent top-level blocks. In particular,
+// indented code can contribute stops to the next paragraph, and a
+// lazy quote or open emphasis can continue until a blank line.
+const pageSize = 2048
+function stops(state: EditorState, tree: Tree, at: number): Stops {
   const code = state.facet(codeTokenEdges)
-  const cached = tokens.get(tree)
-  if (cached?.code === code) return cached
+  let index = tokens.get(tree)
+  if (index?.code !== code) tokens.set(tree, index = { code, pages: new Map() })
+  const page = Math.floor(at / pageSize)
+  const cached = index.pages.get(page)
+  if (cached) return cached
+
+  const seam = (n: SyntaxNode) => /^(?:Paragraph|ATXHeading.|SetextHeading.|HorizontalRule|FencedCode|Table)$/.test(n.name) &&
+    state.doc.sliceString(n.to, n.to + 2) === "\n\n"
+  let from = 0, to = tree.length
+  if (page) {
+    for (let n = tree.topNode.childBefore(page * pageSize); n; n = n.prevSibling) {
+      if (n.to < page * pageSize && seam(n)) { from = n.to + 1; break }
+    }
+  }
+  if ((page + 1) * pageSize < tree.length) {
+    for (let n = tree.topNode.childAfter((page + 1) * pageSize); n; n = n.nextSibling) {
+      if (seam(n)) { to = Math.min(tree.length, n.to + 1); break }
+    }
+  }
+  const result = project(state, tree, code, from, to)
+  // Large unsplittable blocks (e.g. fences) occupy several pages.
+  for (let p = Math.ceil(from / pageSize); p <= Math.floor((to - 1) / pageSize); p++)
+    if (p === page || (p + 1) * pageSize <= to) index.pages.set(p, result)
+  index.pages.set(page, result)
+  return result
+}
+
+function project(state: EditorState, tree: Tree, code: readonly CodeTokenizer[], from: number, to: number): Stops {
   const delta = new Map<number, number>()
   const edge = (at: number, change = 0) => delta.set(at, (delta.get(at) ?? 0) + change)
   const add = (from: number, to: number) => {
@@ -140,15 +170,15 @@ function stops(state: EditorState) {
     const next = end + /^[ \t]*/.exec(row.text.slice(end - row.from))![0].length
     if (next > end) { edge(end, -1); edge(next, 1) }
   }
-  tree.iterate({ enter(n) {
+  tree.iterate({ from, to, enter(n) {
     const { name, from, to } = n
     if (from < prefixEnd && to <= prefixEnd) return false
     // A literal or continued span can still contain the next line's
     // structural QuoteMark. Skip only the span's own delimiters.
-    if (literalInline(n.node, state)) return
+    if (literalInline(n.node, state, tree)) return
     if (/^(?:Open|Code|Emphasis|Highlight|Strikethrough)Mark$/.test(name) &&
-        n.node.parent && literalInline(n.node.parent, state)) return false
-    for (const part of continuedFormatting(state, n)) {
+        n.node.parent && literalInline(n.node.parent, state, tree)) return false
+    for (const part of continuedFormatting(state, n, tree)) {
       if (!part.open) add(part.end, part.to)
       if (part.from === from && part.open) lines(from, to, true)
     }
@@ -416,35 +446,54 @@ function stops(state: EditorState) {
       part.through = end
     }
   }
-  const result = { parts, containers, code }
-  tokens.set(tree, result)
-  return result
+  return { parts, containers, from, to }
+}
+
+function search(parts: Token[], at: number, forward: boolean) {
+  let low = 0, high = parts.length
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (forward ? parts[mid].to <= at : parts[mid].from < at) low = mid + 1
+    else high = mid
+  }
+  // Short separators are skipped from outside. A caret already
+  // inside one still moves to the edge of that token.
+  if (forward) while (parts[low]?.skip && parts[low].from >= at) low++
+  else while (parts[low - 1]?.skip && parts[low - 1].to <= at) low--
+  const part = parts[forward ? low : low - 1]
+  return forward && part?.through && part.from >= at ? part.through : forward ? part?.to : part?.from
 }
 
 function jump(right: boolean, extend: boolean): Command {
   return view => {
     if (view.composing) return false
-    const { state } = view, { parts, containers } = stops(state)
+    const { state } = view
+    let tree = syntaxTree(state)
     const ranges = state.selection.ranges.map(r => {
       const forward = right === (view.textDirectionAt(r.head) === Direction.LTR)
-      let low = 0, high = parts.length
-      while (low < high) {
-        const mid = (low + high) >> 1
-        if (forward ? parts[mid].to <= r.head : parts[mid].from < r.head) low = mid + 1
-        else high = mid
+      if (tree.length < r.head) tree = ensureSyntaxTree(state, r.head, Infinity) ?? tree
+      let page = stops(state, tree, r.head)
+      const { containers } = page
+      let target = search(page.parts, r.head, forward)
+      // A run of plain paragraphs has no stops. Advance through as many
+      // pages as needed, including beyond CodeMirror's initial parse.
+      while (target == null) {
+        if (forward && page.to >= tree.length) {
+          if (tree.length >= state.doc.length) break
+          const next = ensureSyntaxTree(state, Math.min(state.doc.length, tree.length + Math.max(tree.length, pageSize)), Infinity)
+          if (!next || next.length <= tree.length) break
+          tree = next
+        } else if (!forward && !page.from) break
+        page = stops(state, tree, forward ? page.to : page.from - 1)
+        target = search(page.parts, r.head, forward)
       }
-      // Short separators are skipped from outside. A caret already
-      // inside one still moves to the edge of that token.
-      if (forward) while (parts[low]?.skip && parts[low].from >= r.head) low++
-      else while (parts[low - 1]?.skip && parts[low - 1].to <= r.head) low--
-      let head = forward ? parts[low]?.to ?? state.doc.length : parts[low - 1]?.from ?? 0
-      if (forward && parts[low]?.through && parts[low].from >= r.head) head = parts[low].through!
+      let head = target ?? (forward ? state.doc.length : 0)
       const line = state.doc.lineAt(r.head)
       // Within a sparse block, reach its edge before jumping out.
       if (forward && r.head < line.to && head > line.to || !forward && r.head > line.from && head < line.from) {
-        for (let n = syntaxTree(state).resolve(line.to, -1); n.parent; n = n.parent) {
+        for (let n = tree.resolve(line.to, -1); n.parent; n = n.parent) {
           if (n.name === "NoteDefinition" || containers.has(line.from) || n.name === "LinkReference" && n.from === line.from ||
-            forward && /^#{1,6}(?: |$)/.test(line.text) && /^ATXHeading/.test(syntaxTree(state).resolve(line.from, 1).parent?.name ?? "")) {
+            forward && /^#{1,6}(?: |$)/.test(line.text) && /^ATXHeading/.test(tree.resolve(line.from, 1).parent?.name ?? "")) {
             head = forward ? line.to : line.from
             break
           }

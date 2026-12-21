@@ -61,7 +61,7 @@ const dividers = previewBlocks(["HorizontalRule", "SetextHeading2"], (node, stat
       class: "cm-lp-rule-source", style: "--cm-lp-rule-prefix:" + (raw ? from - line.from : 0) + "ch",
     } }).range(line.from))
   }
-}, { source: true, changed: containersChanged })
+}, { source: true, local: true, changed: containersChanged })
 const quote = Decoration.mark({ class: "cm-lp-quote" })
 // Keep the marker's native advance so a click or an arrow can land on either
 // side of '>' even while it is transparent.
