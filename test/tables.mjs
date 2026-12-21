@@ -229,6 +229,16 @@ test("Table interactions in Chrome", async t => {
     }
   })
 
+  await t.test("a click beside a wrapped, draggable link measures the visible second line", async () => {
+    const doc = "x\n\n| H | K |\n|---|---|\n| a[b<br>c](d) | w |\n\ny"
+    await mount("links",doc)
+    const target = cell(1,0)
+    assert.equal(await target.locator("[draggable=true]").count(),1)
+    await target.click()
+    assert.deepEqual(await current(), [1,0,"a[b\nc](d)",5,5,true])
+    assert.equal(await read(),doc)
+  })
+
   await t.test("a context click after hidden breaks targets the exact link in decoded text", async () => {
     const doc = "x\n\n| Header | More |\n|---|---|\n| %%hide<br>me%% [[Note\\|Alias]] | normal |\n\ny"
     await mount("render",doc)

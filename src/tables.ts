@@ -262,6 +262,9 @@ const theme = EditorView.baseTheme({
   ".cm-lp-cell-text": { padding: "4px 8px", boxSizing: "border-box", whiteSpace: "break-spaces" },
   // CodeMirror uses the editor bounds to hit-test both visual line ends.
   ".cm-lp-table .cm-lp-cell-editor": { margin: "4px 8px", whiteSpace: "break-spaces" },
+  // Chrome makes draggable labels unselectable unless they inherit the
+  // cell's selection policy. That also moves clicks beside wrapped links.
+  ".cm-lp-cell-text [draggable=true]": { userSelect: "inherit" },
   ".cm-lp-table [aria-selected=true] .cm-lp-cell-text": { userSelect: "none" },
   ".cm-lp-cell-text:empty::before": { content: "'\u00a0'" },
   ".cm-lp-cell-text b": { fontWeight: "600" },
