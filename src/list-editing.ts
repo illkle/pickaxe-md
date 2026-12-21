@@ -1,7 +1,7 @@
 import type { SyntaxNode } from "@lezer/common"
 import { foldedRanges, syntaxTree } from "@codemirror/language"
 import { indentParts } from "./indent.js"
-import { countColumn, EditorSelection, EditorState, type ChangeSpec, type Line, Text } from "@codemirror/state"
+import { countColumn, EditorSelection, EditorState, type ChangeSpec, type Line, Text, Transaction } from "@codemirror/state"
 import type { Command, EditorView, KeyBinding } from "@codemirror/view"
 
 export function linePrefix(text: string) {
@@ -286,8 +286,10 @@ function originalStart(doc: Text, row: Line, item: Prefix) {
 }
 
 export const orderedLists = EditorState.transactionFilter.of(tr => {
-  if (!tr.docChanged ||
-      !["input.type", "input.indent", "input.paste", "input.rule", "input.callout",
+  // Split line and insert blank line use the bare "input" event. A
+  // transpose can also split a list by moving a newline or its marker.
+  if (!tr.docChanged || tr.annotation(Transaction.userEvent) !== "input" &&
+      !["input.type", "input.indent", "input.paste", "input.rule", "input.callout", "move.character",
         "input.footnote", "input.link", "input.insertTable", "input.code", "delete"].some(event => tr.isUserEvent(event))) return tr
   const doc = tr.newDoc, before = tr.startState.doc
   const changed = new Map<number, boolean>()

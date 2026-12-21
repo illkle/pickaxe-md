@@ -250,6 +250,12 @@ test("Extended Live Preview in Chrome", async t => {
       ["```\n- a¦\n```", "Enter", "```\n- a\n  ¦\n```"],
       ["```\n1. a¦\n9. b\n```", "Enter", "```\n1. a\n   ¦\n9. b\n```"],
       ...(process.platform !== "darwin" ? [] : [
+        ["1.¦ one\n2. two\n3. three", "Control+o", "1.¦\n one\n1. two\n2. three"],
+        ["1.¦ one\n2. two\n3. three", "Control+t", "1 .¦one\n1. two\n2. three"],
+        ["1. one¦\n3. two\n4. three", "Meta+Enter", "1. one\n¦\n2. two\n3. three"],
+        ["¦previous\n***\nnext", "Control+n", "previous\n***\n¦next"],
+        ["previous\n***\n¦next", "Control+p", "¦previous\n***\nnext"],
+        ["¦previous\n> [!note]\n> Body\n\nnext", "Control+n", "previous\n> [!note]\n> Body\n¦\nnext"],
         ["abc\nd¦ef\nghi", "Alt+ArrowUp", "abc\n¦def\nghi"],
         ["abc\ndef¦\nghi", "Alt+ArrowDown", "abc\ndef\nghi¦"],
       ]),
@@ -1426,6 +1432,9 @@ test("Extended Live Preview in Chrome", async t => {
       await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
       await page.mouse.down()
       await page.mouse.move(target.left, (target.top + target.bottom) / 2, { steps: 6 })
+      // Chrome may start the native drag on the last move. Give the
+      // destination a dragover before releasing, as in the cell tests.
+      await page.mouse.move(target.left, (target.top + target.bottom) / 2)
       await page.mouse.up()
       assert.equal(await read(), doc.slice(0, -3) + insert + "low", label)
       assert.deepEqual(await page.evaluate(() => events), opts.drop

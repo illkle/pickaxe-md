@@ -1,5 +1,5 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
-import { findClusterBreak, Prec, StateEffect, StateField, Text, type Extension } from "@codemirror/state"
+import { EditorState, findClusterBreak, Prec, StateEffect, StateField, Text, Transaction, type Extension } from "@codemirror/state"
 import { NodeWeakMap } from "@lezer/common"
 import { visualEdge } from "./direction.js"
 import { staticBlock } from "./static-block.js"
@@ -68,7 +68,7 @@ const sourceTable = StateField.define<{ from: number, to: number } | null>({
 // A search result, Source mode switch or word movement can place the
 // parent selection in a cell without an arrow key or click on the grid.
 // Focus the nested editor after CM finishes applying the parent update.
-const follow = EditorView.updateListener.of(update => {
+const follow = (display: ReturnType<typeof previewBlocks>) => EditorView.updateListener.of(update => {
   const { view, state, startState } = update
   if (!update.selectionSet && !update.focusChanged && !update.transactions.some(tr => tr.effects.some(e => e.is(setPreviewMode)))) return
   if (!view.hasFocus || state.readOnly || view.composing || previewMode(state) !== "live" ||
@@ -78,14 +78,23 @@ const follow = EditorView.updateListener.of(update => {
   if (main.from < row.from || !row.text.includes("|")) return
   const grid = visibleGrids(view).find(g => main.from >= g.from && main.to <= g.to)
   if (!grid) return
-  // Removing the preceding paragraph can turn plain pipe-delimited
-  // lines into a grid. Keep the deletion's original Markdown position.
-  if (update.transactions.some(tr => tr.isUserEvent("delete.line"))) return
-  // Finishing a separator must not redirect the next typed character to
-  // the first header. The parent still owns the line ending and Enter.
-  if (update.docChanged && update.transactions.some(tr => tr.isUserEvent("input")) &&
-      (grid.rowCount === 1 && main.head === grid.to || main.head === grid.from)) return
-  const backwards = startState.selection.main.head > main.head
+  if (update.docChanged) {
+    // When typing a separator, the parent still owns the next pipe or
+    // Enter. Deleting a paragraph can likewise expose a new grid.
+    const input = update.transactions.some(tr => tr.isUserEvent("input"))
+    if (input && grid.rowCount === 1 && main.head === grid.to) return
+    if (input && main.head === grid.from || update.transactions.some(tr => tr.isUserEvent("delete.line"))) {
+      const previous = update.changes.invertedDesc.mapPos(grid.from, 1)
+      let existed = false
+      startState.field(display, false)?.decorations.between(previous, previous, from => {
+        if (from === previous) existed = true
+      })
+      if (!existed) return
+    }
+  }
+  // Delimiters have no cell coordinate. The old caret's side of the
+  // grid determines which row receives focus, even for a collapsed range.
+  const backwards = startState.selection.main.head > grid.from
   queueMicrotask(() => {
     if (view.hasFocus && !view.composing && state.doc === view.state.doc && state.selection === view.state.selection)
       grid.followSelection(backwards)
@@ -110,10 +119,12 @@ const boundaries = Prec.highest(EditorView.domEventHandlers({
     return true
   },
   keydown(event, view) {
-    if (event.key !== "Backspace" && event.key !== "Delete") return false
+    // macOS also sends backward-deletion commands via Ctrl-H.
+    const backward = event.key === "Backspace" || event.ctrlKey && !event.metaKey &&
+      event.key.toLowerCase() === "h" && /Mac|iP(hone|ad|od)/.test(view.dom.ownerDocument.defaultView!.navigator.platform)
+    if (!backward && event.key !== "Delete") return false
     const { state } = view, { main, ranges } = state.selection
     if (state.readOnly || view.composing || event.isComposing || ranges.length !== 1 || !main.empty) return false
-    const backward = event.key === "Backspace"
     const line = state.doc.lineAt(main.head)
     if (main.head !== (backward ? line.from : line.to)) return false
     const grids = visibleGrids(view)
@@ -272,7 +283,28 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0], state.facet(inlineEditor))
     ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
   }, { selection: "document", changed: tr => tr.startState.field(sourceTable) !== tr.state.field(sourceTable) })
-  return { syntax: tableSyntax, source: true, theme: [sourceTable, staticTables, display, follow, boundaries, navigation, theme, cellTheme, menuTheme,
+  // Protect an existing grid when typing, pasting or deleting just above
+  // it. Map the old boundary through the complete edit so simultaneous
+  // cursors share one separator and one history entry. Leave host document
+  // replacements, undo, Source and edits inside the grid untouched.
+  const separate = EditorState.transactionFilter.of(tr => {
+    if (!tr.docChanged || tr.annotation(Transaction.remote) ||
+        !["input", "delete", "move"].some(type => tr.isUserEvent(type))) return tr
+    const { decorations } = tr.startState.field(display)
+    if (!decorations.size) return tr
+    const positions = new Set<number>()
+    tr.changes.iterChangedRanges((from, to) => {
+      decorations.between(to, to + 1, start => {
+        if (start < to || start > to + 1 || from >= start) return
+        const at = tr.changes.mapPos(start)
+        if (at && tr.newDoc.lineAt(at - 1).text.trim()) positions.add(at)
+      })
+    })
+    if (!positions.size) return tr
+    const changes = Array.from(positions, from => ({ from, insert: "\n" }))
+    return [tr, { changes, sequential: true }]
+  })
+  return { syntax: tableSyntax, source: true, theme: [sourceTable, staticTables, display, separate, follow(display), boundaries, navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
     decorate(node, state, ranges) {
       if (previewMode(state) !== "source") return

@@ -1,5 +1,5 @@
 import { inside, linePrefix } from "./list-editing.js"
-import type { EditorState, Line } from "@codemirror/state"
+import type { EditorState, Line, SelectionRange } from "@codemirror/state"
 import type { Command, KeyBinding } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { EditorSelection } from "@codemirror/state"
@@ -68,7 +68,7 @@ function prefix(state: EditorState, line: Line) {
 // Preserve the horizontal offset from the label across changes in indentation,
 // list numbering and checkbox width. A forward selection belongs to the end
 // of the previous visual line at a wrap, even when the caret would point ahead.
-function vertical(down: boolean, extend: boolean): Command {
+function vertical(down: boolean, extend: boolean, skipPreviews = false): Command {
   return view => {
     const { state } = view
     if (view.composing || previewMode(state) === "source") return false
@@ -80,13 +80,19 @@ function vertical(down: boolean, extend: boolean): Command {
         const row = state.doc.line(number)
         if (state.facet(renderedLine).some(test => test(state, row)) &&
             visualEdge(view, range, down).head === (down ? current.to : current.from)) {
+          // Ctrl-N/P on macOS uses the native visual line command. It
+          // crosses rendered blocks, while an arrow enters their Markdown.
+          if (skipPreviews) {
+            const next = pastPreview(view, range, down)!
+            return extend ? EditorSelection.range(range.anchor, next.head, next.goalColumn) : next
+          }
           const pos = row.from + Math.min(range.head - current.from, row.length)
           return extend ? EditorSelection.range(range.anchor, pos) : EditorSelection.cursor(pos)
         }
       }
       let next = view.moveVertically(range, down)
       const target = state.doc.lineAt(next.head)
-      if (current.number !== target.number && next.goalColumn != null) {
+      if (!skipPreviews && current.number !== target.number && next.goalColumn != null) {
         const a = prefix(state, current), b = prefix(state, target)
         if (a.item || b.item) {
           const start = view.coordsAtPos(a.pos), end = view.coordsAtPos(b.pos)
@@ -167,24 +173,34 @@ function blockEdge(down: boolean, extend: boolean): Command {
   }
 }
 
-// A rule or callout can be made from several editable CM lines. Deleting
-// the line above should land on the next text row, as it would if the
-// whole preview were a block widget. Keep the usual command everywhere else.
+// A rule or callout can consist of several editable CM lines. For a
+// visual-line command they behave like a single non-text block.
+function pastPreview(view: EditorView, range: SelectionRange, down: boolean) {
+  const { state } = view, { doc } = state
+  const step = down ? 1 : -1
+  const adjacent = doc.lineAt(range.head).number + step
+  let index = adjacent
+  while (index >= 1 && index <= doc.lines) {
+    const row = doc.line(index)
+    if (!state.facet(renderedLine).some(test => test(state, row))) break
+    index += step
+  }
+  if (index === adjacent) return
+  if (index < 1 || index > doc.lines) return EditorSelection.cursor(down ? doc.length : 0)
+  const target = doc.line(index)
+  const block = view.lineBlockAt(down ? target.from : target.to)
+  const coords = view.coordsAtPos(range.head, range.assoc || 1)
+  const distance = coords && (down ? view.documentTop + block.top - coords.bottom
+    : coords.top - view.documentTop - block.bottom)
+  return view.moveVertically(range, down, distance != null && distance > -1
+    ? distance + view.defaultLineHeight / 2 : undefined)
+}
+
 function deleteBeforePreview(view: EditorView) {
   const { state } = view, { selection, doc } = state
   if (state.readOnly || view.composing || previewMode(state) !== "live") return false
-  let skipped = false
-  const ends = selection.ranges.map(range => {
-    let line = doc.lineAt(range.head)
-    while (line.number < doc.lines) {
-      const next = doc.line(line.number + 1)
-      if (!state.facet(renderedLine).some(test => test(state, next))) break
-      skipped = true
-      line = next
-    }
-    return line.to
-  })
-  if (!skipped) return false
+  const targets = selection.ranges.map(range => pastPreview(view, range, true))
+  if (!targets.some(Boolean)) return false
 
   const spans: { from: number, to: number }[] = []
   const cursors = selection.ranges.map((range, i) => {
@@ -194,12 +210,7 @@ function deleteBeforePreview(view: EditorView) {
     if (last && last.to + 1 >= from) last.to = to
     else spans.push({ from, to })
 
-    const end = ends[i]
-    if (end === doc.length) return EditorSelection.cursor(end)
-    const coords = view.coordsAtPos(range.head, range.assoc || 1)
-    const top = view.documentTop + view.lineBlockAt(end + 1).top
-    return view.moveVertically(range, true, coords && top > coords.bottom - 1
-      ? top - coords.bottom + view.defaultLineHeight / 2 : undefined)
+    return targets[i] ?? view.moveVertically(range, true)
   })
   const changes = state.changes(spans.map(({ from, to }) => from
     ? { from: from - 1, to } : { from, to: Math.min(doc.length, to + 1) }))
@@ -210,6 +221,8 @@ function deleteBeforePreview(view: EditorView) {
 
 export const listMovement: readonly KeyBinding[] = [
   { key: "Mod-d", run: deleteBeforePreview },
+  { mac: "Ctrl-n", run: vertical(true, false, true), shift: vertical(true, true, true) },
+  { mac: "Ctrl-p", run: vertical(false, false, true), shift: vertical(false, true, true) },
   { mac: "Alt-ArrowUp", run: blockEdge(false, false), shift: blockEdge(false, true) },
   { mac: "Alt-ArrowDown", run: blockEdge(true, false), shift: blockEdge(true, true) },
   { key: "ArrowUp", run: vertical(false, false), shift: vertical(false, true) },

@@ -9,7 +9,7 @@ test("Table interactions in Chrome", async t => {
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), contents: `
       import { EditorView } from "@codemirror/view"
-      import { Compartment, EditorState } from "@codemirror/state"
+      import { Compartment, EditorSelection, EditorState } from "@codemirror/state"
       import { core, setPreviewMode } from "pickaxe-md/core"
       import { createTables } from "pickaxe-md/tables"
       import { internalLinks } from "pickaxe-md/internal"
@@ -63,6 +63,7 @@ test("Table interactions in Chrome", async t => {
       window.read = () => view.state.sliceDoc()
       window.parentSelection = () => view.state.selection.main
       window.select = (anchor, head=anchor) => {view.focus();view.dispatch({selection:{anchor,head}})}
+      window.cursors = positions => view.dispatch({selection:EditorSelection.create(positions.map(n=>EditorSelection.cursor(n)))})
       window.mode = value => view.dispatch({effects:setPreviewMode.of(value)})
       window.undo = () => undo(view)
       window.redo = () => redo(view)
@@ -690,6 +691,35 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("collapsing a document selection on a delimiter enters the correct side of the table", async () => {
+    const start = original.indexOf("|"), end = original.lastIndexOf("|") + 1
+    const separator = original.indexOf("---")
+    for (const [before, target, row] of [
+      [start, separator, 0], [start+1, separator, 2], [separator, end, 2],
+      [end, end, 2], [end, start, 2], [start, start, 0],
+    ]) {
+      await mount()
+      await select(0,before)
+      await select(target)
+      assert.deepEqual((await current()).slice(0,2), [row,0], [before,target].join(" to "))
+      assert.equal(await read(), original)
+    }
+    await mount()
+    await select(start,end)
+    await press("ArrowRight")
+    assert.deepEqual(await current(), [2,0,"A",0,0,true])
+    await mount()
+    await select(start-1,start)
+    await press("Enter")
+    assert.deepEqual(await current(), [0,0,"Name",0,0,true])
+    assert.equal(await read(), original)
+    await mount("", original.slice(0, end) + "\nlast")
+    await select(end+2)
+    await press("ControlOrMeta+d")
+    assert.deepEqual(await current(), [2,0,"A",0,0,true])
+    assert.equal(await read(), original.slice(0, end))
+  })
+
   await t.test("selection does not jump into a header when typing the separator", async () => {
     const header = "intro\n\n| one | two |\n"
     await mount("", header)
@@ -704,6 +734,46 @@ test("Table interactions in Chrome", async t => {
     await page.keyboard.type("abc")
     assert.equal(await cell(0,0).textContent(), "one")
     assert.deepEqual(await current(), [1,0,"abc",3,3,true])
+  })
+
+  await t.test("typing and pasting preserve the separator above a grid in the same history step", async () => {
+    const start = original.indexOf("|")
+    for (const [anchor, head, paste] of [[start-1,start-1,false],[start-1,start-2,false],[start-2,start-1,true]]) {
+      await mount()
+      await select(anchor,head)
+      if (paste) await page.evaluate(() => clip("paste", {"text/plain":"add"}))
+      else await page.keyboard.type("add")
+      const from = Math.min(anchor,head)
+      assert.equal(await read(), original.slice(0,from) + "add\n\n" + original.slice(start))
+      assert.equal(await page.evaluate(() => parentSelection().head), from + 3)
+      assert.equal(await current(), null)
+      assert.equal(await get("tr").count(), 3)
+      await checkUndo()
+    }
+    await mount()
+    await select(start-1,start-2)
+    await press("Delete")
+    assert.equal(await read(), original)
+    assert.equal(await page.evaluate(() => parentSelection().head), start-2)
+    await page.evaluate(() => mode("source"))
+    await select(start-1)
+    await page.keyboard.type("add")
+    assert.equal(await read(), original.replace("Before\n\n", "Before\nadd\n"))
+    await mount()
+    await page.evaluate(pos => view.dispatch({ changes: { from: pos, insert: "host" } }), start-1)
+    assert.equal(await read(), original.replace("Before\n\n", "Before\nhost\n"))
+  })
+
+  await t.test("multiple cursors preserve independent tables and don't duplicate separators", async () => {
+    const doc = original + "\n\n" + original
+    await mount("", doc)
+    const positions = [doc.indexOf("|")-1, doc.indexOf("|",original.length)-1]
+    await page.evaluate(p => cursors(p), positions)
+    await page.keyboard.type("x")
+    assert.equal(await read(), doc.replaceAll("Before\n\n", "Before\nx\n\n"))
+    assert.deepEqual(await page.evaluate(() => view.state.selection.ranges.map(r => r.head)), [positions[0]+1,positions[1]+3])
+    assert.equal(await get(".cm-lp-table").count(), 2)
+    await checkUndo(doc)
   })
 
   await t.test("Backspace below a grid selects it first and one undo restores all Markdown", async () => {
@@ -726,6 +796,18 @@ test("Table interactions in Chrome", async t => {
     await press("ControlOrMeta+z")
     assert.equal(await read(), original)
     assert.equal(await get("tr").count(), 3)
+  })
+
+  await t.test("Ctrl-H on macOS selects the grid before deleting it", {skip: process.platform !== "darwin"}, async () => {
+    const start = original.indexOf("|"), after = original.indexOf("\n\nAfter") + 1
+    for (const command of ["Control+h","Control+Alt+h"]) {
+      await mount()
+      await select(after)
+      await press(command)
+      assert.deepEqual(await page.evaluate(() => [parentSelection().anchor, parentSelection().head]), [after, start])
+      assert.equal(await get(".cm-lp-table-selected").count(), 1)
+      assert.equal(await read(), original)
+    }
   })
 
   await t.test("an arrow down from the final row creates an undoable line at EOF", async () => {
