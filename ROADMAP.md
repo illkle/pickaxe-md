@@ -12,14 +12,14 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | Effort | Obsidian editor capability | Status | What works or remains |
 | --- | --- | --- | --- |
 | 1 | [Bold and italic][syntax] | ✅ Done | Both asterisk and underscore forms, including nested emphasis. |
-| 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. Unfinished runs stop at the line break. |
+| 1 | [Inline code][syntax] | ✅ Done | Hide matching backtick runs and keep the contents literal. Unfinished single and double backticks stop at the line break. Longer inline runs can continue through the paragraph. |
 | 1 | [Headings][syntax] | ✅ Done | Apply H1–H6 sizing from the first `#`. Keep empty markers visible and hide opening and closing hashes on inactive headings with text. |
 | 1 | [Escaped punctuation][syntax] | ✅ Done | Hide the escape backslash in preview and show it on active lines. |
 | 1 | [Strikethrough][syntax] | ✅ Done | Render text between paired `~~` markers with a line through it. |
 | 1 | [Horizontal rules][syntax] | ✅ Done | Replace parsed thematic breaks with dividers. List markers and Setext underlines stay distinct. |
 | 1 | [Editor display options][settings] | ✅ Done | Configure line numbers, readable width in characters, tab width, automatic or fixed writing direction, and spellcheck. |
 | 1 | [Source mode][modes] | ✅ Done | Show raw Markdown with typography and syntax colors while preserving the document, selection and folds. |
-| 2 | [Live Preview reveal][modes] | ✅ Done | Reveal markers for the selected inline spans and lines, including incomplete spans. Delay marker reveal until a drag finishes. Select complete pairs on double-click and lines on triple-click. Keep adjacent formatting and task labels in preview. |
+| 2 | [Live Preview reveal][modes] | ✅ Done | Reveal touching inline spans together, including unfinished markup. Leave separated spans and task labels in preview. Delay marker reveal until a drag finishes. Select complete pairs on double-click and lines on triple-click. |
 | 2 | [Multiple cursors][cursors] | ✅ Done | Alt/Option-click to add cursors, Shift-Alt-drag or middle-button drag for a rectangle, and Escape to simplify the selection. |
 | 2 | [Bulleted, numbered, and nested lists][syntax] | ✅ Done | Preview bullets and explicit numbers, keeping the original nesting. Editing commands are tracked separately. |
 | 2 | [Task list checkboxes][syntax] | ✅ Done | Recognize a single UTF-16 code unit between brackets followed by whitespace. Space is unchecked. Non-space symbols are checked. Only `x` and `X` cross out the label. Undo restores the original marker. |
@@ -34,7 +34,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 3 | [Text context menu and commands][shortcuts] | ✅ Done | Right-click or Shift+F10 to format text, change paragraph styles and insert blocks. Show checks for active styles, highlight colors and heading levels. Edit links and tags, copy URLs and remove an unshared footnote with its reference. Customize items, supply optional commands or render the host menu. |
 | 3 | [Smart lists][settings] | ✅ Done | Enter continues bullets, numbers, quotes and tasks or exits an empty item. Shift-Enter keeps label alignment. Tab at a caret and Shift-Tab move whole items. Tab on a selection leaves unselected children in place. Renumber affected siblings in a single undo step. |
 | 3 | [Heading and indentation folding][folding] | ✅ Done | Show arrows on hover and keep collapsed markers visible. Cross an ellipsis in one cursor step. Fold headings, lists and indented text, including code. Support Fold more, Fold less and nested folds. Preserve the selection and folds across mode switches. |
-| 3 | [Code blocks][syntax] | ✅ Done | Style fenced and indented blocks. Highlight tokens with a host-supplied language. Reveal both fences while editing the body and copy code from the language label. |
+| 3 | [Code blocks][syntax] | ✅ Done | Style fenced and indented blocks, including fences in list items. Highlight tokens with a host-supplied language. Reveal both fences while editing the body. Copy from the language label, preserving indentation and blank lines. |
 | 3 | [Highlight color picker][syntax] | ✅ Done | Open the color menu from the swatch at the start of an active highlight. Change or remove just the color prefix with one undoable edit. |
 | 3 | [Internal links and display text][links] | ✅ Done | Render wiki aliases and relative Markdown paths. Drag a link to insert its target or host-generated Markdown. Delegate preview clicks and modified clicks on raw links to the host. |
 | 3 | [Heading and block references][links] | ✅ Done | Resolve local heading chains and block IDs. Send the path, headings and block ID to the host for cross-note links. |
@@ -46,7 +46,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 4 | [Internal link suggestions][links] | ✅ Done | Query the host for files, headings, blocks and aliases. Use Tab to continue a wiki path or select an alias, Enter to accept a suggestion, and Shift+Enter to keep the typed target. Support Markdown links and suggestions inside table cells. |
 | 4 | [Linked file previews][links] | ✅ Done | Hold Cmd or Ctrl before or after entering a link in Live Preview, Source and tables. Show host text or elements, keep the card open while crossing into it, and cancel stale requests. Footnotes use local definitions. |
 | 4 | [HTML paste and drop][settings] | ✅ Done | Convert inline formatting, nested lists, tasks, code and simple HTML tables to Markdown. Allow plain paste. Preserve ordinary text when HTML is unavailable. |
-| 4 | [HTML in notes][html] | ✅ Done | Render approved blocks and paired inline elements through a restricted DOMPurify allowlist. Leave incomplete markup editable and treat Markdown inside approved tags as literal text. |
+| 4 | [HTML in notes][html] | ✅ Done | Render approved HTML through a restricted DOMPurify allowlist. Support line breaks, dividers, multi-paragraph blocks, disclosures, links and an edit button. Keep Markdown inside HTML widgets literal. |
 | 4 | [Math][advanced] | ⚪ Not planned | Render inline and display math through an optional renderer. Reveal source and handle incomplete expressions. |
 | 4 | [Mermaid diagrams][advanced] | ⚪ Not planned | Render fenced diagrams with an optional renderer, including internal links and invalid input handling. |
 | 4 | [Audio and PDF embeds][embeds] | ⚪ Not planned | Support playback and PDF page and height parameters through host-provided resources. |

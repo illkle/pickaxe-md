@@ -5,7 +5,7 @@ import { listPaste, pasteSupport } from "./paste.js"
 import { paragraph } from "./paragraph.js"
 import { orderedLists, pasteList } from "./list-editing.js"
 import { markdown } from "@codemirror/lang-markdown"
-import { Prec, type Extension } from "@codemirror/state"
+import { EditorState, Prec, type Extension } from "@codemirror/state"
 import { appearance, type Appearance } from "./appearance.js"
 import { blocks, inlineComments } from "./blocks.js"
 import { editorOptions, type EditorOptions } from "./editor.js"
@@ -22,6 +22,10 @@ import { tasks } from "./tasks.js"
 
 export { previewMode, setPreviewMode, type PreviewMode } from "./index.js"
 export { coreSyntax } from "./syntax.js"
+
+// Embedded language support supplies syntax colors. Word selection and
+// deletion should still use Markdown boundaries inside HTML and code.
+const markdownWords = EditorState.languageData.of(() => [{ wordChars: "" }])
 
 const formatting = [headings, inline, lists, tasks, blocks] as const
 export const coreFeatures = [...formatting, links()] as const
@@ -51,11 +55,11 @@ export function core(options: CoreOptions = {}): Extension {
   let nested: Extension | undefined
   return [
     options.shortcuts === false ? [] : [Prec.high(keymap.of([...listKeys, { key: "Mod-l", run: view => paragraph(view, "taskList") }])), indentUnit.of("\t"), orderedLists],
-    parser, pasteSupport, listPaste.of(pasteList),
+    markdownWords, parser, pasteSupport, listPaste.of(pasteList),
     livePreview({ features: [...formatting, externalLinks, ...extra], mode: options.mode,
       sourceFeatures: [headings, sourceText, externalLinks, ...extra.filter(f => f.source)] }),
     inlineEditor.of(() => nested ??= [
-      parser.language,
+      markdownWords, parser.language,
       livePreview({ features: [inline, inlineComments, externalLinks, ...extra.filter(f => f.inline)] }),
       movement,
       editorOptions({ ...options, indentationGuides: false, lineNumbers: false, readableLineLength: 0 }),

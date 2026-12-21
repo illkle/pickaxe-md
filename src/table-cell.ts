@@ -185,7 +185,7 @@ export function paint(cell: HTMLElement, raw: string,
         else {
           const element = doc.createElement(paired)
           el.append(element)
-          el = element
+          if (paired !== "hr" && paired !== "wbr") el = element
         }
       } else if (child.name === "HTMLTag" && /^<br(?=[\s/>])/i.test(text.slice(child.from, child.to))) {
         el.append(doc.createElement("br"))

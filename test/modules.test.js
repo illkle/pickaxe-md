@@ -23,6 +23,7 @@ for (const feature of [null, ...modules, "core"]) {
     if (feature === "links") expected.push("dist/inline-editor.js")
     if (feature === "core" || feature === "tasks") expected.push("dist/checkbox.js")
     if (feature === "core" || feature === "syntax") expected.push("dist/setext.js")
+    if (feature === "core" || feature === "headings") expected.push("dist/heading-styles.js")
     if (feature === "core" || feature === "links") expected.push("dist/link-reference.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/direction.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
@@ -48,7 +49,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["footnotes","internal","picker","callouts","html","tables","images"].includes(name)) allowed.add("dist/markers.js")
     if (["picker","tables","callouts"].includes(name)) allowed.add("dist/menu.js")
     if (["images", "callouts", "tables", "context-menu"].includes(name)) allowed.add("dist/block-menu.js")
-    if (["images", "tables", "context-menu"].includes(name)) allowed.add("dist/icon.js")
+    if (["images", "tables", "context-menu", "html"].includes(name)) allowed.add("dist/icon.js")
     if (name === "images") allowed.add("dist/image-viewer.js")
     if (name === "callouts") {
       for (const helper of ["callout-menu", "callout-body", "checkbox"]) allowed.add("dist/" + helper + ".js")
@@ -59,7 +60,9 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (name === "internal" || name === "footnotes") allowed.add("dist/link-preview.js")
     if (name === "picker") allowed.add("dist/colors.js")
     if (name === "folding") allowed.add("dist/indent.js")
-    if (name === "html") { allowed.add("dist/paste.js"); allowed.add("dist/html-tags.js") }
+    if (name === "html") {
+      for (const helper of ["paste", "html-tags", "html-preview", "heading-styles"]) allowed.add("dist/" + helper + ".js")
+    }
     if (name === "context-menu" || name === "tables") {
       for (const helper of ["paste", "format", "format-ranges", "colors", "inline-literals", "inline-runs", "html-tags", "menu", "menu-icons", "format-state", "text-menu", "menu-target", "link-reference", "inline-editor", "markers"])
         allowed.add("dist/" + helper + ".js")

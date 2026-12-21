@@ -106,7 +106,11 @@ export function revealOnClick(view: EditorView, box: HTMLElement, length: number
   // A second click or a drag selects rendered text. Give that gesture
   // priority over switching the whole element back to its Markdown.
   box.onclick = event => {
-    if (event.detail > 1 || event.shiftKey || event.defaultPrevented || (event.target as Element).closest("summary")) return
+    const target = event.target as Element
+    // A disclosure without an explicit summary has a browser-generated
+    // label. Its click is retargeted to the details element itself.
+    if (event.detail > 1 || event.shiftKey || event.defaultPrevented || target.closest("summary") ||
+        target.matches("details:not(:has(> summary))")) return
     const selection = doc.getSelection()
     if (selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode))) return
     // A click near an edge can put the native caret directly before or

@@ -3,57 +3,15 @@ import { NodeProp, NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common
 import { htmlPaste, pasteSupport } from "./paste.js"
 import { literalRanges, previewMode, previewSelection } from "./index.js"
 import { Prec, type Range } from "@codemirror/state"
-import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view"
-import createDOMPurify from "dompurify"
+import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import TurndownService from "turndown"
 import { containersChanged, insideContainer, staticBlock } from "./static-block.js"
-import { previewBlocks, previewNodes, revealOnClick } from "./preview-blocks.js"
-import { htmlTag } from "./html-tags.js"
+import { previewBlocks, previewNodes } from "./preview-blocks.js"
+import { flowTags, htmlTag } from "./html-tags.js"
+import { clean, HTMLPreview, htmlTheme, inlineTags, tags } from "./html-preview.js"
 import { measuringInline } from "./markers.js"
 import { inlineEditor, inlineHTML } from "./inline-editor.js"
 
-const tags = "a p div span section article strong b em i u del s mark sub sup small blockquote code pre kbd br hr h1 h2 h3 h4 h5 h6 ul ol li table thead tbody tr td th details summary".split(" ")
-function clean(doc: Document, html: string, paste = false) {
-  const purifier = createDOMPurify(doc.defaultView!)
-  return purifier.sanitize(html, {
-    RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: paste ? [...tags, "img", "input"] : tags,
-    ALLOWED_ATTR: paste ? ["href", "src", "alt", "title", "class", "start", "align", "type", "checked"] : [],
-    ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
-  })
-}
-
-class HTMLPreview extends WidgetType {
-  constructor(readonly raw: string, readonly block: boolean, readonly nested = false) { super() }
-  eq(other: HTMLPreview) { return this.raw === other.raw && this.block === other.block && this.nested === other.nested }
-  ignoreEvent(event: Event) {
-    // At either boundary the browser places its caret outside the widget.
-    // Use CM's drag tracking there so revealing the HTML doesn't reset
-    // the anchor. A drag inside the element selects rendered text natively.
-    if (this.nested) return event.type !== "contextmenu"
-    if (this.block || event.type !== "mousedown") return true
-    const mouse = event as MouseEvent
-    if (mouse.button || mouse.detail !== 1 || mouse.shiftKey) return true
-    const box = (mouse.target as Element).closest(".cm-lp-html-inline")
-    const point = box?.ownerDocument.caretPositionFromPoint?.(mouse.clientX, mouse.clientY)
-    return !box || !point || box.contains(point.offsetNode)
-  }
-  toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument
-    const box = doc.createElement(this.block ? "div" : "span")
-    box.className = this.block ? "cm-lp-html" : "cm-lp-html-inline"
-    box.tabIndex = -1
-    if (this.block && !this.nested) box.style.marginInline = "6px 2px"
-    const fragment = clean(doc, this.raw)
-    if (fragment?.childNodes.length) box.append(fragment)
-    else box.textContent = this.raw
-    if (this.nested) return box
-
-    revealOnClick(view, box, this.raw.length)
-    return box
-  }
-}
-
-const inlineTags = new Set("a span strong b em i u del s mark sub sup small code kbd br".split(" "))
 const tokens = new NodeWeakMap<ReturnType<typeof htmlTag>>()
 
 // Pair Lezer tag tokens within one Markdown container. Nested tags belong
@@ -81,7 +39,8 @@ function inlineSpans(nodes: readonly SyntaxNode[], read: (a: number, b: number) 
     if (!token) continue
     const tag = token.name
     if (token.depth === 0) {
-      if (!opens.length) (inlineTags.has(tag) ? result : raw)?.set(n.from, n.to)
+      if (!opens.length) (inlineTags.has(tag) || tag === "hr" ? result : raw)?.set(n.from, n.to)
+      if (tag === "hr" || tag === "wbr") pair?.(n.from, n.from, n.to, tag)
     } else if (token.depth < 0) {
       const match = opens.pop()
       if (match?.tag !== tag) {
@@ -90,7 +49,7 @@ function inlineSpans(nodes: readonly SyntaxNode[], read: (a: number, b: number) 
       } else {
         const supported = inlineTags.has(tag)
         if (supported) pair?.(match.start, n.from, n.to, tag)
-        if (!opens.length) (supported ? result : raw)?.set(match.start, n.to)
+        if (!opens.length) (supported || tag === "button" || flowTags.has(tag) ? result : raw)?.set(match.start, n.to)
       }
     } else {
       opens.push({ start: n.from, tag })
@@ -138,25 +97,13 @@ const htmlSyntax = ViewPlugin.define(view => {
   }
 }, { decorations: value => value.decorations })
 
-const htmlTheme = EditorView.baseTheme({
-  ".cm-lp-html-bracket": { color: "var(--cm-lp-muted,#888)" },
-  ".cm-lp-html-tag": { color: "light-dark(#e93147,#fb464c)" },
-  ".cm-lp-html-attribute": { color: "light-dark(#e0ac00,#e0de71)" },
-  ".cm-lp-html-value": { color: "light-dark(#08b94e,#44cf6e)" },
-  ".cm-lp-html": { display: "flow-root", whiteSpace: "normal" },
-  ".cm-lp-callout-block .cm-lp-html > :first-child": { marginBlockStart: "0" },
-  ".cm-lp-callout-block .cm-lp-html > :last-child": { marginBlockEnd: "0" },
-  ":is(.cm-lp-html,.cm-lp-html-inline) :is(b,strong)": { fontWeight: "600" },
-  ":is(.cm-lp-html,.cm-lp-html-inline) a": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline" },
-})
-
 /** Render complete host-approved blocks and inline elements with no active attributes. */
 export function htmlBlocks(allow: (raw: string) => boolean) {
   function block(raw: string, nested: boolean) {
     const start = /^<([a-z][\w-]*)\b/i.exec(raw)
     if (!start || !tags.includes(start[1].toLowerCase()) ||
         !new RegExp("</" + start[1] + ">\\s*$", "i").test(raw) || !allow(raw)) return
-    return new HTMLPreview(raw, true, nested)
+    return new HTMLPreview(raw, flowTags.has(start[1].toLowerCase()), nested)
   }
   const staticHTML = staticBlock.of((node, text) => {
     if (node.name === "HTMLBlock") return block(text.sliceString(node.from, node.to), true)
@@ -165,7 +112,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     if (insideContainer(state, node) ||
         previewSelection(state).ranges.some(r => r.from <= node.to && r.to >= node.from)) return
     const widget = block(state.doc.sliceString(node.from, node.to), false)
-    if (widget) ranges.push(Decoration.replace({ widget, renderedLine: true, block: true }).range(node.from, node.to))
+    if (widget) ranges.push(Decoration.replace({ widget, renderedLine: widget.block, block: widget.block }).range(node.from, node.to))
   }, { changed: containersChanged })
   interface Pair { close: number, end: number, tag: string }
   const cache = new WeakMap<Tree, { spans: Map<number, number>, pairs: Map<number, Pair>, raw: Map<number, number> }>()
@@ -188,7 +135,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     // Rendered callouts parse Markdown between inline HTML tags. Use only
     // approved names with no attributes, just like static table cells.
     const pair = nested && index.pairs.get(from)
-    if (pair && allow(state.doc.sliceString(from, pair.end))) {
+    if (pair && pair.close !== from && allow(state.doc.sliceString(from, pair.end))) {
       const hidden = Decoration.replace({})
       ranges.push(hidden.range(from, node.to), hidden.range(pair.close, pair.end))
       if (node.to < pair.close)
@@ -204,8 +151,9 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     const raw = state.doc.sliceString(from, to)
     const editing = previewMode(state) === "source" ||
       !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+    const block = flowTags.has(tokens.get(node)?.name ?? "")
     const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
-      Decoration.replace({ widget: new HTMLPreview(raw, false, nested) })
+      Decoration.replace({ widget: new HTMLPreview(raw, block, nested), block, renderedLine: block })
     ranges.push(presentation.range(from, to))
   }, { source: true, changed: tr => containersChanged(tr) ||
     tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
@@ -223,7 +171,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
       inlineSpans(nodes, (a, b) => text.slice(a,b), (start, close, end, name) => {
         if (allow(text.slice(start, end))) {
           tags.set(start, name)
-          tags.set(close, "/" + name)
+          if (start !== close) tags.set(close, "/" + name)
         }
       })
       return tags
@@ -287,7 +235,7 @@ export function richPaste() {
     if (!data || view.state.readOnly || view.composing || data.files.length) return
     const raw = data.getData("text/html")
     if (!raw) return
-    const fragment = clean(view.dom.ownerDocument, raw, true)
+    const fragment = clean(view.dom.ownerDocument, raw)
     return fragment ? converter.turndown(fragment) : undefined
   }
   const drop = Prec.highest(EditorView.domEventHandlers({

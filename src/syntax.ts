@@ -1,8 +1,10 @@
 import { Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 import { singleLineHeadings } from "./setext.js"
 import { formattingRuns } from "./inline-runs.js"
+import { flowTags, textTags } from "./html-tags.js"
 
 const highlight = { resolve: "Highlight", mark: "HighlightMark" }
+const openingTag = /^<([a-z][\w-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/i
 const definition = /^\[(?![\[\^])([^\]\n]+)\]:/
 
 // Inline comments can continue across paragraph boundaries. Ask the same
@@ -154,20 +156,50 @@ const syntax: MarkdownConfig = {
     // remains Markdown, even when the separating line is just a quote
     // prefix. The optional HTML renderer still owns approval and cleanup.
     name: "ClosedHTML", before: "HTMLBlock",
+    endLeaf(cx, line) {
+      if (line.next !== 60 || cx.parentType().name !== "Document") return false
+      const first = line.text.slice(line.pos), start = openingTag.exec(first)
+      if (!start || start[0].endsWith("/>")) return false
+      const name = start[1].toLowerCase()
+      return textTags.has(name) && !first.toLowerCase().includes("</" + name + ">")
+    },
     parse(cx, line) {
       if (line.next !== 60 || !/^(?:Blockquote|Document)$/.test(cx.parentType().name)) return false
-      const tag = /^<(div|p|section|article|blockquote|h[1-6]|ul|ol|table|details)(?=[\s>])/i.exec(line.text.slice(line.pos))
-      if (!tag) return false
+      const first = line.text.slice(line.pos)
+      const start = openingTag.exec(first)
+      if (!start) return false
+      const tag = start[1].toLowerCase()
       const from = cx.lineStart + line.pos, markers = [], prefix = line.markers.length
-      const tokens = new RegExp("</?" + tag[1] + "(?=[\\s>])", "ig")
+      // A standalone HTML break must not capture the following paragraph.
+      if (tag === "br" || tag === "hr" || tag === "wbr") {
+        cx.addElement(cx.elt("Paragraph", from, from + first.length, cx.parser.parseInline(first, from)))
+        cx.nextLine()
+        return true
+      }
+      if (start[0].endsWith("/>") || !flowTags.has(tag) && (!textTags.has(tag) ||
+          first.toLowerCase().includes("</" + tag + ">"))) return false
+      // Keep blank lines, embedded Markdown and quoted attribute values
+      // literal. Only a matching outer closer resumes Markdown parsing.
+      const tokens = /<\/?([a-z][\w-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi
       let open = 0, to = from
       do {
-        if (line.markers.length < prefix || line.pos === line.text.length) break
+        if (line.markers.length < prefix) break
         if (to !== from) markers.push(...line.markers)
         const text = line.text.slice(line.pos)
-        for (const token of text.matchAll(tokens)) open += token[0][1] === "/" ? -1 : 1
         to = cx.lineStart + line.text.length
-        if (open <= 0) { cx.nextLine(); break }
+        for (const token of text.matchAll(tokens)) {
+          if (token[1].toLowerCase() !== tag || token[0].endsWith("/>")) continue
+          open += token[0][1] === "/" ? -1 : 1
+          if (open !== 0) continue
+          const end = cx.lineStart + line.pos + token.index + token[0].length
+          const block = cx.elt("HTMLBlock", from, end, markers)
+          if (end === to) cx.addElement(block)
+          else cx.addElement(cx.elt("Paragraph", from, to, [
+            block, ...cx.parser.parseInline(line.text.slice(end - cx.lineStart), end),
+          ]))
+          cx.nextLine()
+          return true
+        }
       } while (cx.nextLine())
       cx.addElement(cx.elt("HTMLBlock", from, to, markers))
       return true

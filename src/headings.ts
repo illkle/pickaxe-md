@@ -1,5 +1,6 @@
 import { Decoration, EditorView } from "@codemirror/view"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
+import { headingStyles } from "./heading-styles.js"
 
 const hidden = Decoration.replace({ previewHeading: true })
 const trailing = Decoration.replace({ previewHeading: true, trailing: true })
@@ -15,12 +16,7 @@ export const headings: PreviewFeature = {
     ".cm-lp-heading .cm-widgetBuffer": { height: ".75em" },
     ".cm-lp-heading-line": { paddingBlockStart: "var(--cm-lp-heading-gap, 1em)" },
     ".cm-line:has(.cm-lp-heading) + .cm-line:has(> br:only-child) + .cm-lp-heading-line": { "--cm-lp-heading-gap": "0px" },
-    ".cm-lp-h1, .cm-lp-foldable:has(.cm-lp-h1) .cm-lp-ellipsis": { fontSize: "1.618em", fontWeight: "700", "--cm-lp-strong-weight": "900", lineHeight: "1.2", letterSpacing: "-.015em" },
-    ".cm-lp-h2, .cm-lp-foldable:has(.cm-lp-h2) .cm-lp-ellipsis": { fontSize: "1.462em", fontWeight: "680", "--cm-lp-strong-weight": "880", lineHeight: "1.2", letterSpacing: "-.011em" },
-    ".cm-lp-h3, .cm-lp-foldable:has(.cm-lp-h3) .cm-lp-ellipsis": { fontSize: "1.318em", fontWeight: "660", "--cm-lp-strong-weight": "860", lineHeight: "1.3", letterSpacing: "-.008em" },
-    ".cm-lp-h4, .cm-lp-foldable:has(.cm-lp-h4) .cm-lp-ellipsis": { fontSize: "1.188em", fontWeight: "640", "--cm-lp-strong-weight": "840", lineHeight: "1.4", letterSpacing: "-.005em" },
-    ".cm-lp-h5, .cm-lp-foldable:has(.cm-lp-h5) .cm-lp-ellipsis": { fontSize: "1.076em", fontWeight: "620", "--cm-lp-strong-weight": "820", lineHeight: "1.5", letterSpacing: "-.002em" },
-    ".cm-lp-h6, .cm-lp-foldable:has(.cm-lp-h6) .cm-lp-ellipsis": { fontSize: "1em", fontWeight: "600", "--cm-lp-strong-weight": "800", lineHeight: "1.5" },
+    ...headingStyles(n => `.cm-lp-h${n}, .cm-lp-foldable:has(.cm-lp-h${n}) .cm-lp-ellipsis`),
   }),
   decorate(ref, state, ranges) {
     const match = /^(ATX|Setext)Heading([1-6])$/.exec(ref.name)
