@@ -1,4 +1,4 @@
-import { paint } from "./table-cell.js"
+import { numberCellNotes, paint } from "./table-cell.js"
 import { escapeCell, tableModel, type TableData } from "./table-model.js"
 
 export function markdown(data: TableData, sourceWidths?: readonly number[]) {
@@ -25,6 +25,7 @@ export function copyCells(clipboard: DataTransfer, data: TableData, doc: Documen
   clipboard.setData("obsidian/table", JSON.stringify(data))
   const table = doc.createElement("table")
   const head = table.createTHead(), body = table.createTBody()
+  let note = 0
   data.rows.forEach((row, r) => {
     const tr = (r ? body : head).insertRow()
     row.forEach((value, col) => {
@@ -32,6 +33,7 @@ export function copyCells(clipboard: DataTransfer, data: TableData, doc: Documen
       // Build the clipboard HTML from the same safe inline renderer as
       // the cell. Never interpret the source as HTML or copy editor chrome.
       paint(el, value)
+      if (value.includes("^[")) note = numberCellNotes(el, note)
       el.replaceChildren(...Array.from(el.firstElementChild!.childNodes))
       for (const elem of Array.from(el.querySelectorAll("*"))) {
         const external = elem.getAttribute("data-lp-url")

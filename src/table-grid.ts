@@ -7,7 +7,7 @@ import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.j
 import { blockMenu, isImageCommand, runImageCommand } from "./block-menu.js"
 import { activateLink, dragTargets } from "./markers.js"
 import { isFormat } from "./format.js"
-import { measurePoint, cellFormatter, cellStyles, cellTarget, paint, place, selectionLock, startEditing, type Placement } from "./table-cell.js"
+import { measurePoint, cellFormatter, cellStyles, cellTarget, numberCellNotes, paint, place, selectionLock, startEditing, type Placement } from "./table-cell.js"
 import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
@@ -73,6 +73,7 @@ export class TableGrid {
         if (!passive && !view.state.readOnly) this.bind(cell, { row, col })
       }
     })
+    if (raw.includes("^[")) numberCellNotes(table)
     if (passive || view.state.readOnly) {
       table.onclick = event => { activateLink(view, event) }
       table.onauxclick = event => { if (event.button === 1) activateLink(view, event) }
@@ -174,6 +175,7 @@ export class TableGrid {
     this.editing = undefined
     active.editor.destroy()
     this.paintCell(this.cell(active.pos), this.text(active.pos))
+    if (this.raw.includes("^[")) numberCellNotes(this.table)
   }
 
   enter(pos: Cell, placement: Placement | null = "all", scroll = true) {

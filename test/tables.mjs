@@ -187,6 +187,52 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await cell(13,0).textContent(), "<b>strong</b>")
   })
 
+  await t.test("passive Markdown closes the first matching style and preserves every delimiter on entry", async () => {
+    const samples = [
+      ["**a **b** c**","a b c","b",["a "," c"]],
+      ["***text***","text","b i",["text"]],
+      ["_a_b_","a_b","i",["a_b"]],
+      ["*a**b*","a**b","i",["a**b"]],
+      ["*a\\**","*a**","i",[]],
+      ["*a **b** c*","a b c","i b",["b"]],
+      ["==a ==b==","a ==b","mark",["a ==b"]],
+      ["~~a ~~b~~ c~~","a ~~b c~~","s",["a ~~b"]],
+      ["a ** b**","a  b","b",[" b"]],
+    ]
+    const doc = "top\n\n| A | B |\n|---|---|\n" + samples.map(([text]) => "| " + text + " | z |").join("\n") + "\n\nend"
+    await mount("", doc)
+    for (const [i,[raw,text,selector,parts]] of samples.entries()) {
+      const row = cell(i+1,0).locator(".cm-lp-cell-text")
+      assert.equal(await row.textContent(),text,raw)
+      assert.deepEqual(await row.locator(selector).allTextContents(),parts,raw)
+      await row.click()
+      assert.equal((await current())[2],raw)
+      await press("Tab")
+    }
+    await page.evaluate(() => mode("source"))
+    assert.equal(await read(),doc)
+  })
+
+  await t.test("inline note numbers span a table, survive Tab and restart in a separate grid or clipboard", async () => {
+    const doc = "top ^[outside]\n\n| ^[a] | ^[b] |\n|---|---|\n| x ^[c] | y ^[d] ^[e] |\n\n" +
+      "More\n\n| A | B |\n|---|---|\n| ^[new] | [^unresolved] |\n\nend"
+    await mount("",doc)
+    const notes = () => get(".cm-lp-cell-note").allTextContents()
+    assert.deepEqual(await notes(),["[1]","[2]","[3]","[4]","[5]","[1]"])
+    await cell(0,0).click()
+    await press("Tab Tab")
+    assert.equal((await current())[2],"x ^[c]")
+    assert.deepEqual(await notes(),["[1]","[2]","[4]","[5]","[1]"])
+    await select(0)
+    await page.waitForFunction(() => !cell())
+    assert.deepEqual(await notes(),["[1]","[2]","[3]","[4]","[5]","[1]"])
+    await drag(cell(1,0),cell(1,1))
+    const copied = await page.evaluate(() => clip("copy"))
+    assert.deepEqual(copied["text/html"].match(/\[\d+\]/g),["[1]","[2]","[3]"])
+    assert.deepEqual(JSON.parse(copied["obsidian/table"]).rows,[["x ^[c]","y ^[d] ^[e]"]])
+    assert.equal(await read(),doc)
+  })
+
   await t.test("passive code finds matching backticks, keeps literal breaks and trims display padding only", async () => {
     const samples = [
       ["``<br>`","`<br>","<br>",0],

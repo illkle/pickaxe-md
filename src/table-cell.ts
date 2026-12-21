@@ -1,5 +1,6 @@
 import { nativeSelection } from "./dom-selection.js"
-import { parser, type InlineContext } from "@lezer/markdown"
+import { parser } from "@lezer/markdown"
+import { renderedInline } from "./rendered-inline.js"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
 import { Compartment, EditorSelection, Prec, Text } from "@codemirror/state"
@@ -16,43 +17,11 @@ import { formatState } from "./format-state.js"
 import { visualEdge } from "./direction.js"
 import { nodeTarget } from "./menu-target.js"
 
-// In a rendered cell, a longer unmatched run can end with a shorter
-// opener. Index matching closing runs once instead of rescanning the
-// rest of the cell for each backtick. Active cells use the note grammar.
-const codePairs = new WeakMap<InlineContext, Map<number, { from: number, to: number }>>()
-function codePair(cx: InlineContext, pos: number) {
-  let pairs = codePairs.get(cx)
-  if (!pairs) {
-    codePairs.set(cx, pairs = new Map())
-    const next = new Map<number, { from: number, to: number }>()
-    for (const run of Array.from(cx.text.matchAll(/`+/g)).reverse()) {
-      const width = run[0].length, from = cx.offset + run.index, to = from + width
-      for (let size = 1; size <= width; size++) {
-        const close = next.get(size)
-        if (close) pairs.set(to - size, close)
-      }
-      next.set(width, { from, to })
-    }
-  }
-  return pairs.get(pos)
-}
-
 // Passive cells render ordinary Markdown pairs. The editing grammar
 // becomes active when a cell gets a cursor.
-const inlineParser = parser.configure(coreSyntax).configure([{
-  remove: ["FormattingRuns", "OpenCode"],
+const inlineParser = parser.configure(coreSyntax).configure([renderedInline, {
   defineNodes: ["CellLink", "CellFootnote", "CellInlineNote", "CellId"],
   parseInline: [{
-    name: "InlineCode",
-    parse(cx, ch, pos) {
-      if (ch !== 96) return -1
-      const end = codePair(cx, pos)
-      if (!end) return -1
-      return cx.addElement(cx.elt("InlineCode", pos, end.to, [
-        cx.elt("CodeMark", pos, pos + end.to - end.from), cx.elt("CodeMark", end.from, end.to),
-      ]))
-    },
-  }, {
     name: "TableInline", before: "Link",
     parse(cx, ch, pos) {
       if (ch === 94) {
@@ -60,7 +29,7 @@ const inlineParser = parser.configure(coreSyntax).configure([{
           const end = cx.text.indexOf("]", pos - cx.offset + 2)
           if (end > pos - cx.offset + 2) return cx.addElement(cx.elt("CellInlineNote", pos, cx.offset + end + 1))
         }
-        if (/\s/.test(cx.slice(pos - 1, pos)) && /^\^[\w-]+$/.test(cx.slice(pos, cx.end)))
+        if ((pos === cx.offset || /\s/.test(cx.slice(pos - 1, pos))) && /^\^[\w-]+$/.test(cx.slice(pos, cx.end)))
           return cx.addElement(cx.elt("CellId", pos, cx.end))
       }
       if (ch !== 33 && ch !== 91) return -1
@@ -139,7 +108,6 @@ export function paint(cell: HTMLElement, raw: string,
   const doc = cell.ownerDocument
   const tree = inlineParser.parse(text)
   const approved = html && text.includes("<") ? html.tags(tree, text) : undefined
-  let footnote = 0
   // Anchors are visited in document order, including across hidden spans.
   const breaks = cellBreaks(text)
   let next = 0
@@ -239,7 +207,6 @@ export function paint(cell: HTMLElement, raw: string,
           const note = doc.createElement("sup")
           const link = doc.createElement("a")
           link.className = "cm-lp-cell-note"
-          literal(link, child.from, child.to, "[" + ++footnote + "]")
           note.append(link)
           el.append(note)
         }
@@ -288,6 +255,16 @@ export function paint(cell: HTMLElement, raw: string,
   content.className = "cm-lp-cell-text"
   append(content, tree.topNode)
   cell.append(content)
+}
+
+// Inline notes count across the cells of one rendered table. Assign the
+// labels after painting so focusing and releasing a cell keeps its number.
+export function numberCellNotes(root: ParentNode, start = 0) {
+  for (const note of Array.from(root.querySelectorAll(".cm-lp-cell-note"))) {
+    const label = "[" + ++start + "]"
+    if (note.textContent !== label) note.textContent = label
+  }
+  return start
 }
 
 interface Point { x: number, y: number }

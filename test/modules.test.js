@@ -72,7 +72,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       for (const helper of ["paragraph", "list-editing", "indent"]) allowed.add("dist/" + helper + ".js")
     }
     if (name === "tables") {
-      for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid"])
+      for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid", "rendered-inline"])
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "folding" || allowed.has("dist/markers.js")) allowed.add("dist/dom-selection.js")
