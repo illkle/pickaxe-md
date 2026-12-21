@@ -151,7 +151,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
             if (id) return cx.addElement(cx.elt("BlockId", pos, pos + id[0].length))
           }
           if (ch !== 91 || cx.char(pos + 1) !== 91 || cx.char(pos - 1) === 33) return -1
-          const match = /^\[\[[^\[\]\n]+\]\]/.exec(cx.text.slice(pos - cx.offset))
+          const match = /^\[\[[^\[\]\n]*\]\]/.exec(cx.text.slice(pos - cx.offset))
           return match ? cx.addElement(cx.elt("WikiLink", pos, pos + match[0].length)) : -1
         },
       }],
@@ -205,6 +205,10 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       const source = previewMode(state) === "source"
       if (ref.name === "BlockId") ranges.push(Decoration.mark({ class: "cm-lp-id" }).range(ref.from, ref.to))
       if (ref.name !== "WikiLink" && ref.name !== "Link") return
+      if (ref.name === "WikiLink" && ref.to === ref.from + 4) {
+        ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(ref.from, ref.to))
+        return
+      }
       const link = destination(ref.node, state)
       if (!link) return
       const active = source || touchesInline(ref, state)

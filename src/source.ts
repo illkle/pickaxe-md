@@ -12,7 +12,7 @@ const styles: Record<string, string> = {
   InlineCode: "code cm-lp-raw-code", OpenCode: "code cm-lp-raw-code",
   Strikethrough: "strike", OpenStrike: "strike", Hashtag: "tag",
   InlineComment: "comment", BlockComment: "comment", QuoteMark: "mark", ListMark: "mark",
-  Link: "raw-link", Image: "raw-link", Autolink: "raw-link", LinkMark: "mark",
+  Link: "raw-link", OpenLink: "raw-link", Image: "raw-link", Autolink: "raw-link", LinkMark: "mark",
   URL: "raw-url", HorizontalRule: "raw-muted", TaskMarker: "raw-muted",
 }
 const punctuation = Decoration.mark({ class: "cm-lp-mark" })

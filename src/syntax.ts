@@ -55,6 +55,14 @@ const syntax: MarkdownConfig = {
     "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun", "OpenLink",
     { name: "BlockComment", block: true }],
   parseInline: [{
+    // A standalone [] is one punctuation token. Leave a following
+    // destination or reference to the regular link parser.
+    name: "EmptyLabel", before: "Link",
+    parse(cx, ch, pos) {
+      if (ch !== 91 || cx.char(pos + 1) !== 93 || cx.char(pos + 2) === 40 || cx.char(pos + 2) === 91 || cx.hasOpenLink) return -1
+      return cx.addElement(cx.elt("LinkMark", pos, pos + 2))
+    },
+  }, {
     // A link in the editor cannot consume the next line. Let Lezer
     // parse each fragment independently if a closing bracket arrives
     // after a line break. Delimiters in code and escapes stay protected.

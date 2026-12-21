@@ -3,6 +3,7 @@ import { EditorSelection, type EditorState } from "@codemirror/state"
 import { Direction, type Command, type KeyBinding } from "@codemirror/view"
 import type { Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
+import { definitionTarget } from "./link-reference.js"
 import { literalInline } from "./inline-literals.js"
 
 // The syntax shortcut walks formatted runs, including punctuation, and
@@ -85,25 +86,23 @@ function stops(state: EditorState) {
     } else if (name === "URL" || name === "LinkTitle") {
       const parent = n.node.parent?.name
       if (parent === "LinkReference") {
-        const label = n.node.parent!
-        const url = label.getChild("URL")
-        // A filename in a definition is plain prose. As with a note,
-        // only a recognized address or its title adds a separate stop.
-        if (url && state.doc.lineAt(label.from).from === label.from && text(label.from, label.from + 2) !== "[^" &&
-            !/^(?:<|www\.|(?:https?|ftp|mailto|file|ssh|sftp|tel|sms|wss?):)/i.test(text(url.from, url.to))) {
-          if (text(from, from + 1) === "#") { add(from, to); edge(from + 1) }
+        const target = definitionTarget(state, n.node.parent!)
+        if (target && !target.standalone) {
+          if (name === "URL") add(target.from, target.to)
+          else if (state.doc.lineAt(target.from).to < from) add(from, to)
+          return false
+        }
+        // A filename in a standalone definition behaves like plain prose.
+        if (target && !target.address) {
+          if (name === "URL" && target.raw.startsWith("#")) { add(from, to); edge(from + 1) }
+          if (name === "URL" && target.raw.startsWith("<")) { add(from, to); edge(from + 1); edge(to - 1) }
           return false
         }
       }
       if (parent !== "Link" && parent !== "Image") add(from, to)
-      if (name === "URL" && parent === "LinkReference" && text(from, from + 1) === "<") {
-        edge(from + 1)
-        edge(to - 1)
-      }
     } else if (name === "LinkLabel") {
       add(from, to + Number(n.node.parent?.name === "LinkReference"))
-      edge(from + 1)
-      edge(to - 1)
+      if (from + 2 < to) { edge(from + 1); edge(to - 1) }
     } else if (name === "TaskMarker") {
       add(from, to)
       if (/^\s*>/.test(state.doc.lineAt(from).text)) { edge(from + 1); edge(to - 1) }
@@ -112,7 +111,10 @@ function stops(state: EditorState) {
     } else if (name.endsWith("Mark")) {
       if (name === "LinkMark" && n.node.parent?.name === "LinkReference") return
       add(from, to)
-      if (name === "LinkMark" && text(from, to) === "![") edge(from + 1)
+      if (name === "LinkMark") {
+        if (text(from, to) === "![") edge(from + 1)
+        if (from > 0 && n.node.prevSibling?.name === name && /^(?:\[\]|\(\))$/.test(text(from - 1, to))) merged.add(from)
+      }
     } else if (name === "Hashtag" || name === "Escape") {
       add(from, to)
       edge(from + 1)

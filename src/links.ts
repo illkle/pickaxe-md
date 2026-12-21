@@ -1,7 +1,7 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { owner } from "./inline-editor.js"
 import { syntaxTree } from "@codemirror/language"
-import { reference } from "./link-reference.js"
+import { definitionTarget, reference } from "./link-reference.js"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { conceal, dragTargets, externalDestination as destination, linkGestures, linkOpeners, linkText, revealLink, touchesInline } from "./markers.js"
@@ -134,12 +134,17 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       if (ref.name === "URL") {
         const parent = ref.node.parent?.name
         if (parent && ["Link", "Image", "Autolink"].includes(parent)) return
-        const active = source || touchesInline(ref, state)
+        let active = source || touchesInline(ref, state)
         const definition = ref.node.parent
-        if (!active && definition?.name === "LinkReference" && (state.doc.lineAt(definition.from).from < definition.from ||
-          state.sliceDoc(definition.from, definition.from + 2) === "[^")) {
-          ranges.push(Decoration.replace({ previewSuffix: true }).range(ref.from, ref.to))
-          return
+        if (definition?.name === "LinkReference") {
+          const target = definitionTarget(state, definition)
+          if (target && !target.standalone && target.from === ref.from && target.to <= state.doc.lineAt(target.from).to) {
+            active ||= previewSelection(state).ranges.some(r => r.from <= target.to && r.to >= target.from)
+            if (!active) {
+              ranges.push(Decoration.replace({ previewSuffix: true, definition: true }).range(target.from, target.to))
+              return
+            }
+          }
         }
         const raw = state.doc.sliceString(ref.from, ref.to)
         const url = destination(raw, parent === "LinkReference" ? "definition" : "auto")
@@ -171,8 +176,16 @@ export function links(options: LinkOptions = {}): PreviewFeature {
       const node = ref.node
       const url = node.getChild("URL")
       const [left, right] = node.getChildren("LinkMark")
-      if (!left || !right || left.to >= right.from) return
+      if (!left || !right) return
       const row = state.doc.lineAt(node.from)
+      if (left.to === right.from) {
+        // Keep [] available to click even when there is no label.
+        if (right.to < ref.to && ref.to <= row.to && !touchesInline(ref, state)) {
+          ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(left.from, right.to),
+            Decoration.replace({ previewSuffix: true }).range(right.to, ref.to))
+        } else revealLink(ref, ranges)
+        return
+      }
       if (row.to < node.to) {
         // With a custom Markdown parser a multiline link can reach the
         // renderer. Only a complete label on the first line can collapse.

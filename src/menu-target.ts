@@ -31,6 +31,7 @@ export function nodeTarget(state: EditorState, node: SyntaxNode, read: (from: nu
   if (name === "NoteRef") return { kind: "footnote", from: from - offset, to: to - offset, value: read(from + 2, to - 1) }
   if (name === "WikiLink" || name === "ImageEmbed" || name === "CellLink") {
     const start = from + (read(from, from + 1) === "!" ? 3 : 2)
+    if (start >= to - 2) return null
     return { kind: "internal", from: start - offset, to: to - 2 - offset, value: read(start, to - 2).split("|")[0] }
   }
   const inline = name === "Link" || name === "Image"

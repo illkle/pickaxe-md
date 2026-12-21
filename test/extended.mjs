@@ -1235,6 +1235,44 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await get(".cm-line").last().textContent(), " next*")
   })
 
+  await t.test("empty labels keep a visible insertion point and definitions reveal their whole destination", async () => {
+    const syntax = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Control" : "Alt")
+    for (const [label, expected, start, end] of [
+      ["[](local.md)", "[]", 0, 2],
+      ["[](https://example.test)", "[]", 0, 2],
+      ["[][id]", "[]", 0, 2],
+      ["[x]()", "x", 3, 5],
+      ["[x][]", "x", 3, 5],
+      ["[[]]", "[[]]", 0, 2],
+      [" [id]: file.md \"title\"", " id ", 7, 22],
+    ]) {
+      const doc = "x\n\n" + label
+      await mount(doc)
+      assert.equal(await get(".cm-line").last().textContent(), expected, label)
+      await cursor(3 + start)
+      await key.press("Shift+" + syntax + "+ArrowRight")
+      assert.equal(await selected(), label.slice(start, end))
+      assert.equal(await head(), 3 + end)
+      await mode("source")
+      assert.equal(await get(".cm-line").last().textContent(), label)
+      assert.equal(await read(), doc)
+    }
+    await mount("x\n\n[](local.md)")
+    await cursor(4)
+    await key.type("name")
+    await cursor(0)
+    assert.equal(await get(".cm-lp-internal").textContent(), "name")
+    assert.equal(await read(), "x\n\n[name](local.md)")
+    assert.ok(await run("undo"))
+    assert.equal(await read(), "x\n\n[](local.md)")
+    await mount("")
+    await key.type("[[")
+    assert.equal(await read(), "[[]]")
+    await key.type("My")
+    await get(".cm-tooltip-autocomplete li").first().click()
+    assert.equal(await read(), "[[My Note#Title|Alias]]")
+  })
+
   await t.test("a newline in a link never hides a line break or disables editing", async () => {
     const doc = "top\n\n[title](local.md)\n\nend"
     await mount(doc)
