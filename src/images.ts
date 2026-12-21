@@ -1,7 +1,7 @@
 import { Prec, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType, keymap, showTooltip, type Command } from "@codemirror/view"
 import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
-import { isLiteral, previewRanges, setPreviewMode } from "./index.js"
+import { isLiteral, literalRanges, previewRanges, setPreviewMode } from "./index.js"
 import { viewerTheme, zoom } from "./image-viewer.js"
 import { outlineIcon } from "./icon.js"
 import type { CoreFeature } from "./core.js"
@@ -476,7 +476,9 @@ function imageRendering(resolve: ImageResolver) {
       const widget = new Picture(data, resolve, active, state.readOnly)
       ranges.push(Decoration.replace({ widget }).range(from, to))
     }
-  }, { changed: tr => tr.startState.field(focus) !== tr.state.field(focus) || tr.startState.field(missing) !== tr.state.field(missing) })
+  }, { changed: tr => tr.startState.field(focus) !== tr.state.field(focus) ||
+    tr.startState.field(missing) !== tr.state.field(missing) ||
+    tr.startState.facet(literalRanges) !== tr.state.facet(literalRanges) })
 
   function horizontal(right: boolean): Command {
     return view => {

@@ -96,7 +96,7 @@ function children(cx: InlineContext, from: number, to: number) {
 }
 
 export const renderedInline: MarkdownConfig = {
-  remove: ["FormattingRuns", "OpenCode", "Emphasis", "Strikethrough", "Highlight"],
+  remove: ["FormattingRuns", "LineLinks", "PrefixedHTML", "OpenCode", "Emphasis", "Strikethrough", "Highlight"],
   parseInline: [{
     name: "InlineCode",
     parse(cx, ch, pos) {

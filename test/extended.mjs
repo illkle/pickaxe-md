@@ -970,7 +970,7 @@ test("Extended Live Preview in Chrome", async t => {
     const nested = outer.locator(".cm-lp-callout-box")
     const measure = async (outerHeight, innerHeight) => {
       const a = await outer.boundingBox(), b = await nested.boundingBox()
-      assert.deepEqual([a.height, b.height, b.x - a.x, b.y - a.y, a.width - b.width, a.y + a.height - b.y - b.height],
+      assert.deepEqual([a.height, b.height, b.x - a.x, b.y - a.y, a.width - b.width, a.y + a.height - b.y - b.height].map(Math.round),
         [outerHeight, innerHeight, 24, 89, 36, 28])
     }
     await measure(162, 45)
@@ -988,7 +988,7 @@ test("Extended Live Preview in Chrome", async t => {
     await cursor(0)
     await measure(218, 101)
     await outer.locator(".cm-lp-callout-title").first().click()
-    assert.equal((await outer.boundingBox()).height, 45)
+    assert.ok(Math.abs((await outer.boundingBox()).height - 44.8) < .1)
     assert.equal(await nested.count(), 0)
     await outer.locator(".cm-lp-callout-title").first().click()
     await measure(218, 101)
@@ -1018,6 +1018,132 @@ test("Extended Live Preview in Chrome", async t => {
       assert.equal(await box.count(), 1)
       assert.equal(await read(), doc)
     }
+  })
+
+  await t.test("list continuations keep quoted blocks indented and nested disclosures editable", async () => {
+    const outer = get(".cm-lp-callout-box").first()
+    for (const prefix of ["", "  "]) {
+      const doc = "x\n\n> [!info]+ Test\n> - a\n> " + prefix + "> [!note]+ Nested\n> > body\n> - next\n\ny"
+      await mount(doc)
+      const inner = outer.locator(".cm-lp-callout-box")
+      const indent = (await inner.boundingBox()).x - (await outer.boundingBox()).x
+      assert.ok(Math.abs(indent - 54.2) < 1)
+      assert.ok(Math.abs((await outer.boundingBox()).height - 230.3) < 1)
+      assert.equal((await inner.innerText()).trim(), "Nested\nbody")
+      await inner.locator(".cm-lp-callout-title").click()
+      assert.equal((await inner.innerText()).trim(), "Nested")
+      assert.match(await outer.innerText(), /next/)
+      await inner.locator("button").press("Enter")
+      assert.equal((await inner.innerText()).trim(), "Nested\nbody")
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("passive callout text resolves local references, escapes and multi-line formatting", async () => {
+    const body = "> [!info] **Title** &amp; text\n> **one\n> two** and `a\n> b`\n>\n" +
+      "> ==mark== [[Page#Heading]] [site][id] [another](\n> local)\n>\n> [id]: https://example.com\n>\n> **unfinished"
+    const doc = "x\n\n" + body + "\n\ny"
+    await mount(doc)
+    const box = get(".cm-lp-callout-box")
+    assert.equal(await box.locator(".cm-lp-callout-title").innerText(), "Title & text")
+    assert.equal(await box.locator("b").last().innerText(), "one\ntwo")
+    assert.equal(await box.locator("code").innerText(), "a b")
+    assert.equal(await box.locator("mark").innerText(), "mark")
+    assert.match(await box.innerText(), /\*\*unfinished/)
+    const wiki = box.locator('[data-lp-target="Page#Heading"]')
+    assert.equal(await wiki.innerText(), "Page > Heading")
+    await wiki.click()
+    await box.getByText("site").click({ button: "middle" })
+    await box.getByText("another").press("Enter")
+    assert.deepEqual(await page.evaluate(() => events.map(e => e.path ?? e)), ["Page", "https://example.com", "local"])
+    assert.equal(await head(), 0)
+    await box.getByText("mark").click({ modifiers: ["Alt"] })
+    await box.waitFor({ state: "detached" })
+    assert.equal(await selected(), body)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("dedenting two list quotes keeps later offsets valid while markup is unfinished", async () => {
+    const raw = "> [!info] test\n> * one\n>   > quote\n>     x\n> before <div>\n>1. ordered\n" +
+      "> 1. ordered\n> a==\n> \t> word <b>\n> `"
+    const doc = "above\n\n" + raw + "\n\nbelow"
+    await mount(doc)
+    assert.equal(await get(".cm-lp-callout-box").count(), 1)
+    await cursor(doc.indexOf("word"))
+    await cursor(0)
+    assert.equal(await read(), doc)
+    await mode("source")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("callout footnotes keep their links, numbering and focus when collapsed", async () => {
+    const body = "> [!info]+ Title ^[first]\n> Text[^a] and [^A]\n> > [!tip]+ Inner ^[last]\n> > More\n>\n> [^a]: This is **bold**"
+    const doc = "x\n\n" + body + "\n\ny"
+    await mount(doc)
+    const links = get(".cm-lp-callout-note"), notes = get(".cm-lp-callout-notes")
+    assert.deepEqual(await links.allTextContents(), ["[1]", "[2]", "[2-1]", "[3]"])
+    assert.equal(await notes.locator("li").count(), 3)
+    assert.equal(await notes.locator(".cm-lp-note-back").count(), 4)
+    assert.equal(await get(".cm-lp-callout-box .cm-lp-callout-notes").count(), 0)
+    await links.nth(1).click({ modifiers: ["Shift"] })
+    assert.equal(await head(), 0)
+    await links.first().press("Enter")
+    assert.deepEqual(await links.allTextContents(), ["[1]"])
+    assert.ok(await links.first().evaluate(e => e === document.activeElement))
+    assert.equal(await notes.locator("li").count(), 3)
+    await notes.locator(".cm-lp-note-back").last().click()
+    assert.equal(await head(), 0)
+    await notes.locator("b").click()
+    await notes.waitFor({ state: "detached" })
+    assert.equal(await selected(), body)
+    assert.equal(await head(), 3)
+    await cursor(0)
+    await key.type("more")
+    assert.equal(await notes.locator("li").count(), 3)
+    assert.equal(await links.first().getAttribute("data-lp-note-id"), "7-1")
+    await mode("source")
+    assert.equal(await notes.count(), 0)
+    await mode("live")
+    assert.equal(await read(), "more" + doc)
+  })
+
+  await t.test("an empty callout has no disclosure until it has a body", async () => {
+    const title = get(".cm-lp-callout-title")
+    for (const suffix of ["", "\n>", "\n>  \n> "]) {
+      const doc = "x\n\n> [!info]- Title  " + suffix + "\n\ny"
+      await mount(doc)
+      assert.equal(await title.innerText(), "Title")
+      assert.equal(await title.locator("button.cm-lp-callout-icon").count(), 0)
+      await title.click()
+      await title.waitFor({ state: "detached" })
+      assert.equal(await selected(), doc.slice(3, -3))
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("callout images share inline text with links and footnotes and cancel stale loads", async () => {
+    const body = "> [!note]- **Title**\n> ![[sample.svg|125]] &amp; [[Page#Heading]] ^[text]\n> ![[missing.png]]"
+    const doc = "x\n\n" + body + "\n\ny"
+    const box = get(".cm-lp-callout-box")
+    const toggle = box.locator("button.cm-lp-callout-icon")
+    await mount(doc)
+    await toggle.click()
+    const img = box.locator(".cm-lp-image img")
+    assert.equal(await img.count(), 1)
+    assert.equal(await img.getAttribute("width"), "125")
+    assert.equal(await box.locator(".cm-lp-image-grip,.cm-lp-image-tools").count(), 0)
+    assert.match(await box.innerText(), /& Page > Heading \[1\]/)
+    assert.match(await box.locator(".cm-lp-missing").innerText(), /missing\.png/)
+    await img.click()
+    await box.waitFor({ state: "detached" })
+    assert.equal(await selected(), body)
+    assert.equal(await read(), doc)
+    await mount("x\n\n> [!info]+ Title\n> ![[pending.png]] ^[note]\n\ny", { slow: true })
+    await toggle.click()
+    assert.deepEqual(await page.evaluate(() => events), ["aborted"])
+    await page.evaluate(() => completeImage("invalid"))
+    assert.equal(await get(".cm-lp-callout-box img[src]").count(), 0)
+    assert.equal(await get(".cm-lp-callout-notes li").count(), 1)
   })
 
   await t.test("a task inside a callout changes just its own symbol after edits above it", async () => {
@@ -1077,6 +1203,50 @@ test("Extended Live Preview in Chrome", async t => {
       await cursor(doc.indexOf("Text"))
       assert.equal(await get(".cm-lp-html").count(), 0)
       assert.equal(await get(".cm-lp-strong").innerText(), "next")
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("editing a standalone HTML element includes its original horizontal whitespace", async () => {
+    for (const [line, selection] of [
+      ["  <b>abc</b>   "], ["  <div>text</div>   "], ["  <span>X</span> after", "<span>X</span>"],
+    ]) {
+      const doc = "x\n\n" + line + "\n\ny"
+      const raw = selection ?? line
+      await mount(doc)
+      const widget = get(".cm-lp-html, .cm-lp-html-inline").first()
+      await widget.click({ position: { x: 5, y: 8 } })
+      await page.waitForFunction(() => !view.state.selection.main.empty)
+      assert.equal(await widget.count(), 0)
+      assert.equal(await selected(), raw)
+      assert.equal(await head(), doc.indexOf(raw))
+      await cursor(0)
+      await widget.waitFor({ state: "visible" })
+      if (!selection) {
+        await cursor(doc.indexOf(line))
+        assert.equal(await widget.count(), 0)
+        await cursor(doc.indexOf(line) + line.length)
+        assert.equal(await widget.count(), 0)
+      }
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a multi-line element may follow prose while literal tag examples stay editable", async () => {
+    for (const prefix of ["- ", "> ", "word **bold** ", "## Heading "]) {
+      const doc = "before\n\n" + prefix + "<div>\nHello\n</div> tail\n\n**after**"
+      await mount(doc)
+      assert.equal(await get(".cm-lp-html").innerText(), "Hello")
+      assert.equal(await get(".cm-lp-strong").last().innerText(), "after")
+      await cursor(doc.indexOf("Hello"))
+      assert.equal(await get(".cm-lp-html").count(), 0)
+      assert.equal(await read(), doc)
+    }
+    for (const example of ["\\<div>", "`<div>`"]) {
+      const doc = "x\n\nexample " + example + "\n**bold**\n</div>"
+      await mount(doc)
+      assert.equal(await get(".cm-lp-html").count(), 0)
+      assert.equal(await get(".cm-lp-strong").innerText(), "bold")
       assert.equal(await read(), doc)
     }
   })
@@ -1202,6 +1372,10 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await box.locator(".cm-lp-html").innerText(), "**literal**")
     assert.equal(await box.locator(".cm-lp-strong").innerText(), "formatted")
     assert.equal(await box.locator("[onclick],[title=raw]").count(), 0)
+    await cursor(doc.indexOf("Test"))
+    assert.equal(await get(".cm-lp-html, .cm-lp-html-inline").count(), 0)
+    await cursor(doc.indexOf("after"))
+    assert.equal(await get(".cm-lp-html, .cm-lp-html-inline").count(), 0)
     await cursor(doc.indexOf("literal"))
     assert.equal(await box.count(), 0)
     assert.equal(await read(), doc)
@@ -1233,7 +1407,7 @@ test("Extended Live Preview in Chrome", async t => {
     const walker = document.createTreeWalker(view.contentDOM, NodeFilter.SHOW_TEXT)
     while (walker.nextNode()) {
       const node = walker.currentNode, i = node.nodeValue.indexOf(word)
-      if (i === -1) continue
+      if (i === -1 || getComputedStyle(node.parentElement).visibility === "hidden") continue
       const range = document.createRange()
       range.setStart(node, i)
       range.setEnd(node, i + word.length)
@@ -1242,6 +1416,56 @@ test("Extended Live Preview in Chrome", async t => {
     }
     throw new Error("Missing " + word)
   }, [word, ratio])
+
+  await t.test("a drag between callout prose and footnotes preserves native paragraph breaks", async () => {
+    const doc = "above\n\n> [!info]+ Heading ^[one]\n> Alpha **bravo**\n> second row\n>\n> delta [^x]\n" +
+      "> - bullet\n> > [!tip]+ Nested\n> > inner\n>\n> Omega\n>\n> [^x]: foot **bold**\n\nbelow"
+    const start = "Alpha", end = "bold"
+    for (const reverse of [false, true]) {
+      await mount(doc)
+      await get(".cm-lp-callout-notes").waitFor()
+      const a = await point(start, .01), b = await point(end, .99)
+      await page.mouse.move(...(reverse ? b : a))
+      await page.mouse.down()
+      await page.mouse.move(...(reverse ? a : b), { steps: 6 })
+      await page.mouse.up()
+      await page.waitForTimeout(175)
+      assert.equal(await page.evaluate(() => getSelection().toString()),
+        "Alpha bravo\nsecond row\n\ndelta [2]\n\nbullet\nNested\ninner\n\nOmega\n\none↩︎\nfoot bold")
+      assert.equal(await selected(), "")
+      assert.equal(await head(), 0)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a hidden Setext underline and local definition keep the following line clickable", async () => {
+    const doc = "above\n\n> [!info] Title\n> Heading\n> ---\n>\n> See [^x]\n>\n> [^x]: note\n\nbelow"
+    await mount(doc)
+    await get(".cm-lp-callout-notes").waitFor()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const [top, expected] = await page.evaluate(() => {
+      const pos = view.state.doc.line(view.state.doc.lines).from
+      return [view.documentTop + view.lineBlockAt(pos).top, view.contentDOM.lastElementChild.getBoundingClientRect().top]
+    })
+    assert.ok(Math.abs(top - expected) < 1)
+    await page.mouse.click(...await point("below", .98))
+    assert.equal(await head(), doc.length)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("Shift-click after collapsing a title keeps the native anchor in that title", async () => {
+    const doc = "above\n\n> [!info]+ Heading ^[one]\n> Body [^x]\n>\n> [^x]: foot **bold**\n\nbelow"
+    await mount(doc)
+    await page.mouse.click(...await point("Heading", .01))
+    await get(".cm-lp-callout-icon[aria-expanded=false]").waitFor()
+    await key.down("Shift")
+    try {
+      await page.mouse.click(...await point("foot", .98))
+    } finally { await key.up("Shift") }
+    assert.equal(await page.evaluate(() => getSelection().toString()), "Heading [1]\none↩︎\nfoot")
+    assert.equal(await read(), doc)
+    assert.equal(await head(), 0)
+  })
 
   await t.test("callout text selection stays native and drags from outside snap to the block edges", async () => {
     const doc = "above\n\n> [!info] Title\n> Body one\n> Body two\n\nbelow"

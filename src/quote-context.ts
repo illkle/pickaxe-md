@@ -18,6 +18,12 @@ export function quoteDepth(doc: Text, tree: Tree, line: Line) {
   for (;;) {
     let bound: SyntaxNode | undefined
     for (let n: SyntaxNode | null = tree.resolve(row.to, -1); n; n = n.parent) {
+      // The HTML tokenizer owns continuation lines, including a literal
+      // '>' that the enclosing Markdown parser recorded as a quote mark.
+      if (n.name === "HTMLBlock" && n.from < row.from) {
+        cache.set(line.number, 0)
+        return 0
+      }
       if (n.name === "Blockquote") bound = n
     }
     const prefix = /^[ \t>]+/.exec(row.text)?.[0]

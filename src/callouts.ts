@@ -1,10 +1,12 @@
 import { nativeSelection } from "./dom-selection.js"
-import { previewRanges } from "./index.js"
+import { literalRanges, previewRanges } from "./index.js"
+import { outlineIcon } from "./icon.js"
+import { CalloutNotes, passage, references } from "./callout-text.js"
 import { EditorSelection, EditorState, Text, StateEffect, StateField, type ChangeSpec } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { extendNestedSelection, previewBlocks } from "./preview-blocks.js"
-import { containers } from "./static-block.js"
+import { containers, containerSource } from "./static-block.js"
 import { calloutBody, calloutBodyTheme } from "./callout-body.js"
 import { calloutIcon, calloutMenu } from "./callout-menu.js"
 
@@ -43,6 +45,27 @@ const expanded = StateField.define<Map<number, boolean>>({
   },
 })
 
+// A disclosure can replace its whole wrapper. Keep the browser's
+// text caret in the title so Shift-click still extends from that glyph.
+function titleCaret(title: Element) {
+  const caret = nativeSelection(title), anchor = caret?.anchorNode
+  if (!anchor || !caret.isCollapsed || !title.contains(anchor)) return
+  // At the first glyph the browser may report a child index on the
+  // line itself instead of an offset inside the first text node.
+  const before = title.ownerDocument.createRange()
+  before.selectNodeContents(title)
+  before.setEnd(anchor, caret.anchorOffset)
+  let offset = before.toString().length
+  return (next: Element) => {
+    const nodes = next.ownerDocument.createTreeWalker(next, 4 /* SHOW_TEXT */)
+    while (nodes.nextNode()) {
+      const length = (nodes.currentNode as CharacterData).length
+      if (offset <= length && length) return nativeSelection(next)?.collapse(nodes.currentNode, offset)
+      offset -= length
+    }
+  }
+}
+
 class Title extends WidgetType {
   constructor(readonly label: string, readonly icon: string, readonly open: boolean | undefined) { super() }
   eq(other: Title) { return this.label === other.label && this.icon === other.icon && this.open === other.open }
@@ -56,7 +79,28 @@ class Title extends WidgetType {
       dom.setAttribute("aria-label", "Toggle callout")
       dom.onclick = () => {
         const pos = view.posAtDOM(dom)
+        const box = outerBox(dom)
+        const active = view.root.activeElement
+        const focused = box?.contains(active)
+        const title = dom.closest(".cm-lp-callout-title")
+        const restore = title && focused && titleCaret(title)
+        const index = box && (active === dom || restore) ? Array.from(box.querySelectorAll("button.cm-lp-callout-icon")).indexOf(dom) : -1
         view.dispatch({ effects: toggle.of({ pos, open: !this.open }) })
+        // Changing the wrapper's extent can recreate the whole box.
+        // Keep focus on the disclosure (or the title's note link).
+        if (box && focused && (!active?.isConnected || restore)) {
+          const next = view.contentDOM.querySelector<HTMLElement>(':is(.cm-lp-callout-box,.cm-lp-callout-group)[data-from="' + box.dataset.from + '"]')
+          const id = active?.getAttribute("data-lp-note-id")
+          const button = next?.querySelectorAll<HTMLButtonElement>("button.cm-lp-callout-icon")[index]
+          if (!active?.isConnected) {
+            const target = id ? next?.querySelector<HTMLElement>('[data-lp-note-id="' + id + '"]')
+              : active === dom ? button : next
+            const focus = target ?? next
+            focus?.focus({ preventScroll: true })
+          }
+          const nextTitle = button?.closest(".cm-lp-callout-title")
+          if (restore && nextTitle) restore(nextTitle)
+        }
       }
     }
     return dom
@@ -80,7 +124,7 @@ class TitleEnd extends WidgetType {
     edit.type = "button"
     edit.className = "cm-lp-callout-edit"
     edit.setAttribute("aria-label", "Edit callout")
-    edit.textContent = "</>"
+    edit.append(outlineIcon(doc, "M4.5 4 1 8l3.5 4M11.5 4 15 8l-3.5 4M9.5 2 6.5 14"))
     edit.onclick = event => {
       event.stopPropagation()
       view.dispatch({ selection: { anchor: this.to, head: this.from }, scrollIntoView: true })
@@ -91,12 +135,12 @@ class TitleEnd extends WidgetType {
   }
 }
 
-function header(node: SyntaxNode, state: EditorState) {
-  const line = state.doc.lineAt(node.from)
-  const match = /^> ?\[!([^\]\n]+)\]([+-]?)(?:[ \t]+|$)/.exec(line.text.slice(node.from - line.from))
+function header(from: number, state: EditorState) {
+  const line = state.doc.lineAt(from)
+  const match = /^> ?\[!([^\]\n]+)\]([+-]?)(?:[ \t]+|$)/.exec(line.text.slice(from - line.from))
   if (!match) return
-  const start = node.from + match[0].indexOf("[")
-  const end = node.from + match[0].length
+  const start = from + match[0].indexOf("[")
+  const end = from + match[0].length
   const [name, ...meta] = match[1].split("|")
   const type = name.trim().toLowerCase().replace(/\s+/g, "-")
   const [icon, color] = Object.hasOwn(kinds, type) ? kinds[type] : kinds.note
@@ -105,55 +149,81 @@ function header(node: SyntaxNode, state: EditorState) {
   return { line, start, end, icon, color, label, open, type, metadata: meta.join("|") }
 }
 
-const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
-  const info = header(node, state)
-  if (!info) return
-  const { line, start, end, color, icon, label, open } = info
-  let outer = node, depth = 1, foldedParent = false
-  for (let parent = node.parent; parent; parent = parent.parent) {
-    if (parent.name !== "Blockquote") continue
-    const ancestor = header(parent, state)
-    if (!ancestor) continue
-    if (ancestor.open === false) foldedParent = true
-    outer = parent
-    depth++
-  }
-  // An outer callout owns the indentation of the entire line. A marker
-  // inside a plain quote or on the same line as a bullet stays literal.
+const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers) => {
+  // A marker inside a plain quote or on the same line as a bullet stays
+  // literal. The outer box owns the entire indentation and all children.
   const from = state.doc.lineAt(outer.from).from
   if (state.doc.sliceString(from, outer.from).trim()) return
+  const title = header(outer.from, state)
+  if (!title) return
   if (previewRanges(state).some(r => r.from <= outer.to && r.to >= from)) {
-    ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(start, end))
+    outer.cursor().iterate(ref => {
+      if (ref.name !== "Blockquote") return
+      const info = header(ref.from, state)
+      if (info) ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(info.start, info.end))
+    })
     return
   }
-  if (foldedParent) return
-  const hidden = open === false
-  // Each box supplies its own inset. Remove one quote level per box while
-  // leaving any ordinary blockquote inside its body alone.
-  const last = hidden ? line.number : state.doc.lineAt(node.to).number
-  const prefix = new RegExp("^((?:[ \\t]*> ?){" + (depth - 1) + "})[ \\t]*> ?")
-  for (let i = line.number; i <= last; i++) {
-    const row = state.doc.line(i)
-    const mark = prefix.exec(row.text)
-    if (mark) ranges.push(Decoration.replace({}).range(row.from + mark[1].length, row.from + mark[0].length))
+
+  const refs = references(state, outer)
+  // Descend through the parsed body of the rendered quote. The editor's
+  // original tree can split a child in two when a list indent changes.
+  function render(node: SyntaxNode, pos: number, to: number, depth: number, info = header(pos, state)): boolean {
+    if (!info) return false
+    const { line, start, end, color, icon, label } = info
+    let { open } = info
+    const final = state.doc.lineAt(to).number
+    if (open != null) {
+      const empty = new RegExp("^(?:[ \\t]*> ?){0," + depth + "}[ \\t]*$")
+      let n = line.number + 1
+      while (n <= final && empty.test(state.doc.line(n).text)) n++
+      if (n > final) open = undefined
+    }
+    const hidden = open === false
+    const last = hidden ? line.number : final
+    const prefix = new RegExp("^((?:[ \\t]*> ?){" + (depth - 1) + "})[ \\t]*> ?")
+    for (let i = line.number; i <= last; i++) {
+      const row = state.doc.line(i)
+      const mark = prefix.exec(row.text)
+      if (mark) ranges.push(Decoration.replace({}).range(row.from + mark[1].length, row.from + mark[0].length))
+    }
+    if (end < line.to) {
+      const raw = state.doc.sliceString(end, line.to).trimEnd()
+      passage(ranges, refs, from, end, end + raw.length, raw)
+      if (end + raw.length < line.to) ranges.push(Decoration.replace({}).range(end + raw.length, line.to))
+    }
+    const body = calloutBody(node, state, line.number, last, depth, ranges, wrappers, refs, from, render)
+    wrappers.push(BlockWrapper.create({ tagName: "div", rank: 100 - depth, attributes: {
+      class: "cm-lp-callout-box" + body, style: "--lp-tint:" + color,
+      "data-callout": info.type, "data-callout-metadata": info.metadata,
+      ...(depth === 1 ? { contenteditable: "false", ...(!refs.notes.length && { tabindex: "-1" }),
+        "data-from": String(from), "data-to": String(outer.to) } : {}),
+    } }).range(line.from, Math.min(hidden ? line.to : to, refs.limit)))
+    ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
+    ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
+      Decoration.widget({ widget: new TitleEnd(from, outer.to, depth === 1, open), side: -1 }).range(line.to))
+    if (hidden && line.to < to) ranges.push(Decoration.replace({ renderedLine: true,
+      previewSource: { from, to: refs.end } }).range(line.to, to))
+    return true
   }
-  const body = calloutBody(node, state, line.number, last, depth, ranges, wrappers)
-  wrappers.push(BlockWrapper.create({ tagName: "div", rank: Math.max(0, 100 - depth), attributes: {
-    class: "cm-lp-callout-box" + body, style: "--lp-tint:" + color,
-    "data-callout": info.type, "data-callout-metadata": info.metadata,
-    ...(depth === 1 ? { contenteditable: "false", tabindex: "-1",
-      "data-from": String(from), "data-to": String(outer.to) } : {}),
-  } }).range(line.from, hidden ? line.to : node.to))
-  ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
-  ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
-    Decoration.widget({ widget: new TitleEnd(from, outer.to, depth === 1, open), side: -1 }).range(line.to))
-  if (hidden && line.to < node.to) ranges.push(Decoration.replace({ renderedLine: true }).range(line.to, node.to))
+  render(outer, outer.from, outer.to, 1, title)
+  if (refs.notes.length) {
+    // Both siblings share a single focusable, non-editable ancestor.
+    // Otherwise Chrome can drop a native selection between them.
+    wrappers.push(BlockWrapper.create({ tagName: "div", rank: 100, attributes: {
+      class: "cm-lp-callout-group", contenteditable: "false", tabindex: "-1",
+      "data-from": String(from), "data-to": String(outer.to),
+    } }).range(from, outer.to))
+    ranges.push(Decoration.widget({ widget: new CalloutNotes(from, outer.to, refs), block: true, side: 1 }).range(outer.to))
+  }
 }, { selection: "lineStart", changed: tr => tr.startState.field(expanded) !== tr.state.field(expanded) })
 
 // A drag starting in a rendered callout belongs to the browser. A drag
 // coming from the editor treats the whole box as a single block, with
 // its top and bottom halves corresponding to the two Markdown boundaries.
-const outerBox = ".cm-lp-callout-box[data-from]"
+function outerBox(target: Element) {
+  return target.closest<HTMLElement>(".cm-lp-callout-group") ?? target.closest<HTMLElement>(".cm-lp-callout-box[data-from]")
+}
 const interactive = "button,a,input,select,summary,[data-lp-target],[data-lp-url],[data-lp-tag],.cm-lp-callout-note,.cm-lp-callout-arrow"
 const edges = new WeakMap<EditorState, number>()
 const blockEdges = EditorState.transactionFilter.of(tr => {
@@ -183,17 +253,29 @@ const gestures = ViewPlugin.fromClass(class {
     for (const type of ["keydown", "keypress", "keyup", "beforeinput", "input", "copy", "cut", "paste",
       "compositionstart", "compositionupdate", "compositionend"]) {
       view.contentDOM.addEventListener(type, event => {
-        const box = (event.target as Element).closest(outerBox)
+        const box = outerBox(event.target as Element)
         if (box) box.addEventListener(type, isolate, { once: true, signal: this.controller.signal })
       }, options)
     }
     view.contentDOM.addEventListener("mousedown", event => {
       edges.delete(view.state)
-      if (event.button !== 0 || view.composing) return
+      if (event.button > 1 || view.composing) return
       const target = event.target as Element
-      const box = target.closest<HTMLElement>(outerBox)
-      if (!box || target.closest(interactive)) return
-      if (event.shiftKey && !extendNestedSelection(view, event)) {
+      const box = outerBox(target)
+      if (!box) return
+      if (target.closest(interactive)) {
+        if (event.shiftKey) {
+          const link = target.closest<HTMLElement>('[role="link"]')
+          if (link) {
+            event.preventDefault()
+            link.focus({ preventScroll: true })
+          }
+          event.stopPropagation()
+        }
+        return
+      }
+      if (event.button === 1) { event.stopPropagation(); return }
+      if (event.shiftKey && !box.contains(nativeSelection(box)?.anchorNode ?? null) && !extendNestedSelection(view, event)) {
         const { anchor } = view.state.selection.main
         const from = Number(box.dataset.from)
         if (anchor < from) {
@@ -205,24 +287,25 @@ const gestures = ViewPlugin.fromClass(class {
     }, options)
     view.contentDOM.addEventListener("mousemove", event => {
       if (!(event.buttons & 1) || !view.hasFocus) return
-      const box = (event.target as Element).closest<HTMLElement>(outerBox)
+      const box = outerBox(event.target as Element)
       if (!box) { edges.delete(view.state); return }
       const rect = box.getBoundingClientRect()
       edges.set(view.state, Number(event.clientY < rect.top + rect.height / 2 ? box.dataset.from : box.dataset.to))
     }, options)
     view.contentDOM.addEventListener("click", event => {
-      if (event.button || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return
+      if (event.button || event.shiftKey || event.ctrlKey || event.defaultPrevented) return
       const target = event.target as Element
       if (target.closest(interactive)) return
-      const box = target.closest<HTMLElement>(outerBox)
+      const box = outerBox(target)
       if (!box || view.composing || !nativeSelection(box)?.isCollapsed) return
       const toggle = target.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>("button.cm-lp-callout-icon")
       if (toggle) { toggle.click(); return }
       if (event.detail > 1) return
       const before = view.state.doc
       this.pending = win.setTimeout(() => {
-        if (box.isConnected && view.state.doc === before && !view.composing && nativeSelection(box)?.isCollapsed)
-          box.querySelector<HTMLButtonElement>(".cm-lp-callout-edit")?.click()
+        if (!box.isConnected || view.state.doc !== before || view.composing || !nativeSelection(box)?.isCollapsed) return
+        view.dispatch({ selection: { anchor: Number(box.dataset.to), head: Number(box.dataset.from) }, scrollIntoView: true })
+        view.focus()
       }, 150)
     }, options)
   }
@@ -232,16 +315,25 @@ const gestures = ViewPlugin.fromClass(class {
   }
 })
 
-export const callouts = [expanded, display, containers.from(display, value => value.wrappers), gestures, blockEdges, calloutBodyTheme, calloutMenu(kinds), EditorView.baseTheme({
-  ".cm-content > .cm-lp-callout-box": { marginInline: "6px 2px" },
-  ".cm-content > .cm-lp-callout-box:hover": { outline: "1px solid var(--cm-lp-border,#8885)" },
+export const callouts = [expanded, display, containers.from(display, value => value.wrappers),
+  containerSource.of((state, node) => {
+    for (let p = node.parent; p; p = p.parent) {
+      if (p.name === "Blockquote" && !state.doc.sliceString(state.doc.lineAt(p.from).from, p.from).trim())
+        return !!header(p.from, state)
+    }
+    return false
+  }),
+  literalRanges.from(display, value => value.decorations.update({ filter: (_from, _to, mark) => !!mark.spec.previewSource })),
+  gestures, blockEdges, calloutBodyTheme, calloutMenu(kinds), EditorView.baseTheme({
+  ".cm-content > :is(.cm-lp-callout-box,.cm-lp-callout-group)": { marginInline: "6px 2px", outline: "none" },
+  ".cm-content > :is(.cm-lp-callout-box,.cm-lp-callout-group):hover": { outline: "1px solid var(--cm-lp-border,#8885)" },
   ".cm-lp-callout-box": {
     position: "relative", paddingInline: "1.5em .75em", borderRadius: "4px",
     backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",
   },
   ".cm-lp-callout-box > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0", textIndent: "0" },
   ".cm-lp-callout-box .cm-lp-quote-row::after": { display: "none" },
-  ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".75em", lineHeight: "1.3125" },
+  ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".75em", lineHeight: "1.3" },
   ".cm-lp-callout-icon": { color: "inherit", background: "none", border: "none", font: "inherit", padding: "0" },
   ".cm-lp-callout-icon svg": { width: "1em", height: "1em", verticalAlign: "-.14em", marginInlineEnd: ".25em",
     fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" },
@@ -250,7 +342,9 @@ export const callouts = [expanded, display, containers.from(display, value => va
   ".cm-lp-callout-arrow.cm-lp-open::before": { transform: "translateY(-1px) rotate(45deg)" },
   ".cm-lp-callout-title:has(button.cm-lp-callout-icon), button.cm-lp-callout-icon": { cursor: "pointer" },
   ".cm-lp-callout-edit": { position: "absolute", insetInlineEnd: ".4em", insetBlockStart: ".4em",
-    background: "transparent", color: "inherit", cursor: "pointer", border: 0, opacity: "0" },
+    display: "grid", placeItems: "center", width: "24px", height: "24px", padding: "0",
+    userSelect: "none", background: "transparent", color: "var(--cm-lp-muted,#888)", cursor: "pointer", border: 0, opacity: "0" },
+  ".cm-lp-callout-edit svg": { width: "16px", height: "16px" },
   ".cm-lp-callout-box:hover .cm-lp-callout-edit, .cm-lp-callout-edit:focus": { opacity: "1" },
 })]
 

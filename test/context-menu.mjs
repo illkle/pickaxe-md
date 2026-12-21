@@ -444,6 +444,17 @@ test("Document context menu in Chrome", async t => {
     })
   })
 
+  await t.test("the footnote section routes right clicks to the parent callout", async () => {
+    const doc = "x\n\n> [!info]+ Heading\n> Content ^[inline note]\n\ny"
+    await mount(doc)
+    await page.locator(".cm-lp-callout-notes li").click({ button: "right" })
+    await item("calloutType").hover()
+    await item("callout-warning").click()
+    assert.deepEqual(await read(), [doc.replace("!info", "!warning"), [0,0]])
+    await run("undo")
+    assert.equal((await read())[0], doc)
+  })
+
   await t.test("a callout context click changes the outer type without losing metadata, content or selection", async () => {
     const doc = "x\n\n> [!info|a b]+ Title\n> Body\n> > [!tip]- Nested\n> > inner\n\ny"
     const box = page.locator(".cm-lp-callout-box")

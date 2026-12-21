@@ -80,7 +80,7 @@ function crossed(edges: readonly number[], before: readonly SelectionRange[], af
 interface Watch {
   /** Keep literal markers in Source, without any replacements. */
   source?: boolean
-  selection?: "document" | "lineStart" | false
+  selection?: "document" | "lineStart" | "line" | false
   changed?: (tr: Transaction) => boolean
 }
 
@@ -96,8 +96,10 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
     const ranges: Range<Decoration>[] = []
     if (watch.source || previewMode(state) === "live") {
       for (const name of types) for (const node of previewNodes(state, name)) {
-        if (!previous && watch.selection !== false)
+        if (!previous && watch.selection !== false) {
           edges.push(watch.selection === "lineStart" ? state.doc.lineAt(node.from).from : node.from, node.to)
+          if (watch.selection === "line") edges.push(state.doc.lineAt(node.from).from, state.doc.lineAt(node.to).to)
+        }
         render(node, state, ranges, wrappers)
       }
       if (!previous) edges.sort((a, b) => a - b)
@@ -122,7 +124,9 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
       renderedLine.of((state, row) => {
         const { wrappers, decorations } = state.field(field)
         let visible = false
-        wrappers.between(row.from, row.to, (a, b) => { if (a <= row.from && b >= row.to) visible = true })
+        // A block wrapper owns complete lines even when its range ends
+        // just before a sibling widget at the final line's boundary.
+        wrappers.between(row.from, row.to, (a, b) => { if (a <= row.from && b >= row.from) visible = true })
         decorations.between(row.from, row.to, (a, b, d) => {
           if (d.spec.renderedLine && a <= row.from && b >= row.to) visible = true
         })

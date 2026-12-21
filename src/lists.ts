@@ -76,8 +76,10 @@ function vertical(down: boolean, extend: boolean, skipPreviews = false): Command
       const number = current.number + (down ? 1 : -1)
       if (number >= 1 && number <= state.doc.lines) {
         const row = state.doc.line(number)
+        // A block following a list marker splits the visual line at its
+        // opening tag. Only an earlier soft wrap should keep us on it.
         if (state.facet(renderedLine).some(test => test(state, row)) &&
-            visualEdge(view, range, down).head === (down ? current.to : current.from)) {
+            visualEdge(view, range, down).head === view.moveToLineBoundary(range, down, false).head) {
           // Ctrl-N/P on macOS uses the native visual line command. It
           // crosses rendered blocks, while an arrow enters their Markdown.
           if (skipPreviews) {

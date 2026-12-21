@@ -220,6 +220,33 @@ function render(view: EditorView, features: readonly PreviewFeature[]) {
   return Decoration.set(ranges, true)
 }
 
+// A static preview owns the DOM, but a word jump can still land on a
+// hidden closing delimiter inside its Markdown. Ask the same installed
+// rules for the two endpoints only. These marks never enter the view.
+function sourceEdges(state: EditorState, rules: readonly PreviewFeature[], marks: DecorationSet, range: SelectionRange) {
+  const literals = state.facet(literalRanges)
+  let extra: Range<Decoration>[] | undefined
+  for (const set of literals) {
+    if (!set.size) continue
+    for (const pos of range.empty ? [range.head] : [range.from, range.to]) {
+      set.between(pos, pos, (from, to, { spec }) => {
+        const block = spec.previewSource
+        if (!block) return
+        const edges = extra ??= []
+        syntaxTree(state).iterate({ from: pos, to: pos, enter(node) {
+          if (node.name === "FencedCode" || node.name === "CodeBlock") return false
+          if (node.from < from || node.to > to) return
+          // CM's visibleRanges omits replacements of 20 or more
+          // characters. Only the syntax touching their edges is visible.
+          if (block.to - block.from >= 20 && node.from > block.from && node.to < block.to) return false
+          for (const feature of rules) if (feature.reveal === "never") feature.decorate(node, state, edges)
+        } })
+      })
+    }
+  }
+  return extra?.length ? marks.update({ add: extra, sort: true }) : marks
+}
+
 // Keyboard navigation is calculated against the preceding visual layout.
 // Snap endpoints before exposing the new line, while we still know which
 // delimiters had zero width. Programmatic selections retain their offsets.
@@ -327,10 +354,14 @@ export function livePreview(options: {
       if (release && middle) return tr
       if (!release && (!tr.selection || !tr.isUserEvent("select") || tr.isUserEvent("select.pointer") && !middle)) return tr
       const marks = visible.get(tr.startState)
-      if (!marks?.size) return tr
+      if (!marks) return tr
+      const features = rules(tr.startState)
       const selection = tr.newSelection
       const columns = (release || middle) && selection.ranges.length > 1
-      const ranges = selection.ranges.map(r => visualRange(tr.startState, marks, r, tr.isUserEvent("select.wrap"), columns))
+      const ranges = selection.ranges.map(r => {
+        const edges = sourceEdges(tr.startState, features, marks, r)
+        return edges.size ? visualRange(tr.startState, edges, r, tr.isUserEvent("select.wrap"), columns) : r
+      })
       if (ranges.every((r, i) => r === selection.ranges[i])) return tr
       return [tr, { selection: EditorSelection.create(ranges, selection.mainIndex) }]
     }),

@@ -6,6 +6,7 @@ import { highlightColor } from "./colors.js"
 import { codePrefix } from "./inline-tokens.js"
 import { definitionTarget } from "./link-reference.js"
 import { literalInline } from "./inline-literals.js"
+import { htmlTag } from "./html-tags.js"
 import { headingStart, listStart, quoteStart } from "./line-context.js"
 import { quoteDepth } from "./quote-context.js"
 import { codeTokenEdges, type CodeTokenizer } from "./markers.js"
@@ -17,6 +18,22 @@ type Token = { from: number, to: number, skip: boolean }
 type ListStart = { number: number, width: number, to: number }
 const tokens = new WeakMap<Tree, { parts: Token[], containers: Set<number>, code: readonly CodeTokenizer[] }>()
 const span = /^(?:Emphasis|FormattingRun|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId)$/
+
+// HTML owns its text, including inside a styled list, quote or heading.
+// Only tag syntax and entities are stops. Adjacent nested tag brackets
+// (for example the "><" of "<b><i>") form one token.
+function htmlStops(raw: string, start: number, parts: Token[]) {
+  let end = -1
+  for (const tag of raw.matchAll(/<\/?[a-z][\w-]*(?:[^<>"']|"[^"]*"|'[^']*')*>|&(?:#\d+|#x[\da-f]+|[a-z][a-z0-9]+);/gi)) {
+    const from = start + tag.index
+    for (const token of tag[0].matchAll(/<\/?|\/?>|[^\s="'<>/]+|"[^"]*"|'[^']*'/g)) {
+      const pos = from + token.index, to = pos + token[0].length
+      if (pos === end && token[0][0] === "<") parts[parts.length - 1].to = to
+      else parts.push({ from: pos, to, skip: false })
+      end = token[0].endsWith(">") ? to : -1
+    }
+  }
+}
 
 // Lezer keeps lazy continuations in a ListItem. Only aligned rows have
 // a list-line boundary. A tab can align the text in columns without
@@ -68,6 +85,7 @@ function stops(state: EditorState) {
   let prefixEnd = -1, emphasisEnd = -1, throughQuote = 0
   const merged = new Set<number>()
   const lists: ListStart[] = []
+  const html: { from: number, to: number, depth: number }[] = []
   const containers = new Set<number>()
   tree.iterate({ enter(n) {
     const { name, from, to } = n
@@ -218,19 +236,28 @@ function stops(state: EditorState) {
       edge(from + 2)
       if (text(to - 2, to) === "%%") edge(to - 2)
     } else if (name === "HTMLBlock" || name === "HTMLTag") {
-      for (const m of text(from, to).matchAll(/<\/?[a-z][^>]*>/gi)) {
-        const pos = from + m.index
-        for (const token of m[0].matchAll(/<\/?|\/?>|[^\s="'<>/]+|"[^"]*"|'[^']*'/g))
-          add(pos + token.index, pos + token.index + token[0].length)
-      }
+      const depth = name === "HTMLTag" ? htmlTag(text(from, to))?.depth ?? 0 : 0
+      const parent = html.at(-1)
+      if (parent && parent.depth > 0 && parent.to > from) {
+        parent.depth += depth
+        if (!parent.depth) parent.to = to
+      } else html.push({ from, to: depth > 0 ? n.node.parent?.to ?? to : to, depth })
+      return false
     }
   } })
   listLines(state.doc, lists, containers, add)
-  let depth = 0, last = 0
+  for (const region of html) { edge(region.from); edge(region.to) }
+  let depth = 0, last = 0, nextHTML = 0
   const parts: Token[] = []
   for (const pos of Array.from(delta.keys()).sort((a,b) => a - b)) {
     if (!merged.has(pos)) {
-      if (depth) {
+      const region = html[nextHTML]
+      if (region && last >= region.from) {
+        if (pos === region.to) {
+          htmlStops(text(region.from, pos), region.from, parts)
+          nextHTML++
+        }
+      } else if (depth) {
         const skip = pos - last <= 2 && /^[\s,.:;]*$/.test(text(last, pos)) &&
           !(containers.has(last) && pos === state.doc.lineAt(last).to)
         parts.push({ from: last, to: pos, skip })
@@ -266,7 +293,7 @@ function jump(right: boolean, extend: boolean): Command {
       if (forward && r.head < line.to && head > line.to || !forward && r.head > line.from && head < line.from) {
         for (let n = syntaxTree(state).resolve(line.to, -1); n.parent; n = n.parent) {
           if (n.name === "NoteDefinition" || containers.has(line.from) || n.name === "LinkReference" && n.from === line.from ||
-            forward && /^ATXHeading/.test(n.name) && /^#{1,6}(?: |$)/.test(line.text)) {
+            forward && /^#{1,6}(?: |$)/.test(line.text) && /^ATXHeading/.test(syntaxTree(state).resolve(line.from, 1).parent?.name ?? "")) {
             head = forward ? line.to : line.from
             break
           }

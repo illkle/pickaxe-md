@@ -57,7 +57,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["folding","tables","context-menu"].includes(name)) allowed.add("dist/line-context.js")
     if (name === "images") allowed.add("dist/image-viewer.js")
     if (name === "callouts") {
-      for (const helper of ["callout-menu", "callout-body", "checkbox"]) allowed.add("dist/" + helper + ".js")
+      for (const helper of ["callout-menu", "callout-body", "callout-text", "checkbox", "icon"]) allowed.add("dist/" + helper + ".js")
     }
     if (["tables", "code", "callouts", "html"].includes(name)) allowed.add("dist/static-block.js")
     // Callouts and HTML share the parent editor facet for Shift-click from a nested cell.
@@ -77,9 +77,10 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (name === "context-menu") {
       for (const helper of ["paragraph", "list-editing", "indent"]) allowed.add("dist/" + helper + ".js")
     }
-    if (name === "clipboard") {
+    if (name === "clipboard") allowed.add("dist/paste.js")
+    if (name === "clipboard" || name === "callouts") {
       for (const helper of ["colors", "html-tags", "inline-editor", "inline-note", "inline-runs", "inline-tokens",
-        "markers", "paste", "rendered-inline", "rendered-text", "setext", "static-block", "syntax"])
+        "markers", "rendered-inline", "rendered-text", "setext", "static-block", "syntax"])
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "tables") {

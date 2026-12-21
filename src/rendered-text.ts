@@ -7,8 +7,8 @@ import { externalDestination } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
 import { highlightColor } from "./colors.js"
 
-// Passive cells render ordinary Markdown pairs. The editing grammar
-// becomes active when a cell gets a cursor.
+// A rendered fragment uses matched Markdown pairs. The editing grammar
+// becomes active when the cursor returns to the source.
 export const inlineParser = parser.configure(coreSyntax).configure([renderedInline, {
   defineNodes: ["CellLink", "CellFootnote", "CellInlineNote", "CellId"],
   parseInline: [{
@@ -33,6 +33,9 @@ export const inlineParser = parser.configure(coreSyntax).configure([renderedInli
     },
   }],
 }])
+// Block boundaries in a callout have already been resolved. A remaining
+// line of equals signs in multi-line prose is literal, not a second title.
+let proseParser: typeof inlineParser | undefined
 const tags: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", InlineCode: "code",
   Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", Highlight: "mark", Hashtag: "span", Autolink: "u" }
 
@@ -42,8 +45,9 @@ const tags: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", Inlin
 export const labelStart = new WeakMap<Element, number>()
 export const imageEnds = new WeakMap<Node, { from: number, to: number }>()
 
-interface CellOptions {
-  breaks: readonly number[]
+interface RenderOptions {
+  mode?: "callout" | "cell"
+  breaks?: readonly number[]
   renderImage?: (node: SyntaxNode, raw: string) => HTMLElement | undefined
   draggable: readonly ("internal" | "external")[]
 }
@@ -53,15 +57,20 @@ interface CellOptions {
 // A clipboard fragment has neither and never initiates resource loads.
 export interface TextReferences {
   urls: ReadonlyMap<string, string>
-  note: (label: string, inline: boolean) => number | undefined
+  note: (label: string, inline: boolean, at: number) => number | HTMLElement | undefined
 }
 
-export function renderText(content: HTMLElement, raw: string, html?: InlineHTML, cell?: CellOptions, refs?: TextReferences) {
-  const { breaks = [], renderImage, draggable = [] } = cell ?? {}
+export function renderText(content: HTMLElement, raw: string, html?: InlineHTML, options?: RenderOptions, refs?: TextReferences) {
+  const { breaks = [], renderImage, draggable = [] } = options ?? {}
+  const callout = options?.mode === "callout"
+  const cell = options && !callout
   // A prefix keeps a fragment starting with "#" or "-" in an inline parsing context.
   const text = "x " + raw
   const doc = content.ownerDocument
-  const tree = inlineParser.parse(text)
+  const grammar = callout && raw.includes("\n")
+    ? proseParser ??= inlineParser.configure({ remove: ["SingleLineHeadings", "SetextHeading"] })
+    : inlineParser
+  const tree = grammar.parse(text)
   const approved = html && text.includes("<") ? html.tags(tree, text) : undefined
   // Anchors are visited in document order, including across hidden spans.
   let next = 0
@@ -75,7 +84,7 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
     if (cell || !value.includes("\n")) return el.append(value)
     const lines = value.split("\n")
     el.append(lines[0])
-    for (const line of lines.slice(1)) el.append(doc.createElement("br"), "\n" + line)
+    for (const line of lines.slice(1)) el.append(doc.createElement("br"), callout ? line : "\n" + line)
   }
   function separated(el: HTMLElement, from: number, to: number, delimiter: string, separator: string) {
     let at = from
@@ -138,9 +147,9 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
     let pos = Math.max(2, node.from)
     if (node.name === "Highlight") {
       const color = highlightColor(text.slice(node.from + 2, node.from + 4))
-      if (!cell) el.dataset.highlight = color.symbol ? color.label.toLowerCase() : ""
+      if (!options) el.dataset.highlight = color.symbol ? color.label.toLowerCase() : ""
       el.style.backgroundColor = color.background
-      el.style.color = "inherit"
+      el.style.color = callout ? "var(--cm-lp-text,inherit)" : "inherit"
       if (color.symbol) pos += 4
     }
     if (node.name === "Hashtag") {
@@ -167,12 +176,13 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
       } else if (child.name === "HTMLTag" && /^<br(?=[\s/>])/i.test(text.slice(child.from, child.to))) {
         el.append(doc.createElement("br"))
       } else if (!cell && child.name === "HardBreak") {
-        el.append(doc.createElement("br"), "\n")
+        el.append(doc.createElement("br"), callout ? "" : "\n")
       } else if (standalone && !tag) {
         literal(el, child.from, child.to)
       } else if (child.name === "CellFootnote" || child.name === "CellInlineNote") {
-        const number = refs?.note(text.slice(child.from + 2, child.to - 1), child.name === "CellInlineNote")
-        if (number) {
+        const number = refs?.note(text.slice(child.from + 2, child.to - 1), child.name === "CellInlineNote", child.from - 2)
+        if (typeof number === "object") el.append(number)
+        else if (number) {
           const note = doc.createElement("sup")
           const link = doc.createElement("a")
           link.dataset.lpTarget = "#fn-" + number
@@ -180,6 +190,7 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
           note.append(link)
           el.append(note)
         } else if (child.name === "CellFootnote") literal(el, child.from + 2, child.to - 1)
+        else if (callout) literal(el, child.from, child.to)
         else {
           const note = doc.createElement("sup")
           const link = doc.createElement("a")
@@ -215,6 +226,7 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
           child.name === "CellLink" && text[child.from] === "!") ? "span" : tag)
         if (cell && (tag === "u" || child.name === "Hashtag")) labelStart.set(part, offset(child.from))
         if (child.name === "InlineCode") part.className = "cm-lp-code"
+        if (callout && tag === "b") part.className = "cm-lp-strong"
         append(part, child)
         if (part.dataset.lpUrl && draggable.includes("external")) {
           part.draggable = true

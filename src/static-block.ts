@@ -11,10 +11,14 @@ export const copyBlock = Facet.define<(name: string, raw: string, doc: Document)
 
 export const containers = Facet.define<RangeSet<BlockWrapper>>()
 
+// An enclosing feature can reveal all of its HTML together when the
+// user enters the container, even away from the individual tags.
+export const containerSource = Facet.define<(state: EditorState, node: SyntaxNode) => boolean>()
+
 export function insideContainer(state: EditorState, node: SyntaxNode) {
   return state.facet(containers).some(set => {
     let found = false
-    set.between(node.from, node.from, (from, to) => { if (node.from >= from && node.to <= to) found = true })
+    set.between(node.from, node.from, (from, to) => { if (node.from >= from && node.to <= state.doc.lineAt(to).to) found = true })
     return found
   })
 }

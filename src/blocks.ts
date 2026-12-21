@@ -128,7 +128,7 @@ export const blocks: PreviewFeature = {
       if (!listRule(node.node, state.doc)) ranges.push(Decoration.mark({ class: "cm-lp-raw-rule" }).range(from, to))
     } else if (name === "QuoteMark") {
       const line = state.doc.lineAt(from)
-      if (!quoteStart(state.doc, node.node)) return
+      if (node.node.parent?.name === "HTMLBlock" || !quoteStart(state.doc, node.node)) return
       if (previewRanges(state).some(r => r.from <= line.to && r.to >= line.from)) {
         ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(from, to))
         return

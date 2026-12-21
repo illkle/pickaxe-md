@@ -63,8 +63,10 @@ function link(view: EditorView, anchor: HTMLElement, href: string) {
 }
 
 export class HTMLPreview extends WidgetType {
-  constructor(readonly raw: string, readonly block: boolean, readonly nested = false) { super() }
-  eq(other: HTMLPreview) { return this.raw === other.raw && this.block === other.block && this.nested === other.nested }
+  constructor(readonly raw: string, readonly block: boolean, readonly nested = false, readonly length = raw.length) { super() }
+  eq(other: HTMLPreview) {
+    return this.raw === other.raw && this.block === other.block && this.nested === other.nested && this.length === other.length
+  }
   ignoreEvent(event: Event) {
     // At either boundary the browser places its caret outside the widget.
     // Use CM's drag tracking there so revealing the HTML doesn't reset
@@ -98,12 +100,12 @@ export class HTMLPreview extends WidgetType {
       edit.onclick = event => {
         event.stopPropagation()
         const from = view.posAtDOM(box)
-        view.dispatch({ selection: { anchor: from + this.raw.length, head: from }, scrollIntoView: true })
+        view.dispatch({ selection: { anchor: from + this.length, head: from }, scrollIntoView: true })
         view.focus()
       }
       box.append(edit)
     }
-    revealOnClick(view, box, this.raw.length)
+    revealOnClick(view, box, this.length)
     return box
   }
 }

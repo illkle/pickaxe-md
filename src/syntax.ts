@@ -2,11 +2,60 @@ import { addressEnd } from "./inline-tokens.js"
 import { InlineContext, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 import { singleLineHeadings } from "./setext.js"
 import { formattingRuns } from "./inline-runs.js"
-import { flowTags, textTags } from "./html-tags.js"
+import { flowTags, htmlTag, textTags } from "./html-tags.js"
 
 const highlight = { resolve: "Highlight", mark: "HighlightMark" }
 const openingTag = /^<([a-z][\w-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/i
 const definition = /^\[(?![\[\^])([^\]\n]+)\]:/
+
+// An HTML element can start after ordinary Markdown and close on a
+// later line. Let Lezer reject escaped tags, code and link destinations
+// before switching to block parsing. Complete inline pairs stay inline.
+function openElement(cx: BlockContext, raw: string) {
+  if (raw.includes("|") || definition.test(raw)) return
+  const stack: { tag: string, at: number }[] = []
+  for (const token of cx.parser.parseInline(raw, 0)) {
+    if (cx.parser.nodeSet.types[token.type].name !== "HTMLTag") continue
+    const tag = htmlTag(raw.slice(token.from, token.to))
+    if (!tag?.depth) continue
+    if (tag.depth < 0) {
+      if (stack.pop()?.tag !== tag.name) stack.length = 0
+    } else stack.push({ tag: tag.name, at: token.from })
+  }
+  const first = stack[0]
+  if (!first?.at || !flowTags.has(first.tag) && !textTags.has(first.tag)) return
+  return first
+}
+
+function parseElement(cx: BlockContext, line: Line, tag: string, offset = 0) {
+  const from = cx.lineStart + line.pos + offset, markers = [], prefix = line.markers.length
+  // Keep blank lines, embedded Markdown and quoted attribute values
+  // literal. Only a matching outer closer resumes Markdown parsing.
+  const tokens = /<\/?([a-z][\w-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi
+  let open = 0, to = from
+  do {
+    if (line.markers.length < prefix) break
+    if (to !== from) markers.push(...line.markers)
+    const pos = line.pos + (to === from ? offset : 0)
+    const text = line.text.slice(pos)
+    to = cx.lineStart + line.text.length
+    for (const token of text.matchAll(tokens)) {
+      if (token[1].toLowerCase() !== tag || token[0].endsWith("/>")) continue
+      open += token[0][1] === "/" ? -1 : 1
+      if (open !== 0) continue
+      const end = cx.lineStart + pos + token.index + token[0].length
+      const block = cx.elt("HTMLBlock", from, end, markers)
+      if (end === to) cx.addElement(block)
+      else cx.addElement(cx.elt("Paragraph", from, to, [
+        block, ...cx.parser.parseInline(line.text.slice(end - cx.lineStart), end),
+      ]))
+      cx.nextLine()
+      return true
+    }
+  } while (cx.nextLine())
+  cx.addElement(cx.elt("HTMLBlock", from, to, markers))
+  return true
+}
 
 // Inline comments can continue across paragraph boundaries. Ask the same
 // inline parser which marker opens a comment so escaped % and code spans
@@ -172,7 +221,7 @@ const syntax: MarkdownConfig = {
     // A closed block ends at its own closing tag. A following paragraph
     // remains Markdown, even when the separating line is just a quote
     // prefix. The optional HTML renderer still owns approval and cleanup.
-    name: "ClosedHTML", before: "HTMLBlock",
+    name: "ClosedHTML", before: "ATXHeading",
     endLeaf(cx, line) {
       if (line.next !== 60 || cx.parentType().name !== "Document") return false
       const first = line.text.slice(line.pos), start = openingTag.exec(first)
@@ -181,45 +230,40 @@ const syntax: MarkdownConfig = {
       return textTags.has(name) && !first.toLowerCase().includes("</" + name + ">")
     },
     parse(cx, line) {
-      if (line.next !== 60 || !/^(?:Blockquote|Document)$/.test(cx.parentType().name)) return false
+      if (line.next !== 60 || !/^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name)) return false
       const first = line.text.slice(line.pos)
       const start = openingTag.exec(first)
       if (!start) return false
       const tag = start[1].toLowerCase()
-      const from = cx.lineStart + line.pos, markers = [], prefix = line.markers.length
+      const base = cx.lineStart + line.pos
       // A standalone HTML break must not capture the following paragraph.
       if (tag === "br" || tag === "hr" || tag === "wbr") {
-        cx.addElement(cx.elt("Paragraph", from, from + first.length, cx.parser.parseInline(first, from)))
+        cx.addElement(cx.elt("Paragraph", base, base + first.length, cx.parser.parseInline(first, base)))
         cx.nextLine()
         return true
       }
       if (start[0].endsWith("/>") || !flowTags.has(tag) && (!textTags.has(tag) ||
           first.toLowerCase().includes("</" + tag + ">"))) return false
-      // Keep blank lines, embedded Markdown and quoted attribute values
-      // literal. Only a matching outer closer resumes Markdown parsing.
-      const tokens = /<\/?([a-z][\w-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi
-      let open = 0, to = from
-      do {
-        if (line.markers.length < prefix) break
-        if (to !== from) markers.push(...line.markers)
-        const text = line.text.slice(line.pos)
-        to = cx.lineStart + line.text.length
-        for (const token of text.matchAll(tokens)) {
-          if (token[1].toLowerCase() !== tag || token[0].endsWith("/>")) continue
-          open += token[0][1] === "/" ? -1 : 1
-          if (open !== 0) continue
-          const end = cx.lineStart + line.pos + token.index + token[0].length
-          const block = cx.elt("HTMLBlock", from, end, markers)
-          if (end === to) cx.addElement(block)
-          else cx.addElement(cx.elt("Paragraph", from, to, [
-            block, ...cx.parser.parseInline(line.text.slice(end - cx.lineStart), end),
-          ]))
-          cx.nextLine()
-          return true
-        }
-      } while (cx.nextLine())
-      cx.addElement(cx.elt("HTMLBlock", from, to, markers))
-      return true
+      return parseElement(cx, line, tag)
+    },
+  }, {
+    // Only the source grammar splits a physical line here. A rendered
+    // paragraph in a callout or table has a single inline text flow.
+    name: "PrefixedHTML", before: "ATXHeading",
+    parse(cx, line) {
+      if (!line.text.includes("<", line.pos + 1) || !/^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name)) return false
+      const first = line.text.slice(line.pos)
+      const unmatched = openElement(cx, first)
+      if (!unmatched) return false
+      const base = cx.lineStart + line.pos, from = base + unmatched.at
+      const level = /^#{1,6}(?=[ \t])/.exec(first)?.[0].length
+      const before = first.slice(0, unmatched.at)
+      if (level) cx.addElement(cx.elt("ATXHeading" + level, base, from, [
+        cx.elt("HeaderMark", base, base + level),
+        ...cx.parser.parseInline(before.slice(level + 1), base + level + 1),
+      ]))
+      else cx.addElement(cx.elt("Paragraph", base, from, cx.parser.parseInline(before, base)))
+      return parseElement(cx, line, unmatched.tag, unmatched.at)
     },
   }, {
     // Keep an incomplete definition editable as a definition even while

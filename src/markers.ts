@@ -66,7 +66,14 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
   while (outer.parent && span.test(outer.parent.name)) outer = outer.parent
   const line = state.doc.lineAt(at)
   const run = inlineRun(state, outer)
-  let from = run.from < line.from ? line.from + /^[ \t]*/.exec(line.text)![0].length : run.from
+  let from = run.from
+  if (from < line.from) {
+    from = line.from + /^[ \t]*/.exec(line.text)![0].length
+    // Inside a continuing quote, the marker and intervening spaces
+    // belong to the container, outside the active formatting span.
+    if (line.text[from - line.from] === ">" && syntaxTree(state).resolve(from, 1).name === "QuoteMark")
+      from = line.from + /^[ \t>]+/.exec(line.text)![0].length
+  }
   if (from > line.from && outer.parent?.parent?.name === "ListItem" &&
       /^\s*\d+[.)] $/.test(line.text.slice(0, from - line.from))) from = line.from
   let to = Math.min(line.to, run.to)

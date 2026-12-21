@@ -2,10 +2,10 @@ import { syntaxTree } from "@codemirror/language"
 import { NodeProp, NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
 import { hasMarkdownSource, htmlPaste, pasteSupport } from "./paste.js"
 import { literalRanges, previewMode, previewRanges } from "./index.js"
-import { Prec, type Range } from "@codemirror/state"
+import { Prec, type EditorState, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import TurndownService from "turndown"
-import { containersChanged, insideContainer, staticBlock } from "./static-block.js"
+import { containersChanged, containerSource, insideContainer, staticBlock } from "./static-block.js"
 import { previewBlocks, previewNodes } from "./preview-blocks.js"
 import { flowTags, htmlTag } from "./html-tags.js"
 import { clean, HTMLPreview, htmlTheme, inlineTags, tags } from "./html-preview.js"
@@ -97,23 +97,32 @@ const htmlSyntax = ViewPlugin.define(view => {
   }
 }, { decorations: value => value.decorations })
 
+// An element on its own line owns its horizontal whitespace for hit
+// testing and selection. Only the tag itself goes to the host and DOM.
+function extent(state: EditorState, from: number, to: number) {
+  const first = state.doc.lineAt(from), last = state.doc.lineAt(to)
+  return first.text.slice(0, from - first.from).trim() || last.text.slice(to - last.from).trim()
+    ? { from, to } : { from: first.from, to: last.to }
+}
+
 /** Render complete host-approved blocks and inline elements with no active attributes. */
 export function htmlBlocks(allow: (raw: string) => boolean) {
-  function block(raw: string, nested: boolean) {
+  function block(raw: string, nested: boolean, length = raw.length) {
     const start = /^<([a-z][\w-]*)\b/i.exec(raw)
     if (!start || !tags.includes(start[1].toLowerCase()) ||
         !new RegExp("</" + start[1] + ">\\s*$", "i").test(raw) || !allow(raw)) return
-    return new HTMLPreview(raw, flowTags.has(start[1].toLowerCase()), nested)
+    return new HTMLPreview(raw, flowTags.has(start[1].toLowerCase()), nested, length)
   }
   const staticHTML = staticBlock.of((node, text) => {
     if (node.name === "HTMLBlock") return block(text.sliceString(node.from, node.to), true)
   })
   const blocks = previewBlocks("HTMLBlock", (node, state, ranges) => {
-    if (insideContainer(state, node) ||
-        previewRanges(state).some(r => r.from <= node.to && r.to >= node.from)) return
-    const widget = block(state.doc.sliceString(node.from, node.to), false)
-    if (widget) ranges.push(Decoration.replace({ widget, renderedLine: widget.block, block: widget.block }).range(node.from, node.to))
-  }, { changed: containersChanged })
+    const { from, to } = extent(state, node.from, node.to)
+    if (insideContainer(state, node) || state.facet(containerSource).some(f => f(state, node)) ||
+        previewRanges(state).some(r => r.from <= to && r.to >= from)) return
+    const widget = block(state.doc.sliceString(node.from, node.to), false, to - from)
+    if (widget) ranges.push(Decoration.replace({ widget, renderedLine: widget.block, block: widget.block }).range(from, to))
+  }, { selection: "line", changed: containersChanged })
   interface Pair { close: number, end: number, tag: string }
   const cache = new WeakMap<Tree, { spans: Map<number, number>, pairs: Map<number, Pair>, raw: Map<number, number> }>()
   const htmlComment = Decoration.mark({ class: "cm-lp-mark", htmlComment: true })
@@ -149,13 +158,14 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
       return
     }
     const raw = state.doc.sliceString(from, to)
-    const editing = previewMode(state) === "source" ||
-      !state.field(measuringInline, false) && previewRanges(state).some(r => r.from <= to && r.to >= from)
+    const span = extent(state, from, to)
+    const editing = previewMode(state) === "source" || !nested && state.facet(containerSource).some(f => f(state, node)) ||
+      !state.field(measuringInline, false) && previewRanges(state).some(r => r.from <= span.to && r.to >= span.from)
     const block = flowTags.has(tokens.get(node)?.name ?? "")
-    const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
-      Decoration.replace({ widget: new HTMLPreview(raw, block, nested), block, renderedLine: block })
-    ranges.push(presentation.range(from, to))
-  }, { source: true, changed: tr => containersChanged(tr) ||
+    if (editing || !allow(raw)) ranges.push(Decoration.mark({ class: "cm-lp-html-source" }).range(from, to))
+    else ranges.push(Decoration.replace({ widget: new HTMLPreview(raw, block, nested, span.to - span.from),
+      block, renderedLine: block }).range(span.from, span.to))
+  }, { source: true, selection: "line", changed: tr => containersChanged(tr) ||
     tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
   const extension = [inline, literalRanges.from(inline, value =>
     value.decorations.update({ filter: (_from, _to, mark) => !mark.spec.transparentHTML })), Prec.high(htmlSyntax), htmlTheme]
