@@ -657,13 +657,26 @@ export class TableGrid {
     const area = this.area
     if (same(this.editing?.pos, origin) || !this.live()) return
     const selection = this.box.ownerDocument.getSelection()
-    if (!area && (!selection || selection.isCollapsed || !this.box.contains(selection.anchorNode))) return
-    const rects = selection?.rangeCount && this.box.contains(selection.anchorNode)
-      ? selection.getRangeAt(0).getClientRects() : []
+    const inside = !!selection && this.box.contains(selection.anchorNode)
+    // A drag out of the first/last row can leave a collapsed DOM caret
+    // in the surrounding note. Its vertical position still gives us the
+    // correct end of the origin cell.
+    const outside = !area && !inside && selection?.isCollapsed && this.view.contentDOM.contains(selection.anchorNode)
+    if (!area && !outside && (!inside || selection?.isCollapsed)) return
+    // A drag past the last row can include the floating controls after
+    // the table. Their rectangles would move the caret to the opposite
+    // end of the origin cell. Restrict only the measurement, not the
+    // browser's selection, and fall back to the press for an empty range.
+    const range = selection?.rangeCount && (inside || outside)
+      ? selection.getRangeAt(0).cloneRange() : null
+    if (range && !range.collapsed && range.intersectsNode(this.table)) {
+      if (!this.table.contains(range.startContainer)) range.setStart(this.table, 0)
+      if (!this.table.contains(range.endContainer)) range.setEnd(this.table, this.table.childNodes.length)
+    }
+    const rects = range?.getClientRects() ?? []
     const start = rects[0], end = rects[rects.length - 1]
-    const before = area && (area.head.row < origin.row || area.head.row === origin.row && area.head.col < origin.col)
     const rtl = textFlow(selection?.toString() ?? "") === "rtl"
-    let placement: Placement = before ? 0 : Infinity
+    let placement: Placement = { x: down.clientX, y: down.clientY }
     if (start && end) {
       const first = { x: rtl ? start.right : start.left, y: start.top + start.height / 2 }
       const last = { x: rtl ? end.left : end.right, y: end.top + end.height / 2 }

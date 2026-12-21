@@ -1296,6 +1296,20 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("dragging below the table ignores floating action controls when restoring the caret", async () => {
+    const doc = "intro\n\n| Name    | Qty |  Ref  |\n| :------ | --: | :---: |\n| Banana  |   2 | City  |\n| Apricot |  10 | Milan |\n\nlast line"
+    await mount("", doc)
+    const start = await cell(1,2).boundingBox()
+    const end = await get(".cm-line").last().boundingBox()
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(end.x + 30, end.y + end.height / 2, { steps: 6 })
+    await page.mouse.up()
+    assert.equal(await count(), 6)
+    assert.deepEqual(await current(), [1,2,"City",4,4,true])
+    assert.equal(await read(), doc)
+  })
+
   await t.test("a first drag uses ordered offsets in a ragged grid and directed offsets in aligned cells", async () => {
     for (const [doc, aligned] of [
       ["here\n\n| Name | Info |\n| ---- | ---- |\n| Foo  | Bar  |\n\nend", true],
