@@ -1,6 +1,6 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
 import { findClusterBreak, Prec, StateEffect, StateField, Text } from "@codemirror/state"
-import type { SyntaxNode } from "@lezer/common"
+import { NodeWeakMap } from "@lezer/common"
 import { tableSyntax } from "./table-syntax.js"
 import type { CoreFeature } from "./core.js"
 import { previewBlocks } from "./preview-blocks.js"
@@ -213,17 +213,17 @@ const theme = EditorView.baseTheme({
 })
 
 export function createTables(options: TableOptions = {}): CoreFeature {
-  // previewBlocks retains the nodes while the tree is unchanged. Cursor
-  // movement must not split every table in the document into cells.
-  const cache = new WeakMap<SyntaxNode, string | null>()
+  // Lezer may reuse the table at a new position after an edit elsewhere.
+  // Check its surroundings separately from the table's own contents.
+  const cache = new NodeWeakMap<string | null>()
   const display = previewBlocks("Table", (node, state, ranges) => {
     if (node.parent?.name !== "Document" || state.field(sourceTable)?.from === node.from) return
+    const prev = state.doc.lineAt(node.from).number - 1
+    if (prev && state.doc.line(prev).text.trim() &&
+        !/^(?:ATX|Setext)Heading/.test(node.prevSibling?.name ?? "")) return
     let raw = cache.get(node)
     if (raw === undefined) {
-      const prev = state.doc.lineAt(node.from).number - 1
-      const separated = !prev || !state.doc.line(prev).text.trim() ||
-        /^(?:ATX|Setext)Heading/.test(node.prevSibling?.name ?? "")
-      raw = separated ? state.doc.sliceString(node.from, node.to) : null
+      raw = state.doc.sliceString(node.from, node.to)
       if (raw) {
         const model = tableModel(raw)
         if (!model.width || model.rows.length * model.width > 100_000) raw = null
@@ -234,7 +234,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const selected = state.selection.ranges.some(r => r.from <= node.from && r.to >= node.to)
     const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0])
     ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
-  })
+  }, { selection: "document", changed: tr => tr.startState.field(sourceTable) !== tr.state.field(sourceTable) })
   return { syntax: tableSyntax, source: true, theme: [sourceTable, display, follow, boundaries, navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
     decorate(node, state, ranges) {

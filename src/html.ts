@@ -1,12 +1,12 @@
 import { syntaxTree } from "@codemirror/language"
-import type { SyntaxNode, Tree } from "@lezer/common"
+import { NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
 import { htmlPaste, pasteSupport } from "./paste.js"
 import { literalRanges, previewMode, previewSelection } from "./index.js"
 import { Prec } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
-import { previewBlocks } from "./preview-blocks.js"
+import { previewBlocks, previewNodes } from "./preview-blocks.js"
 import { measuringInline } from "./markers.js"
 import { inlineHTML } from "./inline-editor.js"
 
@@ -75,28 +75,33 @@ class HTMLPreview extends WidgetType {
 }
 
 const inlineTags = new Set("a span strong b em i u del s mark sub sup small code kbd br".split(" "))
+const tokens = new NodeWeakMap<{ name: string, close: boolean } | null>()
 
 // Pair Lezer tag tokens within one Markdown container. Nested tags belong
 // to the outer fragment. Incomplete and mismatched pairs remain editable.
-function inlineSpans(tree: Tree, read: (a: number, b: number) => string,
+function inlineSpans(nodes: readonly SyntaxNode[], read: (a: number, b: number) => string,
   pair?: (start: number, close: number, end: number, tag: string) => void) {
   const result = new Map<number, number>()
   const opens: { start: number, tag: string }[] = []
   let parent: SyntaxNode | null = null
-  tree.iterate({ enter(n) {
-    if (n.name === "FencedCode" || n.name === "CodeBlock") return false
-    if (n.name !== "HTMLTag") return
-    const container = n.node.parent
+  for (const n of nodes) {
+    const container = n.parent
     if (!parent || !container || parent.from !== container.from || parent.to !== container.to) {
       opens.length = 0
       parent = container
     }
-    const token = read(n.from, n.to)
-    const tag = /^<\/?([\w-]+)/.exec(token)?.[1].toLowerCase()
-    if (!tag || !inlineTags.has(tag) || token.endsWith("/>")) return
+    let token = tokens.get(n)
+    if (token === undefined) {
+      const raw = read(n.from, n.to)
+      const name = /^<\/?([\w-]+)/.exec(raw)?.[1].toLowerCase()
+      token = name && inlineTags.has(name) && !raw.endsWith("/>") ? { name, close: raw.startsWith("</") } : null
+      tokens.set(n, token)
+    }
+    if (!token) continue
+    const tag = token.name
     if (tag === "br") {
       if (!opens.length) result.set(n.from, n.to)
-    } else if (token.startsWith("</")) {
+    } else if (token.close) {
       const match = opens.pop()
       if (match?.tag !== tag) opens.length = 0
       else {
@@ -106,7 +111,7 @@ function inlineSpans(tree: Tree, read: (a: number, b: number) => string,
     } else {
       opens.push({ start: n.from, tag })
     }
-  } })
+  }
   return result
 }
 
@@ -124,7 +129,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
   const inline = previewBlocks("HTMLTag", (node, state, ranges) => {
     const tree = syntaxTree(state)
     let spans = cache.get(tree)
-    if (!spans) cache.set(tree, spans = inlineSpans(tree, (a, b) => state.doc.sliceString(a, b)))
+    if (!spans) cache.set(tree, spans = inlineSpans(previewNodes(state, "HTMLTag"), (a, b) => state.doc.sliceString(a, b)))
     const { from } = node, to = spans.get(from)
     if (to == null) return
     const raw = state.doc.sliceString(from, to)
@@ -132,13 +137,18 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
       Decoration.replace({ widget: new HTMLPreview(raw, false) })
     ranges.push(presentation.range(from, to))
-  })
+  }, { changed: tr => tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
   const extension = [inline, literalRanges.from(inline, value => value.decorations)]
   return [blocks, extension, inlineHTML.of({
     extension,
     tags(tree, text) {
       const tags = new Map<number, string>()
-      inlineSpans(tree, (a, b) => text.slice(a,b), (start, close, end, name) => {
+      const nodes: SyntaxNode[] = []
+      tree.iterate({ enter(n) {
+        if (n.name === "FencedCode" || n.name === "CodeBlock") return false
+        if (n.name === "HTMLTag") nodes.push(n.node)
+      } })
+      inlineSpans(nodes, (a, b) => text.slice(a,b), (start, close, end, name) => {
         if (allow(text.slice(start, end))) {
           tags.set(start, name)
           tags.set(close, "/" + name)

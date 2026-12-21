@@ -1,0 +1,74 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { EditorSelection, EditorState } from "@codemirror/state"
+import { EditorView } from "@codemirror/view"
+import { ensureSyntaxTree } from "@codemirror/language"
+import { core } from "pickaxe-md/core"
+import { callouts } from "pickaxe-md/callouts"
+import { htmlBlocks } from "pickaxe-md/html"
+import { images } from "pickaxe-md/images"
+import { tables } from "pickaxe-md/tables"
+
+function setup(allow = () => true) {
+  return [core({ features: [tables, images(() => undefined)] }), callouts, htmlBlocks(allow)]
+}
+
+// Take a snapshot of the direct decorations, without requiring the blocks
+// to be inside a particular browser viewport or resolving any assets.
+function snapshot(state) {
+  const ranges = []
+  for (const set of state.facet(EditorView.decorations)) {
+    if (typeof set === "function") continue
+    set.between(0, state.doc.length, (from, to, { spec }) => {
+      const w = spec.widget
+      ranges.push([from, to, spec.class, spec.renderedLine, w?.raw, w?.selected, w?.data?.path,
+        w?.label, w?.open, w?.from, w?.to])
+    })
+  }
+  return ranges
+}
+
+test("moving through prose does not re-evaluate distant HTML providers", () => {
+  let approvals = 0
+  const doc = "Start here\n\n" + "with <b>HTML</b>\n\n".repeat(300)
+  let state = EditorState.create({ doc, extensions: setup(() => { approvals++; return true }) })
+  assert.ok(ensureSyntaxTree(state, doc.length, 2000))
+  state = state.update({}).state
+  const before = approvals
+  assert.ok(before >= 300)
+  for (let anchor = 0; anchor <= 10; anchor++)
+    state = state.update({ selection: { anchor } }).state
+  assert.equal(approvals, before)
+  const anchor = doc.lastIndexOf("HTML")
+  state = state.update({ selection: { anchor } }).state
+  assert.equal(snapshot(state).filter(([, , cls]) => cls === "cm-lp-html-source").length, 1)
+  assert.equal(state.sliceDoc(), doc)
+})
+
+test("incremental block ranges match a fresh parse across edits, nested blocks and reversed selections", () => {
+  const extensions = setup()
+  const block = "> [!info]+ Top\n> body\n> > [!tip]- Sub\n> > child\n\n" +
+    "![pic](pic.png) <kbd>K</kbd> and <b>bold</b>\n\n" +
+    "| A | B |\n| --- | --- |\n| one | two |\n\n"
+  const doc = "before\n\n" + block.repeat(3) + "after"
+  let state = EditorState.create({ doc, extensions })
+  const check = spec => {
+    state = state.update(spec).state
+    const fresh = EditorState.create({ doc: state.sliceDoc(), selection: state.selection, extensions })
+    assert.deepEqual(snapshot(state), snapshot(fresh))
+  }
+  const at = token => state.sliceDoc().indexOf(token)
+  for (const token of ["before", "[!info]", "body", "child", "(pic", "<kbd>", "K</", "</kbd>", "bold", "| A", "one", "after"]) {
+    check({ selection: { anchor: at(token) } })
+    check({ selection: { anchor: state.doc.length, head: at(token) } })
+  }
+  check({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(at("bold"))]) })
+  check({ changes: { from: 0, insert: "First\n\n" } })
+  for (const [part, insert] of [["pic.png", "new.png"], ["info", "warning"], ["one", "three"], ["bold", "a b"]])
+    check({ changes: { from: at(part), to: at(part) + part.length, insert } })
+  check({ selection: { anchor: 0 } })
+  check({ changes: { from: at("| A") - 1, to: at("| A") } })
+  check({ changes: { from: at("| A"), insert: "\n" } })
+  check({ changes: { from: at("</kbd>"), to: at("</kbd>") + 6 } })
+  check({ changes: { from: at(" and "), insert: "</kbd>" } })
+})

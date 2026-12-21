@@ -140,7 +140,7 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
   ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
     Decoration.widget({ widget: new TitleEnd(outer.from, outer.to, depth === 1, open), side: -1 }).range(line.to))
   if (hidden && line.to < node.to) ranges.push(Decoration.replace({ renderedLine: true }).range(line.to, node.to))
-})
+}, { changed: tr => tr.startState.field(expanded) !== tr.state.field(expanded) })
 
 // A drag starting in a rendered callout belongs to the browser. A drag
 // coming from the editor treats the whole box as a single block, with

@@ -1,6 +1,6 @@
 import { Prec, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType, keymap, type Command } from "@codemirror/view"
-import type { SyntaxNode } from "@lezer/common"
+import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
 import { literalRanges, setPreviewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
 import { blockMenus, imageLabels } from "./block-menu.js"
@@ -436,6 +436,7 @@ const imageMenu = blockMenus.of((view, target, restore) => {
 })
 
 function imageRendering(resolve: ImageResolver) {
+  const parsed = new NodeWeakMap<ReturnType<typeof readImage> | null>()
   const rendered = previewBlocks(["Image", "ImageEmbed"], (node, state, ranges) => {
     const { from, to } = node
     for (const set of state.facet(literalRanges)) {
@@ -451,12 +452,16 @@ function imageRendering(resolve: ImageResolver) {
         ranges.push(Decoration.line({ attributes: { style: "min-height:" + current.editHeight + "px" } }).range(from))
       return
     }
-    const data = readImage(node, state.doc.sliceString(from, to))
+    let data = parsed.get(node)
+    if (data === undefined) {
+      data = readImage(node, state.doc.sliceString(from, to)) ?? null
+      parsed.set(node, data)
+    }
     if (data) {
       const widget = new Picture(data, resolve, active, state.readOnly)
       ranges.push(Decoration.replace({ widget }).range(from, to))
     }
-  })
+  }, { selection: false, changed: tr => tr.startState.field(focus) !== tr.state.field(focus) })
 
   function horizontal(right: boolean): Command {
     return view => {

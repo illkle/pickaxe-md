@@ -1,39 +1,88 @@
 import { syntaxTree } from "@codemirror/language"
-import { StateField, type EditorState, type Range } from "@codemirror/state"
+import { Facet, StateField, type EditorSelection, type EditorState, type Range, type Transaction } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView } from "@codemirror/view"
 import type { SyntaxNode, Tree } from "@lezer/common"
-import { previewMode } from "./index.js"
+import { previewMode, previewSelection } from "./index.js"
 import { renderedLine } from "./markers.js"
 
+// All installed block features share one walk of the current parse tree.
+// Do not retain nodes for features the host didn't install.
+const wanted = Facet.define<readonly string[], ReadonlySet<string>>({ combine: lists => new Set(lists.flat()) })
+const cache = new WeakMap<Tree, { names: ReadonlySet<string>, nodes: Map<string, SyntaxNode[]> }>()
+
+export function previewNodes(state: EditorState, type: string): readonly SyntaxNode[] {
+  const tree = syntaxTree(state)
+  const names = state.facet(wanted)
+  let index = cache.get(tree)
+  if (index?.names !== names) {
+    const nodes = new Map<string, SyntaxNode[]>()
+    for (const name of names) nodes.set(name, [])
+    tree.iterate({ enter(n) {
+      if (n.name === "FencedCode" || n.name === "CodeBlock") return false
+      nodes.get(n.name)?.push(n.node)
+    } })
+    cache.set(tree, index = { names, nodes })
+  }
+  return index.nodes.get(type) ?? []
+}
+
+// Unless a selection endpoint crosses a block boundary, the set of blocks
+// it intersects (or fully contains) cannot change. Include both edges for
+// empty cursors, shared boundaries and reverse selections.
+function crossed(edges: readonly number[], before: EditorSelection, after: EditorSelection) {
+  if (!edges.length || before === after) return false
+  if (before.ranges.length !== after.ranges.length) return true
+  function between(a: number, b: number) {
+    if (a === b) return false
+    const start = Math.min(a, b), end = Math.max(a, b)
+    let low = 0, high = edges.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (edges[mid] < start) low = mid + 1
+      else high = mid
+    }
+    return low < edges.length && edges[low] <= end
+  }
+  return before.ranges.some(({ from, to }, i) => between(from, after.ranges[i].from) || between(to, after.ranges[i].to))
+}
+
+interface Watch {
+  selection?: "document" | false
+  changed?: (tr: Transaction) => boolean
+}
+
+type Render = (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[]) => void
+
 // Multi-line replacements must be direct decorations so CM can compute its viewport.
-export function previewBlocks(type: string | readonly string[], render: (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[]) => void) {
-  const types = new Set(typeof type === "string" ? [type] : type)
-  const cache = new WeakMap<Tree, SyntaxNode[]>()
-  function build(state: EditorState) {
-    if (previewMode(state) === "source") return { decorations: Decoration.none, wrappers: BlockWrapper.set([]) }
+export function previewBlocks(type: string | readonly string[], render: Render, watch: Watch = {}) {
+  const types = typeof type === "string" ? [type] : type
+  const select = watch.selection === "document" ? (state: EditorState) => state.selection : previewSelection
+  function build(state: EditorState, previous?: number[]) {
+    const edges = previous ?? []
     const wrappers: Range<BlockWrapper>[] = []
     const ranges: Range<Decoration>[] = []
-    const tree = syntaxTree(state)
-    let nodes = cache.get(tree)
-    if (!nodes) {
-      const found: SyntaxNode[] = []
-      tree.iterate({ enter(n) {
-        if (types.has(n.name)) found.push(n.node)
-        if (n.name === "FencedCode" || n.name === "CodeBlock") return false
-      } })
-      cache.set(tree, nodes = found)
+    if (previewMode(state) === "live") {
+      for (const name of types) for (const node of previewNodes(state, name)) {
+        if (!previous && watch.selection !== false) edges.push(node.from, node.to)
+        render(node, state, ranges, wrappers)
+      }
+      if (!previous) edges.sort((a, b) => a - b)
     }
-    for (const node of nodes) render(node, state, ranges, wrappers)
-    return { decorations: Decoration.set(ranges, true), wrappers: BlockWrapper.set(wrappers, true) }
+    return { edges, decorations: Decoration.set(ranges, true), wrappers: BlockWrapper.set(wrappers, true) }
   }
   return StateField.define<ReturnType<typeof build>>({
     create: build,
     update(value, tr) {
-      if (!tr.docChanged && !tr.selection && !tr.effects.length &&
-          tr.startState.readOnly === tr.state.readOnly && syntaxTree(tr.startState) === syntaxTree(tr.state)) return value
-      return build(tr.state)
+      const before = tr.startState, after = tr.state
+      if (tr.docChanged || tr.reconfigured || syntaxTree(before) !== syntaxTree(after) || previewMode(before) !== previewMode(after))
+        return build(after)
+      if (before.readOnly !== after.readOnly || watch.changed?.(tr) ||
+          watch.selection !== false && crossed(value.edges, select(before), select(after)))
+        return build(after, value.edges)
+      return value
     },
     provide: field => [
+      wanted.of(types),
       EditorView.decorations.from(field, value => value.decorations),
       EditorView.blockWrappers.from(field, value => value.wrappers),
       renderedLine.of((state, row) => {
