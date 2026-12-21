@@ -59,15 +59,35 @@ function continues(doc: Text, parent: Line, line: Line, width: number) {
   return progress.through >= line.number - 1
 }
 
+// A trailing blank line is often outside the parsed ListItem even
+// though typing on it still continues that item. Resolve from the
+// last nonblank line, caching runs of blanks as the viewport changes.
+const previousText = new WeakMap<Text, Map<number, number>>()
+function previousPosition(doc: Text, line: Line) {
+  let index = previousText.get(doc)
+  if (!index) previousText.set(doc, index = new Map())
+  let number = line.number, pos = 0
+  while (number > 1) {
+    const cached = index.get(number)
+    if (cached != null) { pos = cached; break }
+    const previous = doc.line(--number)
+    if (previous.text.trim()) { pos = previous.to; break }
+  }
+  for (let i = number + 1; i <= line.number; i++) index.set(i, pos)
+  return pos
+}
+
 // Only the initial prefix is outdented. Further visual lines start where
 // the label starts. In a quote a list marker is ordinary, proportional text.
 export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decoration>[], doc: Text, source = false) {
   const match = /^[ \t>]+/.exec(line.text)
-  if (!match || match[0].length === line.length) return
-  const prefix = match[0], pos = line.from + prefix.length
+  if (!match) return
+  const prefix = match[0], blank = prefix.length === line.length
+  if (blank && (prefix.length < 2 || prefix.includes(">"))) return
+  const pos = blank ? previousPosition(doc, line) : line.from + prefix.length
   let quote = false, item = false
   const leading = /^[ \t]*/.exec(prefix)![0]
-  for (let n: SyntaxNode | null = tree.resolve(pos, 1); n; n = n.parent) {
+  for (let n: SyntaxNode | null = tree.resolve(pos, blank ? -1 : 1); n; n = n.parent) {
     if (n.name === "FencedCode" || n.name === "CodeBlock" || n.name === "HTMLBlock" || n.name === "NoteDefinition") return
     if (n.name === "Blockquote") { quote = true; if (n.from < line.from) item = false }
     if (!item && n.name === "ListItem") {
@@ -82,6 +102,7 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
         (!quote || line.text.startsWith(leading + ">") && n.getChild("Blockquote")?.from === line.from + leading.length)
     }
   }
+  if (blank && !item) return
   let hang = indentWidth(prefix)
   if (prefix.includes(">")) {
     if (!quote) return

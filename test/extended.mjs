@@ -267,6 +267,33 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  await t.test("soft list breaks keep the caret aligned before the first letter is typed", async () => {
+    for (const source of [false, true]) {
+      for (const [prefix, gap] of [["- a", 2],["1. a",3],["- [ ] a",6],["- a\n  - b",4]]) {
+        await mount(prefix)
+        if (source) await mode("source")
+        await cursor(prefix.length)
+        await key.press("Shift+Enter")
+        assert.equal(await read(), prefix + "\n" + " ".repeat(gap))
+        const caret = () => page.evaluate(() => {
+          const pos = view.state.selection.main.head
+          const row = view.contentDOM.lastElementChild
+          return [view.coordsAtPos(pos).left, row.offsetHeight]
+        })
+        const before = await caret()
+        assert.ok(before[1] > 24)
+        await key.press("x")
+        await key.press("ArrowLeft")
+        // A complete four-space guide expands only once text follows it.
+        const typed = await caret()
+        assert.equal(typed[1], before[1])
+        assert.equal(Math.round(typed[0] - before[0]), gap === 4 ? 19 : 0)
+        await key.press("Delete")
+        assert.deepEqual(await caret(), before)
+      }
+    }
+  })
+
   await t.test("list edits distinguish carets, selected items and continuation lines", async () => {
     // Each result includes both endpoints for every cursor. Null means
     // the keystroke changed just the selection.
@@ -369,6 +396,53 @@ test("Extended Live Preview in Chrome", async t => {
       }
       assert.equal(await read(), doc)
     }
+  })
+
+  await t.test("typing Setext promotes only the preceding line and leaves earlier prose intact", async () => {
+    const doc = "prior text\nTitle\n"
+    for (const source of [false, true]) {
+      await mount(doc)
+      if (source) await mode("source")
+      await cursor(doc.length)
+      for (const [press, suffix, level, sameSize] of [
+        ["-", "-", 0], ["-", "--", 2, true], ["-", "---", 2, false],
+        ["Backspace", "--", 2, true], ["Backspace", "-", 0], ["Backspace", "", 0],
+        ["=", "=", 1, true], ["=", "==", 1, true], ["=", "===", 1, false],
+      ]) {
+        await key.press(press)
+        assert.equal(await read(), doc + suffix)
+        assert.equal(await head(), doc.length + suffix.length)
+        const rows = await page.evaluate(() => [...view.contentDOM.children].map(row => {
+          const label = row.querySelector(".cm-lp-heading")
+          return [label?.classList.contains("cm-lp-h1") ? 1 : label ? 2 : 0, row.offsetHeight]
+        }))
+        assert.deepEqual(rows.map(([h]) => h), [0, level, sameSize ? level : 0], suffix)
+        if (level) assert.equal(rows[1][1] === rows[2][1], sameSize, suffix)
+      }
+    }
+    await mount("prior text\nTitle\n  ===")
+    assert.equal(await get(".cm-lp-h2").textContent(), "Title")
+    await mount("- one\n  ---\n- ***\n- [ ] task\n  ___")
+    assert.equal(await get(".cm-lp-rule").count(), 0)
+  })
+
+  await t.test("a Setext title next to a table stays editable through the second dash and Backspace", async () => {
+    const doc = "before\n\n| A | B |\n|---|---|\n| x | y |\n"
+    await mount(doc)
+    await cursor(doc.length)
+    for (const [press, rows] of [["-",2],["-",1],["-",1],["Backspace",1],["Backspace",2]]) {
+      await key.press(press)
+      assert.equal(await get("tr").count(), rows)
+      assert.equal(await head(), (await read()).length)
+      assert.equal(await get(".cm-lp-h2").first().count(), rows === 1 ? 1 : 0)
+      if (rows === 1) assert.equal(await get(".cm-lp-h2").first().textContent(), "| x | y |")
+    }
+    await key.press("Backspace")
+    assert.equal(await read(), doc)
+    await mount("before\n\n| A | B |\n|---|---|\n---")
+    assert.equal(await get("table").count(), 0)
+    assert.equal(await get(".cm-lp-h2").first().textContent(), "|---|---|")
+    assert.ok((await get(".cm-content").textContent()).includes("| A | B |"))
   })
 
   await t.test("folding nested lists and headings, including switching to Source", async () => {

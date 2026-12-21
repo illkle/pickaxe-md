@@ -1,3 +1,4 @@
+import type { Text } from "@codemirror/state"
 import type { SyntaxNode } from "@lezer/common"
 import { syntaxTree } from "@codemirror/language"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
@@ -9,6 +10,14 @@ function insideList(node: SyntaxNode) {
     if (n.name === "ListItem") return true
   }
   return false
+}
+
+// Inside a list label, a run such as '---' is ordinary text. A
+// continuation becomes a divider only after a blank line.
+export function listRule(node: SyntaxNode, doc: Text) {
+  if (node.parent?.name !== "ListItem") return false
+  const line = doc.lineAt(node.from)
+  return node.parent.from >= line.from || line.number > 1 && !!doc.line(line.number - 1).text.trim()
 }
 
 class Rule extends WidgetType {
@@ -101,6 +110,7 @@ export const blocks: PreviewFeature = {
     } else if (name === "Blockquote") {
       ranges.push(quote.range(from, to))
     } else if (name === "QuoteMark" || name === "HorizontalRule") {
+      if (name === "HorizontalRule" && listRule(node.node, state.doc)) return
       const line = state.doc.lineAt(from)
       if (previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)) {
         ranges.push(Decoration.mark({ class: name === "QuoteMark" ? "cm-lp-mark" : "cm-lp-raw-rule" }).range(from, to))

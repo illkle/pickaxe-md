@@ -3,6 +3,7 @@ import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./in
 import { externalDestination, revealLink } from "./markers.js"
 import { highlightColor } from "./colors.js"
 import { formattingSpans } from "./inline-runs.js"
+import { listRule } from "./blocks.js"
 import { literalInline } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
 
@@ -29,7 +30,7 @@ export const sourceText: PreviewFeature = {
   decorateLine(line, tree, ranges, _active, state) { continuationIndent(line, tree, ranges, state.doc, true) },
   decorate(node, state, ranges) {
     const { name, from, to } = node
-    if (from >= to) return
+    if (from >= to || name === "HorizontalRule" && listRule(node.node, state.doc)) return
     if (name === "ListMark" || name === "TaskMarker") {
       const row = state.doc.lineAt(from)
       if (row.text.slice(0, from - row.from).includes(">")) return

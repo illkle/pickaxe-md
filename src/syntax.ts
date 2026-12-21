@@ -1,4 +1,5 @@
 import { Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { singleLineHeadings } from "./setext.js"
 import { formattingRuns } from "./inline-runs.js"
 
 const highlight = { resolve: "Highlight", mark: "HighlightMark" }
@@ -109,7 +110,7 @@ const syntax: MarkdownConfig = {
       return cx.addElement(cx.elt("URL", pos, end + cx.offset))
     },
   }],
-  parseBlock: [{
+  parseBlock: [singleLineHeadings, {
     // A long backtick span can continue after a blank line. Only join
     // plain prose, leaving headings, lists and other blocks to Lezer.
     name: "LongInlineCode",

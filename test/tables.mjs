@@ -615,6 +615,21 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), raw.replace("X|Y"," |Y\n  |  "))
   })
 
+  await t.test("empty unpadded header slots stay raw but clearing a real header keeps the grid", async () => {
+    await mount("", "x\n\n|A||B|\n|---|---|---|\n|a|b|c|")
+    assert.equal(await get("table").count(), 0)
+    const raw = "x\n\n|A|B|C|\n|---|---|---|\n|a||c|"
+    await mount("", raw)
+    await cell(0,1).click()
+    await press("ControlOrMeta+a Backspace")
+    assert.equal(await get("tr").count(), 2)
+    assert.equal(await read(), raw.replace("|B|", "| |"))
+    await press("ControlOrMeta+z")
+    assert.equal(await read(), raw)
+    await mount("", "x\n\n|a\\||b|\n|---|---|\n|a|b|")
+    assert.equal(await cell(0,0).textContent(), "a|")
+  })
+
   await t.test("uneven tables preserve all cells and write only the affected row", async () => {
     const raw = "x\n\n| A | B | Header |\n| --- | --- |\n| c |\n| d | e | {{unknown}} |\ntext"
     await mount("", raw)

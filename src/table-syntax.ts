@@ -1,4 +1,5 @@
 import { Table, type BlockContext, type Element, type MarkdownConfig } from "@lezer/markdown"
+import { underline } from "./setext.js"
 import { splitTableRow } from "./table-model.js"
 
 type Row = ReturnType<typeof splitTableRow>
@@ -38,11 +39,16 @@ export const tableSyntax: MarkdownConfig = {
       const header = splitTableRow(line.text), rule = splitTableRow(next)
       const bordered = !!rule.before
       if (!!rule.after !== bordered || !!header.before !== bordered || !!header.after !== bordered ||
-          (!bordered && header.values.length < 2) || line.text === "||" ||
+          (bordered ? header.values.includes("") : header.values.length < 2) ||
           !rule.values.every(s => /^:?-+:?$/.test(s.trim()))) return false
       const from = cx.lineStart
       const rows = [rowNode(cx, header, "TableHeader", from + line.text.length)]
       cx.nextLine()
+      // A Setext underline wins over a pipe row, even the delimiter.
+      if (underline.test(cx.peekLine())) {
+        cx.addElement(rows[0])
+        return true
+      }
       let end = cx.lineStart + next.length
       rows.push(cx.elt("TableDelimiter", cx.lineStart, end))
       while (cx.nextLine()) {
@@ -54,6 +60,7 @@ export const tableSyntax: MarkdownConfig = {
           if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|%%|`{3}|~{3}|<[a-z])/i.test(line.text) ||
               row.after && !row.values[0].trim()) break
         }
+        if (underline.test(cx.peekLine())) break
         end = cx.lineStart + line.text.length
         rows.push(rowNode(cx, row, "TableRow", end))
       }

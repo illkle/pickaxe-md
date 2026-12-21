@@ -33,8 +33,14 @@ export const headings: PreviewFeature = {
     if (!source) ranges.push(Decoration.line({ class: "cm-lp-heading-line" }).range(line.from))
     const title = Decoration.mark({ class: "cm-lp-heading cm-lp-h" + match[2] })
     if (match[1] === "Setext") {
-      ranges.push(title.range(ref.from, state.doc.lineAt(opening.from).from - 1),
-        Decoration.mark({ class: "cm-lp-mark" }).range(opening.from, opening.to))
+      const underline = state.doc.lineAt(opening.from)
+      ranges.push(title.range(ref.from, underline.from - 1))
+      // Short unindented rules share the heading's line height until
+      // the third sign makes a separate underline.
+      if (opening.from === underline.from && opening.to - opening.from < 3) {
+        if (!source) ranges.push(Decoration.line({ class: "cm-lp-heading-line" }).range(underline.from))
+        ranges.push(Decoration.mark({ class: "cm-lp-heading cm-lp-h" + match[2] + " cm-lp-mark" }).range(underline.from, underline.to))
+      } else ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(opening.from, opening.to))
       return
     }
 

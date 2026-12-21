@@ -108,6 +108,7 @@ export function tableModel(raw: string) {
     const cell = cells.get(c)!
     const value = escapeCell(text)
     line.values[c] = cell.trim() ? cell.replace(/\S.*\S|\S/, () => value) : " " + value + " "
+    if (!r && line.before && !line.values[c]) line.values[c] = " "
     protectEdges(line)
   }
   function setAlignment(c: number, align: Alignment) {
@@ -127,12 +128,18 @@ export function tableModel(raw: string) {
       protectEdges(line)
     }
   }
+  function promoteHeader() {
+    const row = rows[0]
+    fill(row)
+    // An unpadded empty cell (||) is valid in a body row only.
+    if (row.before) row.values = row.values.map(value => value || " ")
+    protectEdges(row)
+  }
   function move(axis: "row" | "column", src: number, dest: number) {
     if (src === dest || dest < 0 || dest >= (axis === "row" ? rows.length : width())) return
     if (axis === "row") {
       rows.splice(dest, 0, ...rows.splice(src, 1))
-      fill(rows[0])
-      protectEdges(rows[0])
+      promoteHeader()
     } else for (const line of lines()) {
       fill(line)
       line.values.splice(dest, 0, ...line.values.splice(src, 1))
@@ -143,7 +150,7 @@ export function tableModel(raw: string) {
     const { top, bottom, left, right } = area
     if (!clearOnly && left === 0 && right === width() - 1) {
       rows.splice(top, bottom - top + 1)
-      if (rows.length) { fill(rows[0]); protectEdges(rows[0]) }
+      if (rows.length) promoteHeader()
     } else if (!clearOnly && top === 0 && bottom === rows.length - 1) {
       const count = width()
       columns -= right - left + 1
