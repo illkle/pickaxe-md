@@ -28,7 +28,7 @@ for (const feature of [null, ...modules, "core"]) {
     if (["lists","editor","core"].includes(feature)) expected.push("dist/direction.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
     if (["lists","core"].includes(feature)) expected.push("dist/list-editing.js")
-    if (["inline","links","blocks","lists","core"].includes(feature)) expected.push("dist/markers.js")
+    if (["inline","links","blocks","lists","core"].includes(feature)) expected.push("dist/markers.js", "dist/dom-selection.js")
     if (["inline","editor","core"].includes(feature)) expected.push("dist/colors.js", "dist/inline-literals.js")
     if (["syntax","inline","editor","core"].includes(feature)) expected.push("dist/inline-runs.js", "dist/html-tags.js")
     if (["editor","core"].includes(feature)) expected.push("dist/format.js", "dist/format-ranges.js", "dist/format-state.js")
@@ -75,6 +75,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid"])
         allowed.add("dist/" + helper + ".js")
     }
+    if (name === "folding" || allowed.has("dist/markers.js")) allowed.add("dist/dom-selection.js")
     const modules = Object.keys(result.metafile.inputs)
     assert.ok(modules.includes("dist/" + name + ".js"))
     assert.deepEqual(modules.filter(m => !allowed.has(m)), [])
