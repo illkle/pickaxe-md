@@ -545,6 +545,105 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), example)
   })
 
+  await t.test("rendered callout bodies preserve nested list, quote and footnote positions", async () => {
+    const box = get(".cm-lp-callout-box")
+    for (const [body, height, visible] of [
+      ["- Foo\n  next\n  - Child\n    more\n- Bar", 203.9, "Foo next Child more Bar"],
+      ["2. a\n3. b\n   9. next\n4. d", 179.9, "a b 9. next d"],
+      ["- task\n  > quote\n- next", 185.5, "task quote next"],
+      ["> first\n>\n> second\n\nend", 180.8, "first second end"],
+      ["> - a\n> - b\n>   - c", 155.9, "a b c"],
+      ["# Heading\ntext\n## Second", 0, "Heading text Second"],
+      ["a[^a] [^a] %%hidden%% ^id\n\n[^a]: note", 0, "a[1] [1-1]"],
+    ]) {
+      const doc = "x\n\n> [!info] Test\n> " + body.replaceAll("\n", "\n> ") + "\n\ny"
+      await mount(doc)
+      if (height) assert.ok(Math.abs((await box.boundingBox()).height - height) < 1, body)
+      const content = (await box.innerText()).replace("</>", "").trim().replace(/\s+/g," ")
+      assert.equal(content, "Test " + visible)
+      await mode("source")
+      assert.equal(await box.count(), 0)
+      assert.equal(await read(), doc)
+      await mode("live")
+      assert.equal(await box.count(), 1)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a task inside a callout changes just its own symbol after edits above it", async () => {
+    const doc = "x\n\n> [!success] Tasks\n> - [ ] one\n>   - [-] two\n> - [x] last\n\ny"
+    const tasks = get(".cm-lp-callout-box input")
+    await mount(doc)
+    assert.deepEqual(await tasks.evaluateAll(list => list.map(el => el.checked)), [false, true, true])
+    await key.type("abc")
+    await tasks.nth(1).click()
+    assert.equal(await read(), "abc" + doc.replace("[-]", "[ ]"))
+    assert.equal(await head(), 3)
+    await run("undo")
+    assert.equal(await read(), "abc" + doc)
+    await cursor(0)
+    await tasks.first().click()
+    assert.equal(await read(), "abc" + doc.replace("[ ]", "[x]"))
+    await mount(doc, { readOnly: true })
+    assert.equal(await get(".cm-lp-callout-box input:disabled").count(), 3)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("code and tables in a callout support copy and links without taking over outer editing", async () => {
+    const body = "> [!note]+ Title\n> > ```js\n> > const a = 1\n> >\n> > a\n> > ```\n>\n" +
+      "> | Name | Value |\n> |---|---|\n> | **Hi** | [[Compare]] |"
+    const doc = "intro\n\n" + body + "\n\nend"
+    const box = get(".cm-lp-callout-box")
+    await mount(doc)
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { writeText: async text => events.push(text) } }))
+    assert.equal(await box.locator("pre .tok-keyword").innerText(), "const")
+    await box.locator("pre").hover()
+    await box.locator('[aria-label="Copy code"]').click()
+    assert.equal(await page.evaluate(() => events[0]), "const a = 1\n\na")
+    assert.equal(await box.locator("td").count(), 2)
+    assert.equal(await box.locator(".cm-lp-row-handle,.cm-lp-column-handle").count(), 0)
+    await box.getByText("Compare").click()
+    assert.equal(await page.evaluate(() => events[1].path), "Compare")
+    assert.equal(await head(), 0)
+    await box.locator("td").first().click()
+    await box.waitFor({ state: "detached" })
+    assert.equal(await selected(), body)
+    assert.equal(await head(), doc.indexOf(">"))
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    await cursor(0)
+    await box.locator("pre code").click()
+    await box.waitFor({ state: "detached" })
+    assert.equal(await selected(), body)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("closing an HTML block leaves the following Markdown paragraph independent", async () => {
+    for (const raw of ["<p>Text</p>", "<div>\nText\n</div>", "<div><div>Text</div></div>"]) {
+      const doc = "x\n\n" + raw + "\n**next**\n\ny"
+      await mount(doc)
+      assert.equal(await get(".cm-lp-html").innerText(), "Text")
+      assert.equal(await get(".cm-lp-strong").innerText(), "next")
+      await cursor(doc.indexOf("Text"))
+      assert.equal(await get(".cm-lp-html").count(), 0)
+      assert.equal(await get(".cm-lp-strong").innerText(), "next")
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("approved callout HTML uses the host allowlist and never activates attributes", async () => {
+    const doc = "x\n\n> [!info] Test\n> <div onclick='alert(1)'>**literal**</div>\n>\n" +
+      "> before <span title='raw'>**formatted**</span> after\n\ny"
+    await mount(doc)
+    const box = get(".cm-lp-callout-box")
+    assert.equal(await box.locator(".cm-lp-html").innerText(), "**literal**")
+    assert.equal(await box.locator(".cm-lp-strong").innerText(), "formatted")
+    assert.equal(await box.locator("[onclick],[title=raw]").count(), 0)
+    await cursor(doc.indexOf("literal"))
+    assert.equal(await box.count(), 0)
+    assert.equal(await read(), doc)
+  })
+
   await t.test("callout text selection stays native and drags from outside snap to the block edges", async () => {
     const doc = "above\n\n> [!info] Title\n> Body one\n> Body two\n\nbelow"
     const callout = get(".cm-lp-callout-box").first()

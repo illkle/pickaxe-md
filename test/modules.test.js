@@ -21,6 +21,7 @@ for (const feature of [null, ...modules, "core"]) {
     const expected = ["dist/index.js", "<stdin>"]
     if (feature === "core") expected.push("dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (feature === "links") expected.push("dist/inline-editor.js")
+    if (feature === "core" || feature === "tasks") expected.push("dist/checkbox.js")
     if (feature === "core" || feature === "links") expected.push("dist/link-reference.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/direction.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
@@ -45,7 +46,10 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["footnotes","internal","picker","callouts","html","tables","images"].includes(name)) allowed.add("dist/markers.js")
     if (["picker","tables","callouts"].includes(name)) allowed.add("dist/menu.js")
     if (["images", "callouts", "tables", "context-menu"].includes(name)) allowed.add("dist/block-menu.js")
-    if (name === "callouts") allowed.add("dist/callout-menu.js")
+    if (name === "callouts") {
+      for (const helper of ["callout-menu", "callout-body", "checkbox"]) allowed.add("dist/" + helper + ".js")
+    }
+    if (["tables", "code", "callouts", "html"].includes(name)) allowed.add("dist/static-block.js")
     if (["images", "internal", "footnotes", "html"].includes(name)) allowed.add("dist/inline-editor.js")
     if (name === "internal") allowed.add("dist/link-completion.js")
     if (name === "internal" || name === "footnotes") allowed.add("dist/link-preview.js")

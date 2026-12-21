@@ -147,6 +147,29 @@ const syntax: MarkdownConfig = {
     },
   }],
   parseBlock: [{
+    // A closed block ends at its own closing tag. A following paragraph
+    // remains Markdown, even when the separating line is just a quote
+    // prefix. The optional HTML renderer still owns approval and cleanup.
+    name: "ClosedHTML", before: "HTMLBlock",
+    parse(cx, line) {
+      if (line.next !== 60 || !/^(?:Blockquote|Document)$/.test(cx.parentType().name)) return false
+      const tag = /^<(div|p|section|article|blockquote|h[1-6]|ul|ol|table|details)(?=[\s>])/i.exec(line.text.slice(line.pos))
+      if (!tag) return false
+      const from = cx.lineStart + line.pos, markers = [], prefix = line.markers.length
+      const tokens = new RegExp("</?" + tag[1] + "(?=[\\s>])", "ig")
+      let open = 0, to = from
+      do {
+        if (line.markers.length < prefix || line.pos === line.text.length) break
+        if (to !== from) markers.push(...line.markers)
+        const text = line.text.slice(line.pos)
+        for (const token of text.matchAll(tokens)) open += token[0][1] === "/" ? -1 : 1
+        to = cx.lineStart + line.text.length
+        if (open <= 0) { cx.nextLine(); break }
+      } while (cx.nextLine())
+      cx.addElement(cx.elt("HTMLBlock", from, to, markers))
+      return true
+    },
+  }, {
     // Keep an incomplete definition editable as a definition even while
     // its destination is being typed. Complete links use Lezer's parser.
     name: "OpenReference", after: "LinkReference",

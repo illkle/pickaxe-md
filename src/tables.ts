@@ -2,6 +2,7 @@ import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/vi
 import { findClusterBreak, Prec, StateEffect, StateField, Text, type Extension } from "@codemirror/state"
 import { NodeWeakMap } from "@lezer/common"
 import { visualEdge } from "./direction.js"
+import { staticBlock } from "./static-block.js"
 import { tableSyntax } from "./table-syntax.js"
 import type { CoreFeature } from "./core.js"
 import { previewBlocks } from "./preview-blocks.js"
@@ -19,19 +20,19 @@ export type { TableAction, TableSelection } from "./table-model.js"
 class Grid extends WidgetType {
   constructor(readonly raw: string, readonly readOnly: boolean, readonly selected: boolean,
     readonly options: TableOptions, readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined,
-    readonly editors: readonly (() => Extension)[]) { super() }
+    readonly editors: readonly (() => Extension)[], readonly passive = false) { super() }
   eq(other: Grid) {
     return this.raw === other.raw && this.selected === other.selected && this.sameConfig(other)
   }
   private sameConfig(other: Grid) {
-    return this.readOnly === other.readOnly && this.options === other.options && this.editors === other.editors &&
+    return this.passive === other.passive && this.readOnly === other.readOnly && this.options === other.options && this.editors === other.editors &&
       this.image === other.image && this.html === other.html
   }
   updateDOM(dom: HTMLElement, _view: EditorView, previous: this) {
     const grid = grids.get(dom)
     if (!grid || grid.raw !== this.raw) return false
     if (!this.sameConfig(previous)) {
-      grid.restoreOnReconfigure()
+      if (!this.passive && !previous.passive) grid.restoreOnReconfigure()
       return false
     }
     dom.classList.toggle("cm-lp-table-selected", this.selected)
@@ -41,10 +42,11 @@ class Grid extends WidgetType {
     const grid = new TableGrid(view, this.raw, this.options, this.image, this.html, (from, to) => {
       view.dispatch({ effects: editSource.of({ from, to }), selection: { anchor: from + 1 }, scrollIntoView: true })
       view.focus()
-    })
+    }, this.passive)
     grid.box.classList.toggle("cm-lp-table-selected", this.selected)
     return grid.box
   }
+  ignoreEvent(event: Event) { return !this.passive || event.type !== "contextmenu" }
   destroy(dom: HTMLElement) { grids.get(dom)?.destroy() }
 }
 // A document selection may pass through any part of the table. Only an
@@ -172,6 +174,7 @@ const theme = EditorView.baseTheme({
     position: "relative", whiteSpace: "normal", userSelect: "text", scrollbarWidth: "thin",
     "--cm-lp-table-tint": "color-mix(in srgb, var(--cm-lp-interactive,#8b5cf6) 10%, transparent)",
   },
+  ".cm-lp-table.cm-lp-static-table": { padding: "0", margin: "0" },
   ".cm-lp-table-body": { position: "relative", width: "fit-content" },
   ".cm-lp-table table": { borderCollapse: "collapse", color: "inherit", font: "inherit", lineHeight: "1.3", position: "relative" },
   ".cm-lp-table-selected table::after, .cm-lp-table [aria-selected=true]::after": {
@@ -241,6 +244,12 @@ export function createTables(options: TableOptions = {}): CoreFeature {
   // Lezer may reuse the table at a new position after an edit elsewhere.
   // Check its surroundings separately from the table's own contents.
   const cache = new NodeWeakMap<string | null>()
+  const staticTables = staticBlock.of((node, text, state) => {
+    if (node.name !== "Table") return
+    const raw = text.sliceString(node.from, node.to), model = tableModel(raw)
+    if (!model.width || model.rows.length * model.width > 100_000) return
+    return new Grid(raw, true, false, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0], state.facet(inlineEditor), true)
+  })
   const display = previewBlocks("Table", (node, state, ranges) => {
     if (node.parent?.name !== "Document" || state.field(sourceTable)?.from === node.from) return
     const prev = state.doc.lineAt(node.from).number - 1
@@ -260,7 +269,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0], state.facet(inlineEditor))
     ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
   }, { selection: "document", changed: tr => tr.startState.field(sourceTable) !== tr.state.field(sourceTable) })
-  return { syntax: tableSyntax, source: true, theme: [sourceTable, display, follow, boundaries, navigation, theme, cellTheme, menuTheme,
+  return { syntax: tableSyntax, source: true, theme: [sourceTable, staticTables, display, follow, boundaries, navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
     decorate(node, state, ranges) {
       if (previewMode(state) !== "source") return

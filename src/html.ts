@@ -6,6 +6,7 @@ import { Prec, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view"
 import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
+import { containersChanged, insideContainer, staticBlock } from "./static-block.js"
 import { previewBlocks, previewNodes } from "./preview-blocks.js"
 import { measuringInline } from "./markers.js"
 import { inlineEditor, inlineHTML } from "./inline-editor.js"
@@ -21,12 +22,13 @@ function clean(doc: Document, html: string, paste = false) {
 }
 
 class HTMLPreview extends WidgetType {
-  constructor(readonly raw: string, readonly block: boolean) { super() }
-  eq(other: HTMLPreview) { return this.raw === other.raw && this.block === other.block }
+  constructor(readonly raw: string, readonly block: boolean, readonly nested = false) { super() }
+  eq(other: HTMLPreview) { return this.raw === other.raw && this.block === other.block && this.nested === other.nested }
   ignoreEvent(event: Event) {
     // At either boundary the browser places its caret outside the widget.
     // Use CM's drag tracking there so revealing the HTML doesn't reset
     // the anchor. A drag inside the element selects rendered text natively.
+    if (this.nested) return event.type !== "contextmenu"
     if (this.block || event.type !== "mousedown") return true
     const mouse = event as MouseEvent
     if (mouse.button || mouse.detail !== 1 || mouse.shiftKey) return true
@@ -39,10 +41,11 @@ class HTMLPreview extends WidgetType {
     const box = doc.createElement(this.block ? "div" : "span")
     box.className = this.block ? "cm-lp-html" : "cm-lp-html-inline"
     box.tabIndex = -1
-    if (this.block) box.style.marginInline = "6px 2px"
+    if (this.block && !this.nested) box.style.marginInline = "6px 2px"
     const fragment = clean(doc, this.raw)
     if (fragment?.childNodes.length) box.append(fragment)
     else box.textContent = this.raw
+    if (this.nested) return box
 
     // A second click or a drag selects rendered text. Give that gesture
     // priority over switching the whole element back to its Markdown.
@@ -158,36 +161,65 @@ const htmlTheme = EditorView.baseTheme({
   ".cm-lp-html-tag": { color: "light-dark(#e93147,#fb464c)" },
   ".cm-lp-html-attribute": { color: "light-dark(#e0ac00,#e0de71)" },
   ".cm-lp-html-value": { color: "light-dark(#08b94e,#44cf6e)" },
+  ".cm-lp-html": { whiteSpace: "normal" },
+  ".cm-lp-callout-block .cm-lp-html > :first-child": { marginBlockStart: "0" },
+  ".cm-lp-callout-block .cm-lp-html > :last-child": { marginBlockEnd: "0" },
   ":is(.cm-lp-html,.cm-lp-html-inline) :is(b,strong)": { fontWeight: "600" },
   ":is(.cm-lp-html,.cm-lp-html-inline) a": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline" },
 })
 
 /** Render complete host-approved blocks and inline elements with no active attributes. */
 export function htmlBlocks(allow: (raw: string) => boolean) {
-  const blocks = previewBlocks("HTMLBlock", (node, state, ranges) => {
-    if (previewSelection(state).ranges.some(r => r.from <= node.to && r.to >= node.from)) return
-    const raw = state.doc.sliceString(node.from, node.to)
+  function block(raw: string, nested: boolean) {
     const start = /^<([a-z][\w-]*)\b/i.exec(raw)
     if (!start || !tags.includes(start[1].toLowerCase()) ||
         !new RegExp("</" + start[1] + ">\\s*$", "i").test(raw) || !allow(raw)) return
-    ranges.push(Decoration.replace({ widget: new HTMLPreview(raw, true), renderedLine: true, block: true }).range(node.from, node.to))
+    return new HTMLPreview(raw, true, nested)
+  }
+  const staticHTML = staticBlock.of((node, text) => {
+    if (node.name === "HTMLBlock") return block(text.sliceString(node.from, node.to), true)
   })
-  const cache = new WeakMap<Tree, Map<number, number>>()
+  const blocks = previewBlocks("HTMLBlock", (node, state, ranges) => {
+    if (insideContainer(state, node) ||
+        previewSelection(state).ranges.some(r => r.from <= node.to && r.to >= node.from)) return
+    const widget = block(state.doc.sliceString(node.from, node.to), false)
+    if (widget) ranges.push(Decoration.replace({ widget, renderedLine: true, block: true }).range(node.from, node.to))
+  }, { changed: containersChanged })
+  interface Pair { close: number, end: number, tag: string }
+  const cache = new WeakMap<Tree, { spans: Map<number, number>, pairs: Map<number, Pair> }>()
   const inline = previewBlocks("HTMLTag", (node, state, ranges) => {
     const tree = syntaxTree(state)
-    let spans = cache.get(tree)
-    if (!spans) cache.set(tree, spans = inlineSpans(previewNodes(state, "HTMLTag"), (a, b) => state.doc.sliceString(a, b)))
-    const { from } = node, to = spans.get(from)
+    let index = cache.get(tree)
+    if (!index) {
+      const pairs = new Map<number, Pair>()
+      const spans = inlineSpans(previewNodes(state, "HTMLTag"), (a, b) => state.doc.sliceString(a, b),
+        (start, close, end, tag) => pairs.set(start, { close, end, tag }))
+      cache.set(tree, index = { spans, pairs })
+    }
+    const { from } = node, to = index.spans.get(from)
+    const nested = insideContainer(state, node)
+    // Rendered callouts parse Markdown between inline HTML tags. Use only
+    // approved names with no attributes, just like static table cells.
+    const pair = nested && index.pairs.get(from)
+    if (pair && allow(state.doc.sliceString(from, pair.end))) {
+      const hidden = Decoration.replace({})
+      ranges.push(hidden.range(from, node.to), hidden.range(pair.close, pair.end))
+      if (node.to < pair.close)
+        ranges.push(Decoration.mark({ tagName: pair.tag, transparentHTML: true }).range(node.to, pair.close))
+      return
+    }
     if (to == null) return
     const raw = state.doc.sliceString(from, to)
     const editing = previewMode(state) === "source" ||
       !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
     const presentation = editing || !allow(raw) ? Decoration.mark({ class: "cm-lp-html-source" }) :
-      Decoration.replace({ widget: new HTMLPreview(raw, false) })
+      Decoration.replace({ widget: new HTMLPreview(raw, false, nested) })
     ranges.push(presentation.range(from, to))
-  }, { source: true, changed: tr => tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
-  const extension = [inline, literalRanges.from(inline, value => value.decorations), Prec.high(htmlSyntax), htmlTheme]
-  return [blocks, extension, inlineHTML.of({
+  }, { source: true, changed: tr => containersChanged(tr) ||
+    tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
+  const extension = [inline, literalRanges.from(inline, value =>
+    value.decorations.update({ filter: (_from, _to, mark) => !mark.spec.transparentHTML })), Prec.high(htmlSyntax), htmlTheme]
+  return [blocks, staticHTML, extension, inlineHTML.of({
     extension,
     tags(tree, text) {
       const tags = new Map<number, string>()

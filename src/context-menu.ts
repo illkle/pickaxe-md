@@ -74,6 +74,7 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
       const { view } = this
       if (event.defaultPrevented || view.state.readOnly || view.composing) return false
       const block = blockMenu(view, keyboard ? undefined : event.target as Element)
+      if (!block && !keyboard && (event.target as Element).closest("table")) return false
       let text: TextMenuTarget | null = null
       if (!block && keyboard) text = textTarget(view.state, view.state.selection.main.head)
       else if (!block) {
@@ -111,7 +112,7 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
     eventHandlers: {
       contextmenu(event) {
         const target = event.target as Element
-        if (target.closest(".cm-editor") !== this.view.dom || target.closest("table")) return false
+        if (target.closest(".cm-editor") !== this.view.dom) return false
         return this.show(event, false)
       },
       keydown(event) {

@@ -3,14 +3,16 @@ import { EditorSelection, EditorState, Text, StateEffect, StateField, type Chang
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { previewBlocks } from "./preview-blocks.js"
+import { containers } from "./static-block.js"
+import { calloutBody, calloutBodyTheme } from "./callout-body.js"
 import { calloutIcon, calloutMenu } from "./callout-menu.js"
 
 // Paths use the same 24-unit view box so title metrics do not depend on symbol fonts.
 const kinds: Record<string, [string, string]> = {
   note: ["M4 16 17 3l4 4L8 20l-5 1z M14 6l4 4", "light-dark(#086ddd,#027aff)"],
-  abstract: ["M5 3h14v18H5z M8 8h8M8 12h8M8 16h5", "light-dark(#00bfbc,#53dfdd)"],
+  abstract: ["M8 4H5v17h14V4h-3 M8 2h8v4H8z M8 11h.2M12 11h4M8 16h.2M12 16h4", "light-dark(#00bfbc,#53dfdd)"],
   info: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M12 11v5M12 7v.2", "light-dark(#086ddd,#027aff)"],
-  todo: ["M20 12v8H4V4h12 M9 10l4 4 9-10", "light-dark(#086ddd,#027aff)"],
+  todo: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M8 12l3 3 5-6", "light-dark(#086ddd,#027aff)"],
   tip: ["M12 2c1 6-4 7-2 12-3-1-3-3-3-5-7 9 2 15 9 12 7-3 4-11-4-19Z M12 18c2-1 3-3 2-5", "light-dark(#00bfbc,#53dfdd)"],
   success: ["M3 12l6 6L21 5", "light-dark(#08b94e,#44cf6e)"],
   question: ["M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20 M9 9a3 3 0 1 1 4 3l-1 2M12 17v.2", "light-dark(#ec7500,#e9973f)"],
@@ -130,8 +132,9 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
     const mark = prefix.exec(row.text)
     if (mark) ranges.push(Decoration.replace({}).range(row.from + mark[1].length, row.from + mark[0].length))
   }
+  const body = calloutBody(node, state, line.number, last, depth, ranges, wrappers)
   wrappers.push(BlockWrapper.create({ tagName: "div", rank: Math.max(0, 100 - depth), attributes: {
-    class: "cm-lp-callout-box", style: "--lp-tint:" + color,
+    class: "cm-lp-callout-box" + body, style: "--lp-tint:" + color,
     "data-callout": info.type, "data-callout-metadata": info.metadata,
     ...(depth === 1 ? { contenteditable: "false", tabindex: "-1",
       "data-from": String(outer.from), "data-to": String(outer.to) } : {}),
@@ -146,7 +149,7 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
 // coming from the editor treats the whole box as a single block, with
 // its top and bottom halves corresponding to the two Markdown boundaries.
 const outerBox = ".cm-lp-callout-box[data-from]"
-const interactive = "button,a,input,select,[data-lp-target],[data-lp-url],[data-lp-tag],.cm-lp-callout-arrow"
+const interactive = "button,a,input,select,summary,[data-lp-target],[data-lp-url],[data-lp-tag],.cm-lp-callout-note,.cm-lp-callout-arrow"
 const edges = new WeakMap<EditorState, number>()
 const blockEdges = EditorState.transactionFilter.of(tr => {
   if (!tr.selection || tr.docChanged || !tr.isUserEvent("select.pointer")) return tr
@@ -210,22 +213,16 @@ const gestures = ViewPlugin.fromClass(class {
   }
 })
 
-export const callouts = [expanded, display, gestures, blockEdges, calloutMenu(kinds), EditorView.baseTheme({
+export const callouts = [expanded, display, containers.from(display, value => value.wrappers), gestures, blockEdges, calloutBodyTheme, calloutMenu(kinds), EditorView.baseTheme({
   ".cm-content > .cm-lp-callout-box": { marginInline: "6px 2px" },
   ".cm-content > .cm-lp-callout-box:hover": { outline: "1px solid var(--cm-lp-border,#8885)" },
   ".cm-lp-callout-box": {
     position: "relative", paddingInline: "1.5em .75em", borderRadius: "4px",
     backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",
   },
-  ".cm-lp-callout-box:has(> :nth-child(2))": { paddingBlockEnd: "1.75em" },
-  // A wrapper margin changes the visible positions below the block but
-  // is absent from CM's line height map. Charge this space to the prior line.
-  ".cm-lp-callout-box > .cm-line:has(+ .cm-lp-callout-box)": { paddingBlockEnd: "1em" },
-  ".cm-lp-callout-box > .cm-line.cm-lp-callout-title:has(+ .cm-lp-callout-box)": { paddingBlockEnd: "1.65625em" },
   ".cm-lp-callout-box > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0", textIndent: "0" },
   ".cm-lp-callout-box .cm-lp-quote-row::after": { display: "none" },
-  ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".65625em" },
-  ".cm-lp-callout-title + .cm-line": { paddingBlockStart: ".25em" },
+  ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".75em", lineHeight: "1.3125" },
   ".cm-lp-callout-icon": { color: "inherit", background: "none", border: "none", font: "inherit", padding: "0" },
   ".cm-lp-callout-icon svg": { width: "1em", height: "1em", verticalAlign: "-.14em", marginInlineEnd: ".25em",
     fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" },

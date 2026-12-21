@@ -280,6 +280,24 @@ test("Document context menu in Chrome", async t => {
     await key.press("Escape")
   })
 
+  await t.test("right clicks on rendered callout content keep the outer menu, including static cells", async () => {
+    const doc = "x\n\n> [!info] Test\n> - [ ] check\n>\n> | A | B |\n> |---|---|\n> | 1 | 2 |\n\ny"
+    await mount(doc)
+    for (const selector of ["input", "th", "td"]) {
+      await page.locator(".cm-lp-callout-box " + selector).first().click({ button: "right" })
+      assert.equal(await item("edit").count(), 1)
+      assert.equal(await item("calloutType").count(), 1)
+      assert.equal(await page.locator(".cm-lp-table-menu").count(), 0)
+      await key.press("Escape")
+      assert.deepEqual(await read(), [doc, [0,0]])
+    }
+    await mount(doc, "host")
+    await page.locator("td").last().click({ button: "right" })
+    assert.deepEqual(await page.evaluate(() => context.target), {
+      kind:"callout", value:"info", from:3, to:doc.indexOf("\n\ny"),
+    })
+  })
+
   await t.test("a callout context click changes the outer type without losing metadata, content or selection", async () => {
     const doc = "x\n\n> [!info|a b]+ Title\n> Body\n> > [!tip]- Nested\n> > inner\n\ny"
     const box = page.locator(".cm-lp-callout-box")

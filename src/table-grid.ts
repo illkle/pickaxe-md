@@ -23,7 +23,7 @@ function inside({ top, bottom, left, right }: TableSelection, { row, col }: Cell
 }
 
 export function visibleGrids(view: EditorView) {
-  return Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-lp-table"), el => grids.get(el)!)
+  return Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-lp-table:not(.cm-lp-static-table)"), el => grids.get(el)!)
 }
 
 export class TableGrid {
@@ -40,12 +40,12 @@ export class TableGrid {
   private readonly previews = new Map<HTMLTableCellElement, AbortController>()
   constructor(readonly view: EditorView, public raw: string, readonly options: TableOptions,
     readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined,
-    private readonly reveal: (from: number, to: number) => void) {
+    private readonly reveal: (from: number, to: number) => void, passive = false) {
     const doc = view.dom.ownerDocument
     const box = this.box = doc.createElement("div")
     grids.set(box, this)
     this.model = tableModel(raw)
-    box.className = "cm-lp-table"
+    box.className = passive ? "cm-lp-table cm-lp-static-table" : "cm-lp-table"
     const table = this.table = doc.createElement("table")
     table.setAttribute("aria-label", "Markdown table")
     box.append(table)
@@ -57,10 +57,14 @@ export class TableGrid {
         cell.style.textAlign = align === "right" ? "end" : align === "center" ? align : "start"
         tr.append(cell)
         this.paintCell(cell, line.values[col] ?? "")
-        if (!view.state.readOnly) this.bind(cell, { row, col })
+        if (!passive && !view.state.readOnly) this.bind(cell, { row, col })
       }
     })
-    if (view.state.readOnly) return
+    if (passive || view.state.readOnly) {
+      table.onclick = event => { activateLink(view, event) }
+      table.onauxclick = event => { if (event.button === 1) activateLink(view, event) }
+      return
+    }
     // A single focus boundary lets the native drag cross cell edges.
     table.tabIndex = -1
     table.onkeydown = event => {

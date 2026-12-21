@@ -1,6 +1,7 @@
 import { classHighlighter, highlightTree, tagHighlighter, tags, type Highlighter } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import type { SyntaxNode } from "@lezer/common"
+import type { SyntaxNode, Tree } from "@lezer/common"
+import { staticBlock } from "./static-block.js"
 import { previewMode, previewSelection } from "./index.js"
 import type { CoreFeature } from "./core.js"
 
@@ -27,36 +28,77 @@ const tokens = tagHighlighter([
 ])
 const codeHighlighter: Highlighter = { style: tags => tokens.style(tags) ?? classHighlighter.style(tags) }
 
+function copyButton(doc: Document, label: string, value: (button: HTMLButtonElement) => string) {
+  const button = doc.createElement("button")
+  button.type = "button"
+  button.setAttribute("aria-label", "Copy code")
+  button.title = "Copy code"
+  button.textContent = label
+  button.onclick = async () => {
+    try {
+      await doc.defaultView!.navigator.clipboard.writeText(value(button))
+      button.textContent = "Copied"
+    } catch {
+      button.textContent = "Copy failed"
+    }
+    setTimeout(() => { button.textContent = label }, 1500)
+  }
+  return button
+}
+
 class CopyCode extends WidgetType {
   constructor(readonly label: string, readonly length: number) { super() }
   eq(other: CopyCode) { return this.label === other.label && this.length === other.length }
   toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument
-    const button = doc.createElement("button")
-    button.type = "button"
-    button.setAttribute("aria-label", "Copy code")
-    button.title = "Copy code"
-    const label = languages.get(this.label.toLowerCase()) ?? this.label
-    button.textContent = label
-    button.onclick = async () => {
+    return copyButton(view.dom.ownerDocument, languages.get(this.label.toLowerCase()) ?? this.label, button => {
       const start = view.state.doc.lineAt(view.posAtDOM(button)).to + 1
-      try {
-        await doc.defaultView!.navigator.clipboard.writeText(view.state.sliceDoc(start, start + this.length))
-        button.textContent = "Copied"
-      } catch {
-        button.textContent = "Copy failed"
-      }
-      setTimeout(() => { button.textContent = label }, 1500)
-    }
-    return button
+      return view.state.sliceDoc(start, start + this.length)
+    })
   }
 }
+
+// A callout presents a static code block. It uses its own text offsets
+// because the Markdown document contains a quote prefix on every line.
+class StaticCode extends WidgetType {
+  constructor(readonly code: string, readonly offset: number, readonly tree?: Tree) { super() }
+  ignoreEvent(event: Event) { return event.type !== "contextmenu" }
+  toDOM(view: EditorView) {
+    const doc = view.dom.ownerDocument, pre = doc.createElement("pre"), code = doc.createElement("code")
+    pre.className = "cm-lp-code-line cm-lp-language"
+    let pos = 0
+    if (this.tree) highlightTree(this.tree, codeHighlighter, (from, to, cls) => {
+      if (cls === "tok-monospace") return
+      const start = from - this.offset, end = to - this.offset
+      if (start > pos) code.append(this.code.slice(pos, start))
+      const span = doc.createElement("span")
+      span.className = cls
+      span.textContent = this.code.slice(start, end)
+      code.append(span)
+      pos = end
+    }, this.offset, this.offset + this.code.length)
+    if (this.code) code.append(this.code.slice(pos) + "\n")
+    pre.append(code, copyButton(doc, "", () => this.code))
+    return pre
+  }
+}
+
+const nestedCode = staticBlock.of((node, text) => {
+  if (node.name === "CodeBlock") {
+    const raw = text.sliceString(text.lineAt(node.from).from, node.to)
+    return new StaticCode(raw.replace(/^(?: {4}|\t)/gm, ""), 0)
+  }
+  if (node.name !== "FencedCode") return
+  const from = Math.min(node.to, text.lineAt(node.from).to + 1)
+  const close = node.getChildren("CodeMark")[1]
+  const to = close ? Math.max(from, text.lineAt(close.from).from - 1) : node.to
+  return new StaticCode(text.sliceString(from, to), from - node.from, node.toTree())
+})
 
 /** Inject the optional parser via core({codeLanguages}). */
 export const codeBlocks: CoreFeature = {
   source: true,
   reveal: "never",
-  theme: EditorView.baseTheme({
+  theme: [nestedCode, EditorView.baseTheme({
     ".cm-line.cm-lp-code-line": {
       direction: "ltr",
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em",
@@ -76,6 +118,14 @@ export const codeBlocks: CoreFeature = {
       borderRadius: "2px", border: "1.5px solid", boxShadow: "-3px -3px 0 -1px var(--cm-lp-code-bg), -3px -3px",
     },
     ".cm-lp-language button:is(:hover,:focus-visible)": { backgroundColor: "light-dark(#0001,#fff1)" },
+    ".cm-lp-callout-block pre.cm-lp-code-line": {
+      padding: ".75em 1em", margin: "0", whiteSpace: "pre", overflowX: "auto", borderRadius: "4px",
+      textAlign: "start", font: "inherit", direction: "ltr", "--cm-lp-code-bg": "light-dark(#fafafa,#232323)",
+      backgroundColor: "var(--cm-lp-code-bg)",
+    },
+    ".cm-lp-callout-block pre.cm-lp-code-line:has(> code:empty)": { minHeight: "2.375em", boxSizing: "border-box" },
+    ".cm-lp-callout-block code": { font: ".875em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace" },
+    ".cm-lp-callout-block pre:not(:hover,:focus-within) button": { opacity: "0" },
     ".cm-lp-fence": { color: "inherit" },
     ".cm-lp-code-line .tok-keyword": { color: "light-dark(#d53984,#fa99cd)" },
     ".cm-lp-code-line .tok-number": { color: "light-dark(#7852ee,#a882ff)" },
@@ -84,7 +134,7 @@ export const codeBlocks: CoreFeature = {
     ".cm-lp-code-line .tok-operator": { color: "light-dark(#e93147,#fb464c)" },
     ".cm-lp-code-line .tok-variableName:not(.tok-definition)": { color: "light-dark(#00bfbc,#53dfdd)" },
     ".cm-lp-code-line .tok-propertyName": { color: "light-dark(#e0ac00,#e0de71)" },
-  }),
+  })],
   decorateLine(line, tree, ranges, _active, state) {
     const start = line.from + /^[ \t]*/.exec(line.text)![0].length
     for (let n: SyntaxNode | null = tree.resolve(start, 1); n; n = n.parent) {
