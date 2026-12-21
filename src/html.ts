@@ -1,6 +1,6 @@
 import { syntaxTree } from "@codemirror/language"
 import { NodeProp, NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
-import { htmlPaste, pasteSupport } from "./paste.js"
+import { hasMarkdownSource, htmlPaste, pasteSupport } from "./paste.js"
 import { literalRanges, previewMode, previewRanges } from "./index.js"
 import { Prec, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
@@ -161,6 +161,7 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     value.decorations.update({ filter: (_from, _to, mark) => !mark.spec.transparentHTML })), Prec.high(htmlSyntax), htmlTheme]
   return [blocks, staticHTML, extension, inlineHTML.of({
     extension,
+    block: (view, raw) => block(raw, true) ? clean(view.dom.ownerDocument, raw, view) ?? undefined : undefined,
     tags(tree, text) {
       const tags = new Map<number, string>()
       const nodes: SyntaxNode[] = []
@@ -242,7 +243,7 @@ export function richPaste() {
     dragstart(_event, view) { dragging.add(view) },
     dragend(_event, view) { dragging.delete(view) },
     drop(event, view) {
-      if (event.shiftKey || dragging.has(view)) return false
+      if (event.shiftKey || dragging.has(view) || event.dataTransfer && hasMarkdownSource(event.dataTransfer)) return false
       const text = convert(view, event.dataTransfer)
       if (!text) return false
       const from = view.posAtCoords({ x: event.clientX, y: event.clientY }, false)

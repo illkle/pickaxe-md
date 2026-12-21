@@ -40,7 +40,7 @@ for (const feature of [null, ...modules, "core"]) {
   })
 }
 
-for (const name of ["folding", "code", "picker", "internal", "callouts", "footnotes", "images", "html", "tables", "context-menu"]) {
+for (const name of ["folding", "code", "picker", "internal", "callouts", "footnotes", "images", "html", "tables", "context-menu", "clipboard"]) {
   test("optional import isolation for " + name, async () => {
     const result = await build({
       stdin: { contents: "export * from 'pickaxe-md/" + name + "'", resolveDir: process.cwd() },
@@ -77,8 +77,13 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (name === "context-menu") {
       for (const helper of ["paragraph", "list-editing", "indent"]) allowed.add("dist/" + helper + ".js")
     }
+    if (name === "clipboard") {
+      for (const helper of ["colors", "html-tags", "inline-editor", "inline-note", "inline-runs", "inline-tokens",
+        "markers", "paste", "rendered-inline", "rendered-text", "setext", "static-block", "syntax"])
+        allowed.add("dist/" + helper + ".js")
+    }
     if (name === "tables") {
-      for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid", "rendered-inline"])
+      for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid", "rendered-inline", "rendered-text"])
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "folding" || allowed.has("dist/markers.js")) allowed.add("dist/dom-selection.js")

@@ -21,6 +21,7 @@ export const inlineImage = Facet.define<InlineImage>()
  * Attributes are never passed to the static cell renderer. */
 export interface InlineHTML {
   tags(tree: Tree, text: string): Map<number, string>
+  block(view: EditorView, raw: string): DocumentFragment | undefined
   extension: Extension
 }
 export const inlineHTML = Facet.define<InlineHTML>()

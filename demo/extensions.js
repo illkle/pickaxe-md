@@ -1,5 +1,6 @@
 import { javascriptLanguage } from "@codemirror/lang-javascript"
 import { editorMenu } from "pickaxe-md/context-menu"
+import { richCopy } from "pickaxe-md/clipboard"
 import { core } from "pickaxe-md/core"
 import { folding } from "pickaxe-md/folding"
 import { codeBlocks } from "pickaxe-md/code"
@@ -19,6 +20,6 @@ export function extensions(options, host = {}) {
       features: [codeBlocks, highlightPicker, footnotes, tables, internalLinks(host), images(host.image ?? (() => undefined))],
     }),
     editorMenu({ insert: { footnote: insertFootnote, table: insertTable, callout: insertCallout } }),
-    folding, callouts, richPaste(), htmlBlocks(() => true),
+    folding, callouts, richCopy(), richPaste(), htmlBlocks(() => true),
   ]
 }

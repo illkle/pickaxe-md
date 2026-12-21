@@ -6,6 +6,9 @@ import type { SyntaxNode } from "@lezer/common"
 // container. A nested preview does not take over document editing.
 export const staticBlock = Facet.define<(node: SyntaxNode, text: Text, state: EditorState) => WidgetType | undefined>()
 
+// The portable representation is optional and independent of UI widgets.
+export const copyBlock = Facet.define<(name: string, raw: string, doc: Document) => Node | undefined>()
+
 export const containers = Facet.define<RangeSet<BlockWrapper>>()
 
 export function insideContainer(state: EditorState, node: SyntaxNode) {

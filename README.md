@@ -95,6 +95,7 @@ Pass preview rules to `core({ features })`. It installs their Lezer syntax exten
 ```ts
 import { core } from "pickaxe-md/core"
 import { callouts } from "pickaxe-md/callouts"
+import { richCopy } from "pickaxe-md/clipboard"
 import { folding } from "pickaxe-md/folding"
 import { footnotes } from "pickaxe-md/footnotes"
 import { highlightPicker } from "pickaxe-md/picker"
@@ -121,7 +122,7 @@ const links = internalLinks({
 
 export const extensions = [
   core({ features: [tables, footnotes, highlightPicker, links, images(path => assets.get(path))] }),
-  callouts, folding,
+  callouts, folding, richCopy(),
 ]
 ```
 
@@ -135,8 +136,11 @@ export const extensions = [
 | `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. Use `insertFootnote(view)` to add a numbered reference and append a definition. |
 | `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. Checkboxes update one symbol. Rendered bodies use the installed Markdown syntax and can show code with a copy button, static pipe tables with working links, local footnotes and approved HTML. With `editorMenu()`, right-click anywhere inside a callout to edit the outer block or change its type. **Other...** searches built-in names and accepts custom types. **None** removes the title line and one level of quoting in a single undoable edit. |
 | `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. Click once or move onto the image with an arrow to select it. Press Enter to edit the path, Tab for the label or Escape to finish. Use `+`, `-`, `0` or drag the corner to resize. Space opens the gallery. |
+| `clipboard` | Add `richCopy()` for Markdown and HTML alongside plain text on native copy and cut. It also works in active table cells and in Source. It uses the editor’s clipboard output filters. |
 | `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for approved HTML blocks and paired inline elements, including `<kbd>`, `<em>` and `<mark>`. The renderer strips scripts, event handlers and external resources. It keeps the initial state of `<details open>` and delegates HTTP(S), email and relative links in HTML widgets to the installed host callbacks. Click the summary to expand or collapse it. Click the block body or its edit button to select the HTML source. Move the caret into an inline element to reveal it. |
 | `tables` | Add `tables` to `features` and run `insertTable(view)` to insert a grid. Click to place the caret. Tab and Shift-Tab select adjacent cells, Enter selects the cell below, and Shift-Enter inserts a break stored as `<br>`. Arrow keys cross cell boundaries. Escape keeps focus in the cell. Select a cell and use the table menu to change alignment, add, move, remove or sort rows and columns. Choose Edit Markdown to reveal the source. |
+
+For a round trip, use `text/plain` or `text/markdown`. Both contain the original selection after any host output filters. `richCopy()` builds `text/html` separately for pasting into rich text editors. It includes headings, paragraphs, formatting, lists, callouts, code, safe links, notes and tables. It copies image labels without loading resources. Raw HTML is escaped unless the host enables and approves it with `htmlBlocks(allow)`. Native copy with an empty selection copies the line. The context menu’s text commands operate on selected text only. Pasting back into the editor recognizes Markdown copied from pickaxe-md or Obsidian, even when the browser drops the Markdown MIME type.
 
 Folding preserves the original selection, even when both ends are hidden. Left and Right cross the ellipsis in one step. Heading sections include blank lines before the next heading. Indented sections end at the last nonblank child line and can include lists, footnotes, ordinary text or code.
 

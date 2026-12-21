@@ -1,4 +1,5 @@
-import { numberCellNotes, paint } from "./table-cell.js"
+import { numberCellNotes, portableText } from "./rendered-text.js"
+import { paint } from "./table-cell.js"
 import { escapeCell, tableModel, type TableData } from "./table-model.js"
 
 export function markdown(data: TableData, sourceWidths?: readonly number[]) {
@@ -23,6 +24,10 @@ export function copyCells(clipboard: DataTransfer, data: TableData, doc: Documen
   clipboard.setData("text/plain", text)
   clipboard.setData("text/markdown", text)
   clipboard.setData("obsidian/table", JSON.stringify(data))
+  clipboard.setData("text/html", tableHTML(data, doc).outerHTML)
+}
+
+export function tableHTML(data: TableData, doc: Document) {
   const table = doc.createElement("table")
   const head = table.createTHead(), body = table.createTBody()
   let note = 0
@@ -35,26 +40,13 @@ export function copyCells(clipboard: DataTransfer, data: TableData, doc: Documen
       paint(el, value)
       if (value.includes("^[")) note = numberCellNotes(el, note)
       el.replaceChildren(...Array.from(el.firstElementChild!.childNodes))
-      for (const elem of Array.from(el.querySelectorAll("*"))) {
-        const external = elem.getAttribute("data-lp-url")
-        const path = elem.getAttribute("data-lp-target")?.trim()
-        for (const attribute of Array.from(elem.attributes)) elem.removeAttribute(attribute.name)
-        // The inline renderer validated external web and mail links. A
-        // wiki path can be arbitrary text, so only export relative hrefs.
-        const href = external ?? (path && !/^(?:[\w+.-]+:|[/\\])|[\x00-\x1f]/.test(path) ? path : null)
-        if (href && elem.localName === "u") {
-          const link = doc.createElement("a")
-          link.setAttribute("href", href)
-          link.append(...Array.from(elem.childNodes))
-          elem.replaceWith(link)
-        }
-      }
+      portableText(el)
       const align = data.alignment[col]
       if (align) el.setAttribute("align", align)
       tr.append(el)
     })
   })
-  clipboard.setData("text/html", table.outerHTML)
+  return table
 }
 
 function validate(data: TableData): boolean {

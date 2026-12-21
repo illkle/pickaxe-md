@@ -2,7 +2,8 @@ import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/vi
 import { Annotation, EditorState, findClusterBreak, Prec, StateEffect, StateField, Text, Transaction, type Extension } from "@codemirror/state"
 import { NodeWeakMap } from "@lezer/common"
 import { visualEdge } from "./direction.js"
-import { staticBlock } from "./static-block.js"
+import { tableHTML } from "./table-clipboard.js"
+import { copyBlock, staticBlock } from "./static-block.js"
 import { tableSyntax } from "./table-syntax.js"
 import type { CoreFeature } from "./core.js"
 import { previewBlocks } from "./preview-blocks.js"
@@ -365,7 +366,14 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const changes = Array.from(positions, from => ({ from, insert: "\n" }))
     return [tr, { changes, sequential: true, annotations: restoredBoundary.of(true) }]
   })
-  return { syntax: tableSyntax, source: true, theme: [sourceTable, staticTables, display, separate, follow(display), boundaries(display), navigation, theme, cellTheme, menuTheme,
+  const copy = copyBlock.of((name, raw, doc) => {
+    if (name !== "Table") return
+    const model = tableModel(raw)
+    if (model.rows.length * model.width > 100_000) return
+    const rows = model.read({ top: 0, bottom: model.rows.length - 1, left: 0, right: model.width - 1 })
+    return tableHTML(rows, doc)
+  })
+  return { syntax: tableSyntax, source: true, theme: [sourceTable, staticTables, copy, display, separate, follow(display), boundaries(display), navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
     decorate(node, state, ranges) {
       if (previewMode(state) !== "source") return

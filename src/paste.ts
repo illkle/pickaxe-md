@@ -1,6 +1,15 @@
 import { EditorSelection, Facet, Prec } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 
+// A browser may keep the plain and HTML formats but discard custom
+// Markdown MIME data. The marker lets a second editor recover the source
+// verbatim, including unknown markup and line-wise or multi-cursor copies.
+export const markdownMarker = "<!-- pickaxe-md markdown -->"
+export function hasMarkdownSource(data: DataTransfer) {
+  const html = data.getData("text/html")
+  return !!data.getData("text/plain") && (html.includes(markdownMarker) || html.includes("<!-- obsidian -->"))
+}
+
 export const htmlPaste = Facet.define<(view: EditorView, data: DataTransfer) => string | undefined>()
 export const listPaste = Facet.define<(view: EditorView, text: string) => boolean>()
 
@@ -56,8 +65,9 @@ export function pasteData(view: EditorView, data: DataTransfer) {
   if (data.files.length || view.composing || view.state.readOnly) return false
   const text = data.getData("text/plain")
   const list = view.state.facet(listPaste).at(0)
-  const markdown = data.getData("text/markdown") || view.state.facet(htmlPaste).at(0)?.(view, data)
-  if (!markdown && linkSelection(view, text)) return true
+  const markdown = hasMarkdownSource(data) ? undefined
+    : data.getData("text/markdown") || view.state.facet(htmlPaste).at(0)?.(view, data)
+  if (linkSelection(view, markdown || text)) return true
   if (list?.(view, markdown || text)) return true
   if (!markdown) return false
   view.dispatch(view.state.replaceSelection(markdown), { userEvent: "input.paste", scrollIntoView: true })
