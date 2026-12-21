@@ -238,7 +238,8 @@ function indent(out: boolean): Command {
       const set = state.changes(changes)
       return { changes: set, range: EditorSelection.range(set.mapPos(range.anchor, 1), set.mapPos(range.head, 1)) }
     })
-    if (!spec.changes.empty) view.dispatch(spec, { userEvent: out ? "delete.dedent" : "input.indent", scrollIntoView: true })
+    // Even a no-op dedent exposes a caret inside a collapsed section.
+    if (!spec.changes.empty || folds.size) view.dispatch(spec, { userEvent: out ? "delete.dedent" : "input.indent", scrollIntoView: true })
     return true
   }
 }

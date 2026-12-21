@@ -262,18 +262,21 @@ const baseFolding = [
     return button
   } }),
   Prec.high(foldService.of((state, from) => sectionAt(state, from) ?? null)),
-  EditorState.transactionExtender.of(tr => {
-    if (!tr.docChanged || !foldedRanges(tr.startState).size) return null
+  // A normal edit can touch a fold even when the final selection lands
+  // outside it. Use a filter so history and unfiltered host transactions
+  // can restore an edited title without unfolding its mapped section.
+  EditorState.transactionFilter.of(tr => {
+    if (!tr.docChanged || !foldedRanges(tr.startState).size) return tr
     const effects: StateEffect<unknown>[] = []
-    // Insertions before a fold move its start, including when Enter splits
-    // the title. Edits starting *in* the mapped range expose its contents.
     const mapped = foldedRanges(tr.startState).map(tr.changes)
-    tr.changes.iterChangedRanges((_from, _to, start) => {
-      mapped.between(start, start, (from, to) => {
-        effects.push(unfoldEffect.of({ from, to }))
+    tr.changes.iterChangedRanges((before, _end, start) => {
+      // Earlier changes in a multi-range edit can move this boundary.
+      // Compare both positions against the resulting fold.
+      mapped.between(Math.min(before, start), start, (from, to) => {
+        if (to >= before) effects.push(unfoldEffect.of({ from, to }))
       })
     })
-    return { effects }
+    return effects.length ? [tr, { effects, sequential: true }] : tr
   }),
   ViewPlugin.define(view => ({
     decorations: arrows(view),

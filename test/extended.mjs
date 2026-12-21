@@ -746,6 +746,42 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("editing a folded title and undo keep that section closed and reveal hidden ancestors", async () => {
+    const doc = "Before\n\n# Top\n\nFirst\n\n## Sub\n\nBody\n\n# Next\n\nLast"
+    const offsets = () => page.evaluate(() => folded().map(([from]) => from))
+    for (const [pos, press, width] of [[10,"ControlOrMeta+b",4],[13,"x",1],[13,"Enter",1],[28,"Enter",1]]) {
+      await mount(doc)
+      await cursor(pos)
+      await run("foldAll")
+      const original = await offsets()
+      assert.deepEqual(original,[13,28,42])
+      await key.press(press)
+      // Editing the nested heading reveals its parent, even after undo.
+      const retained = pos === 28 ? [28,42] : original
+      const next = retained.map(from => from >= pos ? from + width : from)
+      assert.deepEqual(await offsets(),next)
+      assert.ok(await run("undo"))
+      assert.deepEqual(await offsets(),retained)
+      assert.equal(await read(),doc)
+      assert.ok(await run("redo"))
+      assert.deepEqual(await offsets(),next)
+    }
+    await mount(doc)
+    await cursor(16)
+    await run("foldAll")
+    await key.press("Shift+Tab")
+    assert.deepEqual(await offsets(),[28,42])
+    assert.equal(await read(),doc)
+    await page.evaluate(() => selectRanges([10,36]))
+    await run("foldAll")
+    await key.press("ControlOrMeta+/")
+    assert.deepEqual(await offsets(),[46])
+    assert.equal(await read(),doc.slice(0,10) + "%%" + doc.slice(10,36) + "%%" + doc.slice(36))
+    assert.ok(await run("undo"))
+    assert.equal(await read(),doc)
+    assert.deepEqual(await offsets(),[42])
+  })
+
   await t.test("edits around a fold never silently delete hidden text", async () => {
     const doc = "Start\n\n# Parent\nbody\n\n## Child\ntext\n\n# Next\nend"
     const arrow = get(".cm-lp-fold").first()
