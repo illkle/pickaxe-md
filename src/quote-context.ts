@@ -12,6 +12,9 @@ interface QuoteLine {
 
 const none: QuoteLine = { start: -1, depth: 0, next: 0 }
 const contexts = new WeakMap<Tree, Map<number, QuoteLine>>()
+const fence = /^ {0,3}(?:`{3,}|~{3,})/
+const itemOrHeading = /^ {0,3}(?:(?:[-+*]|\d+[.)])[ \t]|#{1,6}(?:[ \t]|$))/
+const rule = /^ {0,3}([-*])(?:[ \t]*\1){2,}[ \t]*$/
 
 function advance(doc: Text, tree: Tree, row: Line, previous: QuoteLine): QuoteLine {
   const { text } = row
@@ -43,11 +46,38 @@ function advance(doc: Text, tree: Tree, row: Line, previous: QuoteLine): QuoteLi
   }
   // An unindented heading or item interrupts lazy prose. When its
   // marker is indented, the previous rail survives on the first line.
-  if (/^ {0,3}(?:`{3,}|~{3,})/.test(text)) return none
-  if (/^ {0,3}(?:(?:[-+*]|\d+[.)])[ \t]|#{1,6}(?:[ \t]|$))/.test(text) &&
-      !/^ {0,3}([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(text))
+  if (fence.test(text)) return none
+  if (itemOrHeading.test(text) && !rule.test(text))
     return text.startsWith(" ") ? { start: previous.start, depth: previous.next, next: 0 } : none
   return previous.depth === previous.next ? previous : { ...previous, depth: previous.next }
+}
+
+// Skip ordinary prose when the viewport starts far below the
+// preceding quote. HTML can suppress the rail on one such line, but
+// only a blank line or a structural prefix can change the next depth.
+// Immutable Text subtrees keep this index valid across nearby edits.
+const latest = new WeakMap<Text, number>()
+function previousBoundary(doc: Text, through: number): number {
+  const cached = latest.get(doc)
+  if (cached != null && cached <= through) return cached
+  let found = 0
+  if (doc.children) {
+    let end = doc.lines
+    for (let i = doc.children.length - 1; i >= 0; i--) {
+      const child = doc.children[i]
+      end -= child.lines
+      if (end >= through) continue
+      const at = previousBoundary(child, Math.min(through - end, child.lines))
+      if (at) { found = end + at; break }
+    }
+  } else {
+    for (let i = through; i; i--) {
+      const raw = doc.line(i).text
+      if (!raw.trim() || /^[ \t]*>/.test(raw) || fence.test(raw) || itemOrHeading.test(raw)) { found = i; break }
+    }
+  }
+  if (through === doc.lines) latest.set(doc, found)
+  return found
 }
 
 // Cache neighboring lines for a single parse. A quote may continue
@@ -57,12 +87,35 @@ export function quoteLine(doc: Text, tree: Tree, line: Line): QuoteLine {
   if (!index) contexts.set(tree, index = new Map())
   const known = index.get(line.number)
   if (known) return known
-  let first = line.number
-  while (first > 1 && !index.has(first - 1) && doc.line(first - 1).text.trim()) first--
-  let current = index.get(first - 1) ?? none
-  for (let i = first; i <= line.number; i++) {
-    current = advance(doc, tree, i === line.number ? line : doc.line(i), current)
-    index.set(i, current)
+  const before = index.get(line.number - 1)
+  if (before || line.number === 1) {
+    const value = advance(doc, tree, line, before ?? none)
+    index.set(line.number, value)
+    return value
+  }
+  const pending = [line]
+  let current = none, at = line.number
+  while (at > 1) {
+    at = previousBoundary(doc, at - 1)
+    if (!at) break
+    const cached = index.get(at)
+    if (cached) { current = cached; break }
+    const row = doc.line(at)
+    if (!row.text.trim()) break
+    // A real top-level heading or bullet cuts off all earlier quotes.
+    // The same punctuation inside an HTML element is literal.
+    if (!row.text.startsWith(" ") && itemOrHeading.test(row.text) && !rule.test(row.text)) {
+      const first = tree.resolve(row.from, 1)
+      if (first.name === "HeaderMark" || first.name === "ListMark") break
+    }
+    pending.push(row)
+  }
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const row = pending[i]
+    if (row.number > at + 1 && !current.next) current = none
+    current = advance(doc, tree, row, current)
+    at = row.number
+    index.set(at, current)
   }
   return current
 }
