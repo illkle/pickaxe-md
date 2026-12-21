@@ -4,6 +4,7 @@ import { ChangeSet, EditorSelection, type EditorState, type Line, type Selection
 import type { EditorView } from "@codemirror/view"
 import { highlightColor } from "./colors.js"
 import { literalInline } from "./inline-literals.js"
+import { formattingSpans } from "./inline-runs.js"
 import { selectionStyles } from "./format-state.js"
 
 export function lineContent(state: EditorState, line: Line, range: SelectionRange) {
@@ -59,8 +60,8 @@ export function clearFormatting(view: EditorView) {
         const space = /^[ \t]/.test(rest) ? 1 : 0
         const title = name === "QuoteMark" && /^\[![^\]]+\][-+]?[ \t]*/.exec(rest.slice(space))
         remove(from, to + space + (title ? title[0].length : 0))
-      } else if (name === "HighlightMark" || name === "OpenMark") {
-        const color = node.parent?.from === from && slice(from, to) === "==" ? highlightColor(slice(to, to + 2)) : null
+      } else if (name === "HighlightMark" || name === "OpenMark" || name === "ColorMark") {
+        const color = (name === "ColorMark" || node.parent?.from === from) && slice(from, to).startsWith("==") ? highlightColor(slice(to, to + 2)) : null
         remove(from, to + (color?.symbol?.length ?? 0))
       } else if (name === "EmphasisMark" && node.parent) {
         if (literalInline(node.parent)) return
@@ -71,7 +72,7 @@ export function clearFormatting(view: EditorView) {
             adjacent.parent && !literalInline(adjacent.parent))
           remove(Math.min(from, adjacent.from), Math.max(to, adjacent.to))
         else remove(from, to)
-      } else if (["LinkMark", "StrikethroughMark", "CodeMark", "TaskMarker"].includes(name)) {
+      } else if (["LinkMark", "StrikethroughMark", "CodeMark", "TaskMarker", "ItalicMark", "BoldMark", "BothMark", "StrikeMark"].includes(name)) {
         remove(from, to)
       }
     } })
@@ -90,14 +91,20 @@ export function clearFormatting(view: EditorView) {
 interface Pair { from: number, start: number, end: number, to: number }
 function pairs(state: EditorState, range: SelectionRange, comment: boolean) {
   const result: Pair[] = []
-  syntaxTree(state).iterate({ from: Math.max(0, range.from - 1), to: range.to + 1, enter({ name, from, to }) {
-    if (comment ? name !== "BlockComment" && name !== "InlineComment" : name !== "Highlight") return
-    if (from > range.to || to < range.from) return
-    if (!comment && state.doc.lineAt(from).to < to) return
-    const color = comment ? null : highlightColor(state.doc.sliceString(from + 2, from + 4))
-    const closed = !comment || to - from >= 4 && state.doc.sliceString(to - 2, to) === "%%"
-    const start = from + 2 + (color?.symbol.length ?? 0), end = closed ? to - 2 : to
+  function add(from: number, start: number, end: number, to: number) {
+    if (from > range.to || to < range.from || !comment && state.doc.lineAt(from).to < to) return
+    // A command removes one pair even when the preview conceals a
+    // longer run. Extra equals signs are part of the selected text.
+    if (!comment) start += highlightColor(state.sliceDoc(start, start + 2)).symbol.length
     if (start < end || comment && start === end) result.push({ from, start, end, to })
+  }
+  syntaxTree(state).iterate({ from: Math.max(0, range.from - 1), to: range.to + 1, enter({ name, from, to, node }) {
+    if (comment && (name === "BlockComment" || name === "InlineComment")) {
+      const closed = to - from >= 4 && state.sliceDoc(to - 2, to) === "%%"
+      add(from, from + 2, closed ? to - 2 : to, to)
+    } else if (!comment && name === "Highlight") add(from, from + 2, to - 2, to)
+    else if (!comment && name === "FormattingRun") for (const p of formattingSpans(node))
+      if (p.kind === "highlight" && !p.open) add(p.from, p.from + 2, p.to - 2, p.to)
   } })
   return result
 }
@@ -157,6 +164,10 @@ function highlightTarget(state: EditorState, range: SelectionRange, found: Pair[
     if (found.length) return [found[0]]
     const side = range.head === first.to || range.head > first.from && state.doc.sliceString(range.head - 1, range.head) === "=" ? -1 : 1
     for (let node: SyntaxNode | null = syntaxTree(state).resolve(range.head, side); node; node = node.parent) {
+      if (node.name === "FormattingRun") {
+        const part = formattingSpans(node).find(p => p.kind === "highlight" && p.from <= range.head && range.head <= p.to)
+        if (part && part.from >= first.from) return [{ from: part.from, to: Math.min(part.to, first.to) }]
+      }
       if (node.name !== "OpenHighlight" && node.name !== "Highlight") continue
       if (node.from < first.from) {
         if (range.head > node.to - 2) return [{ from: node.to - 2, to: node.to - 2 }]

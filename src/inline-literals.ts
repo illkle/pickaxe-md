@@ -21,7 +21,7 @@ export function literalInline(node: SyntaxNode) {
   const style = emphasis(node)
   if (!style) return false
   for (let parent = node.parent; parent; parent = parent.parent) {
-    if (parent.name === "OpenBoth" || emphasis(parent) === style) return true
+    if (emphasis(parent) === style) return true
   }
   return false
 }

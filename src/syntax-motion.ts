@@ -10,7 +10,7 @@ import { literalInline } from "./inline-literals.js"
 // Project the styled spans onto ordered token edges once per syntax tree.
 type Token = { from: number, to: number }
 const tokens = new WeakMap<Tree, Token[]>()
-const span = /^(?:Emphasis|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId|HorizontalRule)$/
+const span = /^(?:Emphasis|FormattingRun|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId|HorizontalRule)$/
 
 function stops(state: EditorState) {
   const tree = syntaxTree(state)
@@ -65,8 +65,8 @@ function stops(state: EditorState) {
       if (emphasisEnd === from && text(from - 1, from) === text(from, from + 1)) merged.add(from)
       emphasisEnd = to
       add(from, to)
-    } else if (name === "HighlightMark") {
-      const color = from === n.node.parent?.from ? highlightColor(text(to, to + 2)).symbol : ""
+    } else if (name === "HighlightMark" || name === "ColorMark") {
+      const color = name === "ColorMark" || from === n.node.parent?.from ? highlightColor(text(to, to + 2)).symbol : ""
       add(from, to + color.length)
     } else if (name === "URL" || name === "LinkTitle") {
       const parent = n.node.parent?.name

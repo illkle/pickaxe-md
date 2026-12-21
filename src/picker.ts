@@ -48,8 +48,9 @@ export const highlightPicker: CoreFeature = {
       boxSizing: "border-box", boxShadow: "inset 0 0 0 1px #8883", backgroundClip: "padding-box" },
   })],
   decorate(node, state, ranges) {
-    if (node.name !== "Highlight" && node.name !== "OpenHighlight" || state.readOnly || !touchesInline(node, state)) return
-    const from = node.from + 2
+    const nested = node.name === "ColorMark"
+    if (!nested && node.name !== "Highlight" && node.name !== "OpenHighlight" || state.readOnly || !touchesInline(node, state)) return
+    const from = nested ? node.to : node.node.firstChild!.to
     const text = state.doc.sliceString(from, from + 2)
     // Uncolored delimiters remain text. A floating button there would
     // intercept a double-click on the opening equals signs.

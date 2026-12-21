@@ -3,6 +3,7 @@ import { EditorSelection, type ChangeSet, type EditorState, type SelectionRange,
 import type { EditorView } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { selectionStyles } from "./format-state.js"
+import { formattingSpans } from "./inline-runs.js"
 import { literalInline } from "./inline-literals.js"
 import { clearFormatting, lineContent, toggleComments, toggleHighlights } from "./format-ranges.js"
 import { highlightColor, palette } from "./colors.js"
@@ -85,8 +86,14 @@ interface Span { from: number, start: number, end: number, to: number, width: nu
 function spans(state: EditorState, from: number, to: number, mark: string) {
   const found: Span[] = []
   syntaxTree(state).iterate({ from: Math.max(0, from - 1), to: to + 1, enter(node) {
+    if (node.name === "FormattingRun") {
+      for (const part of formattingSpans(node.node)) {
+        if (marker(part.kind) === mark && part.from <= to && part.to >= from) found.push({ ...part, width: mark.length })
+      }
+      return
+    }
     const open = node.name.startsWith("Open")
-    const delim = open ? ({ OpenItalic: "*", OpenStrong: "**", OpenBoth: mark === "*" ? "*" : "**", OpenStrike: "~~",
+    const delim = open ? ({ OpenItalic: "*", OpenStrong: "**", OpenStrike: "~~",
       OpenHighlight: "==", OpenCode: "`" } as Record<string, string>)[node.name] : marks[node.name]
     if (!delim || (mark && delim !== mark) || literalInline(node.node)) return
     const width = delim.length
@@ -96,7 +103,7 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
       const parent = node.node.parent, inner = node.node.getChild("StrongEmphasis")
       if (parent?.name === "Emphasis" && a === parent.from + 1 && b === parent.to - 1) {
         a--; b++; size = 3
-      } else if (node.name === "Emphasis" && inner?.from === a + 1 && inner.to === b - 1 || node.name === "OpenBoth") {
+      } else if (node.name === "Emphasis" && inner?.from === a + 1 && inner.to === b - 1) {
         size = 3
       }
     }

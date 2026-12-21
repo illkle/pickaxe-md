@@ -23,7 +23,7 @@ export const measuringInline = StateField.define<boolean>({
 
 // A continuous run of formatted tokens reveals together. Whitespace,
 // unformatted text and embedded blocks separate independent runs.
-const span = /^(StrongEmphasis|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenBoth|OpenHighlight|OpenStrike|Link|WikiLink|InlineNote|NoteRef|URL|Autolink)$/
+const span = /^(StrongEmphasis|FormattingRun|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenHighlight|OpenStrike|Link|WikiLink|InlineNote|NoteRef|URL|Autolink)$/
 const neighbors = new WeakMap<Tree, Map<number, { from: number, to: number }>>()
 function inlineRun(state: EditorState, node: SyntaxNode) {
   const tree = syntaxTree(state)

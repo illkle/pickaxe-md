@@ -4,12 +4,13 @@ import type { DecorationSet } from "@codemirror/view"
 import { literalRanges } from "./index.js"
 import type { Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
+import { formattingSpans } from "./inline-runs.js"
 import { literalInline } from "./inline-literals.js"
 
 const styles: Record<string, string> = {
   StrongEmphasis: "bold", OpenStrong: "bold", Emphasis: "italic", OpenItalic: "italic",
   Strikethrough: "strikethrough", OpenStrike: "strikethrough", InlineCode: "code", OpenCode: "code",
-  InlineComment: "comment", BlockComment: "comment", OpenBoth: "bold", Highlight: "highlight", OpenHighlight: "highlight",
+  InlineComment: "comment", BlockComment: "comment", Highlight: "highlight", OpenHighlight: "highlight",
 }
 
 export function selectionStyles(state: EditorState, range = state.selection.main) {
@@ -50,6 +51,19 @@ export function formatState(tree: Tree, doc: Text, range: SelectionRange, litera
         else if (/\s#+\s*$/.test(row.text)) return false
       }
     }
+    if (name === "FormattingRun") {
+      for (const part of formattingSpans(node)) {
+        if (part.kind === "highlight") {
+          const prefix = highlightColor(doc.sliceString(part.start, part.start + 2))
+          part.start += prefix.symbol.length
+          if (range.head >= part.from && range.head <= part.to) color = prefix.label
+        }
+        span(part.from, part.start, "marker")
+        span(part.start, part.end, part.kind)
+        span(part.end, part.to, "marker")
+      }
+      return
+    }
     const style = styles[name]
     if (!style || literalInline(node)) return
     const comment = style === "comment"
@@ -64,7 +78,6 @@ export function formatState(tree: Tree, doc: Text, range: SelectionRange, litera
     span(from, start, "marker")
     span(start, end, style)
     span(end, to, "marker")
-    if (name === "OpenBoth") span(start, end, "italic")
   } })
   edges.sort((a,b) => a.at - b.at)
   const active = new Map<string, number>()

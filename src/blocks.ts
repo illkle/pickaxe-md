@@ -2,7 +2,7 @@ import type { SyntaxNode } from "@lezer/common"
 import { syntaxTree } from "@codemirror/language"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { previewSelection, type PreviewFeature } from "./index.js"
-import { renderedLine } from "./markers.js"
+import { renderedLine, touchesInline } from "./markers.js"
 
 function insideList(node: SyntaxNode) {
   for (let n = node.parent; n; n = n.parent) {
@@ -27,12 +27,21 @@ const quote = Decoration.mark({ class: "cm-lp-quote" })
 // Keep the marker's native advance so a click or an arrow can land on either
 // side of '>' even while it is transparent.
 const marker = Decoration.mark({ class: "cm-lp-quote-hidden" })
+const hidden = Decoration.replace({})
 const comment = Decoration.mark({ class: "cm-lp-comment" })
 
 export const inlineComments: PreviewFeature = {
   reveal: "never",
-  decorate(node, _state, ranges) {
-    if (node.name === "InlineComment") ranges.push(comment.range(node.from, node.to))
+  decorate(node, state, ranges) {
+    if (node.name !== "InlineComment") return
+    const { from, to } = node, parent = node.node.parent
+    ranges.push(comment.range(from, to))
+    // Comment punctuation is normally visible. Within a styled run
+    // it follows the surrounding style's disclosure on each line.
+    if (!parent || !/^(?:FormattingRun|Emphasis|StrongEmphasis|Highlight|Strikethrough|Open(?:Strong|Italic|Strike|Highlight))$/.test(parent.name)) return
+    if (!touchesInline(parent, state, from)) ranges.push(hidden.range(from, from + 2))
+    if (from + 4 <= to && state.sliceDoc(to - 2, to) === "%%" && !touchesInline(parent, state, to - 2))
+      ranges.push(hidden.range(to - 2, to))
   },
 }
 
@@ -84,7 +93,7 @@ export const blocks: PreviewFeature = {
   decorate(node, state, ranges) {
     const { name, from, to } = node
     if (name === "InlineComment") {
-      ranges.push(comment.range(from, to))
+      inlineComments.decorate(node, state, ranges)
     } else if (name === "BlockComment") {
       const start = state.doc.lineAt(from), end = state.doc.lineAt(to)
       if (from > start.from) ranges.push(comment.range(from, Math.min(to, start.to)))

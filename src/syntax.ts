@@ -1,4 +1,5 @@
 import { Autolink, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { formattingRuns } from "./inline-runs.js"
 
 const highlight = { resolve: "Highlight", mark: "HighlightMark" }
 const definition = /^\[(?![\[\^])([^\]\n]+)\]:/
@@ -18,7 +19,7 @@ const tag = /#[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\
 
 const syntax: MarkdownConfig = {
   defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment", "OpenCode",
-    "OpenStrong", "OpenItalic", "OpenBoth", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun",
+    "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun",
     { name: "BlockComment", block: true }],
   parseInline: [{
     // Code spans end at the line break even if another line has a matching
@@ -37,87 +38,6 @@ const syntax: MarkdownConfig = {
         if (cursor - start === end - pos) return -1
       }
       return cx.addElement(cx.elt("OpenCode", pos, to, [cx.elt("OpenMark", pos, end)]))
-    },
-  }, {
-    // A provisional span never consumes a possible matching delimiter.
-    // Leave complete pairs, links and ambiguous runs to Lezer.
-    name: "OpenFormatting", before: "Emphasis",
-    parse(cx, ch, pos) {
-      if (ch !== 42 && ch !== 95 && ch !== 61 && ch !== 126 || cx.hasOpenLink) return -1
-      const start = pos - cx.offset, text = cx.text, char = text[start]
-      if (text[start - 1] === char) return -1
-      let end = start + 1
-      while (text[end] === char) end++
-      const size = end - start
-      const emph = char === "*" || char === "_"
-      // In Live Preview a run of three or more equals signs or tildes
-      // forms one boundary. Keep an isolated run literal while typing.
-      if (!emph && size >= 2) {
-        const pair = char + char
-        const close = text.indexOf(pair, end)
-        const canOpen = end < text.length && !/\s/.test(text[end])
-        if (!canOpen && size > 2 && !text.slice(0, start).includes(pair))
-          return cx.addElement(cx.elt("LiteralRun", pos, cx.offset + end))
-        if (canOpen && close > end && (size > 2 || text[close + 2] === char || /\s/.test(text[close - 1])) &&
-            !/[`\\]/.test(text.slice(end, close))) {
-          let finish = close + 2
-          while (text[finish] === char) finish++
-          const type = char === "=" ? "Highlight" : "Strikethrough"
-          return cx.addElement(cx.elt(type, pos, cx.offset + finish, [
-            cx.elt(type + "Mark", pos, cx.offset + end),
-            ...cx.parser.parseInline(text.slice(end, close), cx.offset + end),
-            cx.elt(type + "Mark", cx.offset + close, cx.offset + finish),
-          ]))
-        }
-        if (size > 2 && canOpen && close < 0 && !text.slice(0, start).includes(pair))
-          return cx.addElement(cx.elt(char === "=" ? "OpenHighlight" : "OpenStrike", pos, cx.end,
-            [cx.elt("OpenMark", pos, cx.offset + end), ...cx.parser.parseInline(text.slice(end), cx.offset + end)]))
-      }
-      if (size > 3 || end === text.length || /\s/.test(text[end])) return -1
-      if (!emph && size !== 2 || char === "_" && start && /[\p{L}\p{N}]/u.test(text[start - 1])) return -1
-      const mark = text.slice(start, end)
-      let next = text.indexOf(mark, end)
-      while (next >= 0 && text[next - 1] === "\\") {
-        let left = next - 1
-        while (text[left - 1] === "\\") left--
-        if ((next - left) % 2 === 0) break
-        next = text.indexOf(mark, next + 1)
-      }
-      if (char === "_" && next >= 0 && /[\p{L}\p{N}]/u.test(text[next + size] ?? "")) next = -1
-      if (next >= 0) {
-        if (text.slice(next + size).trim() || !/\s/.test(text[next - 1])) return -1
-        if (!emph) {
-          const type = char === "=" ? "Highlight" : "Strikethrough"
-          const last = cx.end - size
-          return cx.addElement(cx.elt(type, pos, cx.end, [
-            cx.elt(type + "Mark", pos, pos + size),
-            ...cx.parser.parseInline(text.slice(end, next), pos + size),
-            cx.elt(type + "Mark", last, cx.end),
-          ]))
-        }
-      }
-      if (start && !/\s/.test(text[start - 1])) {
-        const earlier = text.lastIndexOf(mark, start - 1)
-        if (earlier >= 0 && !/\s/.test(text[earlier + size])) return -1
-      }
-      const rest = text.slice(end)
-      if (size === 3 && next < 0) {
-        // "***a** b" leaves just the outer italic span open. As soon
-        // as a second closing run appears, Lezer can match both spans.
-        const close = text.indexOf(char, end)
-        if (close > end && !/[\s\\]/.test(text[close - 1])) {
-          const split = text[close + 1] === char ? 1 : 2
-          if (text.indexOf(char.repeat(split), close + 3 - split) >= 0) return -1
-          const nested = cx.parser.parseInline(text.slice(start + split), pos + split)
-          return cx.addElement(cx.elt(split === 1 ? "OpenItalic" : "OpenStrong", pos, cx.end,
-            [cx.elt("OpenMark", pos, pos + split), ...nested]))
-        }
-      }
-      if (rest.includes("</") || /[*_~=]/.test(text.slice(0, start)) && /[*_~=]/.test(rest)) return -1
-      const kind = !emph ? char === "=" ? "OpenHighlight" : "OpenStrike" :
-        size === 3 ? "OpenBoth" : size === 2 ? "OpenStrong" : "OpenItalic"
-      const content = cx.parser.parseInline(rest, pos + size)
-      return cx.addElement(cx.elt(kind, pos, cx.end, [cx.elt("OpenMark", pos, pos + size), ...content]))
     },
   }, {
     name: "Highlight",
@@ -252,4 +172,4 @@ const syntax: MarkdownConfig = {
   }],
 }
 
-export const coreSyntax: MarkdownExtension = [TaskList, Strikethrough, Autolink, syntax]
+export const coreSyntax: MarkdownExtension = [TaskList, Strikethrough, Autolink, syntax, formattingRuns]

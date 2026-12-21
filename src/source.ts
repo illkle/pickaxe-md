@@ -2,12 +2,13 @@ import { Decoration, EditorView } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { externalDestination, revealLink } from "./markers.js"
 import { highlightColor } from "./colors.js"
+import { formattingSpans } from "./inline-runs.js"
 import { literalInline } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
 
 const styles: Record<string, string> = {
   StrongEmphasis: "strong", OpenStrong: "strong", Emphasis: "em", OpenItalic: "em",
-  OpenBoth: "strong cm-lp-em", InlineCode: "code cm-lp-raw-code", OpenCode: "code cm-lp-raw-code",
+  InlineCode: "code cm-lp-raw-code", OpenCode: "code cm-lp-raw-code",
   Strikethrough: "strike", OpenStrike: "strike", Hashtag: "tag",
   InlineComment: "comment", BlockComment: "comment", QuoteMark: "mark", ListMark: "mark",
   Link: "raw-link", Image: "raw-link", Autolink: "raw-link", LinkMark: "mark",
@@ -51,6 +52,14 @@ export const sourceText: PreviewFeature = {
       }
       revealLink(node, ranges)
     }
+    if (name === "FormattingRun") {
+      for (const part of formattingSpans(node.node)) {
+        const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(part.start, part.start + 2)) : null
+        const cls = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }[part.kind]
+        ranges.push(Decoration.mark({ class: "cm-lp-" + cls, attributes: color ?
+          { style: "--cm-lp-color:" + color.background } : undefined }).range(part.from, part.to))
+      }
+    }
     const style = styles[name]
     if (style && !literalInline(node.node)) ranges.push(Decoration.mark({ class: "cm-lp-" + style }).range(from, to))
     if (name === "ListMark") {
@@ -61,7 +70,7 @@ export const sourceText: PreviewFeature = {
       ranges.push(Decoration.line({ attributes: { style: `--cm-lp-hang:calc(${prefix} + ${width})` } }).range(row.from))
     }
     if (name === "Highlight" || name === "OpenHighlight") {
-      const color = highlightColor(state.doc.sliceString(from + 2, from + 4))
+      const color = highlightColor(state.sliceDoc(node.node.firstChild!.to, node.node.firstChild!.to + 2))
       ranges.push(Decoration.mark({ class: "cm-lp-highlight",
         attributes: { style: "--cm-lp-color:" + color.background } }).range(from, to))
     }

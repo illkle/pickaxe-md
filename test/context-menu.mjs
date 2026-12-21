@@ -500,6 +500,13 @@ test("Document context menu in Chrome", async t => {
 
   await t.test("formatting boundaries, color changes and clearing only touched tokens", async () => {
     for (const [command, text, before, result, after] of [
+      ["italic", "*italic **bold***", [3], "italic **bold**", [2, 2]],
+      ["italic", "***a** then*", [9], "**a** then", [8, 8]],
+      ["clearFormatting", "==a **b== c**🔴", [0, 13], "a b c🔴", [0, 5]],
+      ["clearFormatting", "**==a==🔴**", [0, 11], "a🔴", [0, 3]],
+      ["highlight", "===xyz===", [4], "=xyz=", [2, 2]],
+      ["highlightGreen", "==a **b== c**", [3], "==🟢a **b== c**", [5, 5]],
+      ["highlightGreen", "==🟢**word**==🔴", [8], "**word**🔴", [4, 4]],
       ["highlightGreen", "abc", [0], "==🟢abc==", [0, 0]],
       ["highlightGreen", "==abc==", [3], "==🟢abc==", [5, 5]],
       ["highlightGreen", "==🟢abc==", [5], "abc", [1, 1]],

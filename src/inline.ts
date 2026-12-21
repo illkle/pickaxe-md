@@ -2,15 +2,17 @@ import { Decoration, EditorView } from "@codemirror/view"
 import { previewSelection, type PreviewFeature } from "./index.js"
 import { conceal, measuringInline, touchesInline } from "./markers.js"
 import { highlightColor } from "./colors.js"
+import { formattingSpans } from "./inline-runs.js"
 import { literalInline } from "./inline-literals.js"
 
 const hidden = Decoration.replace({ previewPrefix: true })
 const shown = Decoration.mark({ class: "cm-lp-mark cm-lp-inline-mark" })
 const escape = Decoration.mark({ class: "cm-lp-mark" })
+const runStyles = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }
 const styles = new Map([
   ["StrongEmphasis", "strong"], ["Emphasis", "em"], ["InlineCode", "code"],
   ["Strikethrough", "strike"], ["Highlight", "highlight"],
-  ["OpenItalic", "em"], ["OpenStrong", "strong"], ["OpenBoth", "em cm-lp-strong"],
+  ["OpenItalic", "em"], ["OpenStrong", "strong"],
   ["OpenHighlight", "highlight"], ["OpenStrike", "strike"], ["OpenCode", "code"],
 ])
 
@@ -34,6 +36,29 @@ export const inline: PreviewFeature = {
       const line = state.doc.lineAt(ref.from)
       const active = !state.field(measuringInline, false) && previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)
       ranges.push((active ? escape : hidden).range(ref.from, ref.from + 1))
+      return
+    }
+    if (ref.name === "FormattingRun") {
+      const spans = formattingSpans(ref.node)
+      for (const part of spans) {
+        const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(part.start, part.start + 2)) : null
+        const mark = Decoration.mark({
+          class: "cm-lp-" + runStyles[part.kind],
+          attributes: color ? { style: "--cm-lp-color:" + color.background } : undefined,
+        })
+        ranges.push(mark.range(part.from, part.to))
+        part.start += color?.symbol.length ?? 0
+      }
+      const seen = new Set<number>()
+      for (const part of spans) {
+        const { from, start, end, to } = part
+        for (const [left, right] of [[from, start], [end, to]]) {
+          if (left === right || seen.has(left)) continue
+          seen.add(left)
+          const decoration = touchesInline(ref, state, left) ? shown : Decoration.replace({ previewPair: part })
+          ranges.push(decoration.range(left, right))
+        }
+      }
       return
     }
     const style = styles.get(ref.name)

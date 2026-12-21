@@ -79,6 +79,48 @@ test("touching inline spans reveal together until whitespace, even after shiftin
   assert.equal(view.state.sliceDoc(), "lead\n" + doc)
 })
 
+test("crossing styles reveal both boundaries, preserve their ranges and keep code literal", t => {
+  for (const [source, preview, bold, italic] of [
+    ["**one *two** three*", "one two three", "one two", "two three"],
+    ["_one __two_ three__", "one two three", "two three", "one two"],
+    ["**one***two*", "onetwo", "one", "two"],
+    ["***both** italic*", "both italic", "both", "both italic"],
+    ["*a _literal_ z*", "a _literal_ z", "", "a _literal_ z"],
+    ["==a **b== c**", "a b c", "b c", ""],
+    ["~~**a~~ *b** c*", "a b c", "a b", "b c"],
+    ["**a %%comment%% b**", "a comment b", "a comment b", ""],
+    ["**a `*raw*` z**", "a *raw* z", "a *raw* z", ""],
+    ["**a \\*literal\\* z**", "a *literal* z", "a *literal* z", ""],
+  ]) {
+    const doc = "before\n" + source + "\nafter"
+    const view = preset(t, doc)
+    const styled = name => [...view.contentDOM.querySelectorAll(".cm-lp-" + name)].map(n => n.textContent).join("")
+    assert.equal(lines(view)[1], preview, source)
+    assert.equal(styled("strong"), bold, source)
+    assert.equal(styled("em"), italic, source)
+    for (let i = 0; i <= source.length; i++) {
+      view.dispatch({ selection: { anchor: 7 + i } })
+      assert.equal(lines(view)[1], source, source + " at " + i)
+    }
+    view.dispatch({ selection: { anchor: view.state.doc.length } })
+    assert.equal(lines(view)[1], preview, source)
+    view.dispatch({ effects: setPreviewMode.of("source") })
+    assert.deepEqual(lines(view), doc.split("\n"))
+    assert.equal(view.state.sliceDoc(), doc)
+  }
+})
+
+test("opening and closing styles reveal separately across a soft line break", t => {
+  const view = preset(t, "\n==a **b\nc== d**\n\nend")
+  assert.deepEqual(lines(view), ["", "a b", "c d", "", "end"])
+  view.dispatch({ selection: { anchor: 4 } })
+  assert.deepEqual(lines(view).slice(1, 3), ["==a **b", "c d"])
+  view.dispatch({ selection: { anchor: 10 } })
+  assert.deepEqual(lines(view).slice(1, 3), ["a b", "c== d**"])
+  view.dispatch({ selection: { anchor: 10, head: 4 } })
+  assert.deepEqual(lines(view).slice(1, 3), ["==a **b", "c== d**"])
+})
+
 test("multiple selections reveal touched spans and leave task labels editable", t => {
   const doc = "# first\n**two**\n_three_\n`four`\n- [ ] five"
   const view = editor(t, doc)

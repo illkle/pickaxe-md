@@ -15,7 +15,10 @@ import { formatState } from "./format-state.js"
 import { visualEdge } from "./direction.js"
 import { nodeTarget } from "./menu-target.js"
 
-const inlineParser = parser.configure([coreSyntax, {
+// Passive cells render ordinary Markdown pairs. The editing grammar
+// becomes active when a cell gets a cursor.
+const inlineParser = parser.configure(coreSyntax).configure([{
+  remove: ["FormattingRuns"],
   defineNodes: ["CellLink", "CellFootnote", "CellInlineNote", "CellId"],
   parseInline: [{
     name: "TableInline", before: "Link",
