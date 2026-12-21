@@ -1193,6 +1193,34 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await get(".cm-lp-picker-menu").count(),0)
   })
 
+  await t.test("a pointer-opened highlight picker routes palette keys without stealing the cell caret", async () => {
+    const doc = "x\n\n| Header | More |\n|---|---|\n| ==🟢green== | normal |\n\ny"
+    const cell = () => page.evaluate(() => cellState())
+    const palette = get(".cm-lp-picker-menu")
+    for (const [action, expected] of [
+      ["Escape", ["==🟢green==", 7, 7]],
+      ["ArrowDown", ["==green==", 5, 5]],
+      ["ArrowUp", ["==🟣green==", 7, 7]],
+      ["mouse", ["==🔵green==", 7, 7]],
+      ["g", ["==🟢gregen==", 8, 8]],
+    ]) {
+      await mount(doc)
+      const r = await get("td mark").boundingBox()
+      await page.mouse.dblclick(r.x + r.width / 2, r.y + r.height / 2)
+      assert.equal(await palette.count(), 1)
+      assert.deepEqual(await cell(), ["==🟢green==", 7, 7])
+      if (action === "mouse") await palette.locator("[data-action=blue]").click()
+      else {
+        await key.press(action)
+        if (action.startsWith("Arrow")) await key.press("Enter")
+      }
+      assert.equal(await get(".cm-lp-cell-editor .cm-content:focus").count(), 1)
+      assert.deepEqual(await cell(), expected, action)
+      if (action === "g") await key.press("Escape")
+      assert.equal(await palette.count(), 0)
+    }
+  })
+
   await t.test("drag a rendered link without moving a previous selection or opening it", async () => {
     for (const [label, insert, opts] of [
       ["[site](https://example.org)", "https://example.org/", {}],

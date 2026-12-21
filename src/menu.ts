@@ -36,6 +36,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
   const controller = new win.AbortController()
   const listen = { capture: true, signal: controller.signal }
   const panels: HTMLElement[] = []
+  const keepCaret = kind === "picker" && !keyboard
   function trim(from: number) {
     for (const el of panels.splice(from)) el.remove()
   }
@@ -64,7 +65,17 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     menu.setAttribute("role", "menu")
     menu.setAttribute("aria-label", parent?.textContent ?? label)
     menu.tabIndex = -1
+    // A popover inside a table cell is still a descendant of that cell.
+    // Once a command removes the panel, a bubbling click must not place
+    // a second caret or select the cell again.
+    menu.onclick = menu.onpointerdown = event => event.stopPropagation()
     const buttons: HTMLButtonElement[] = []
+    let choice: HTMLButtonElement | undefined
+    function choose(button: HTMLButtonElement) {
+      choice?.removeAttribute("data-current")
+      choice = button
+      button.setAttribute("data-current", "")
+    }
     function focus(index: number) {
       const enabled = buttons.filter(b => !b.disabled)
       const next = enabled[(index + enabled.length) % enabled.length]
@@ -114,6 +125,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       // Only a real move should override the keyboard's focused choice.
       button.onpointermove = () => {
         if (button.matches(":focus") && (!item.children?.length || button.getAttribute("aria-expanded") === "true")) return
+        if (keepCaret) { choose(button); return }
         if (!button.disabled) button.focus({ preventScroll: true })
         submenu(button, item, false)
       }
@@ -123,6 +135,24 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       }
       buttons.push(button)
       menu.append(button)
+    }
+    // A pointer-opened swatch keeps the insertion point focused. Only
+    // navigation within the palette is intercepted. Typing remains a
+    // normal editor action, including in an embedded cell editor.
+    if (keepCaret) {
+      menu.onmousedown = e => e.preventDefault()
+      view.dom.addEventListener("keydown", e => {
+        if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !view.hasFocus) return
+        if (e.key === "Escape") close(true)
+        else if (e.key === "Enter") choice?.click()
+        else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          const index = choice ? buttons.indexOf(choice) : e.key === "ArrowUp" ? 0 : -1
+          choose(buttons[(index + buttons.length + (e.key === "ArrowUp" ? -1 : 1)) % buttons.length])
+          choice?.scrollIntoView({ block: "nearest" })
+        } else if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+        e.preventDefault()
+        e.stopPropagation()
+      }, listen)
     }
     menu.onkeydown = e => {
       const current = e.target as HTMLButtonElement
@@ -156,7 +186,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
   const rect = cursor ?? trigger.getBoundingClientRect()
   const root = panel(items, keyboard ? rect.left : event.clientX, keyboard ? rect.bottom : event.clientY)
   if (keyboard) root.focus(0)
-  else panels[0].focus({ preventScroll: true })
+  else if (!keepCaret) panels[0].focus({ preventScroll: true })
   return close
 }
 
@@ -180,7 +210,7 @@ export const menuTheme = EditorView.baseTheme({
   ".cm-lp-menu.cm-lp-command-menu button": { padding: "4px 8px", gap: "8px", borderRadius: "4px", justifyContent: "flex-start" },
   ".cm-lp-menu-icon": { width: "16px", height: "16px", flex: "none", color: "var(--cm-lp-muted,#888)", pointerEvents: "none" },
   ".cm-lp-menu.cm-lp-command-menu [role=separator]": { margin: "6px -6px" },
-  ".cm-lp-menu button:focus, .cm-lp-command-menu button[aria-expanded=true]": { background: "#8883", outline: "none" },
+  ".cm-lp-menu button:is(:focus, [data-current]), .cm-lp-command-menu button[aria-expanded=true]": { background: "#8883", outline: "none" },
   ".cm-lp-menu button[aria-haspopup]::after": { content: "''", marginInlineStart: "auto", marginInlineEnd: "5px", opacity: ".7", width: "5px",
     height: "5px", border: "solid currentColor", borderWidth: "0 1.5px 1.5px 0", transform: "rotate(-45deg)" },
   ".cm-lp-menu :is([role=menuitemradio], .cm-lp-color-choice)": { justifyContent: "flex-start", gap: "10px" },
