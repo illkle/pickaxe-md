@@ -469,6 +469,44 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("dividers reveal only at their marker and a click selects the entire source line", async () => {
+    for (const raw of ["---", "  - - -", "> ---", "> * * *"]) {
+      const prefix = "before\n\n"
+      const doc = prefix + raw + "\n\nafter"
+      await mount(doc)
+      const rule = get(".cm-lp-rule")
+      const left = (await get(".cm-line").first().boundingBox()).x
+      const box = await rule.boundingBox()
+      assert.equal(box.x - left, 6)
+      assert.equal(box.height, 2)
+      const firstMark = prefix.length + raw.search(/[-*]/)
+      await cursor(firstMark)
+      assert.equal(await rule.count(), 0)
+      if (firstMark > prefix.length) {
+        await cursor(firstMark - 1)
+        assert.equal(await rule.count(), 1)
+      }
+      await cursor(0)
+      await page.evaluate(() => view.dispatch({changes: { from: 0, insert: "xx" }}))
+      await rule.click()
+      assert.equal(await selected(), raw)
+      assert.equal(await head(), prefix.length + 2)
+      await key.type("z")
+      assert.equal(await read(), "xx" + prefix + "z\n\nafter")
+      await run("undo")
+      assert.equal(await read(), "xx" + doc)
+      await mode("source")
+      assert.equal(await rule.count(), 0)
+    }
+    await mount("above\n\n> [!note]\n> Title\n> ---\n\nend")
+    assert.equal(await get("hr").count(), 0)
+    assert.equal(await get(".cm-lp-h2").textContent(), "Title")
+    await cursor(11)
+    assert.equal(await get(".cm-lp-rule").count(), 1)
+    await cursor(0)
+    assert.equal(await get("hr").count(), 0)
+  })
+
   await t.test("typing Setext promotes only the preceding line and leaves earlier prose intact", async () => {
     const doc = "prior text\nTitle\n"
     for (const source of [false, true]) {

@@ -16,7 +16,7 @@ import { codeTokenEdges, type CodeTokenizer } from "./markers.js"
 type Token = { from: number, to: number, skip: boolean }
 type ListStart = { number: number, width: number, to: number }
 const tokens = new WeakMap<Tree, { parts: Token[], containers: Set<number>, code: readonly CodeTokenizer[] }>()
-const span = /^(?:Emphasis|FormattingRun|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId|HorizontalRule)$/
+const span = /^(?:Emphasis|FormattingRun|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId)$/
 
 // Lezer keeps lazy continuations in a ListItem. Only aligned rows have
 // a list-line boundary. A tab can align the text in columns without
@@ -76,6 +76,11 @@ function stops(state: EditorState) {
     if (name === "OpenInlineNote") {
       add(from, to)
       edge(from + 2)
+    } else if (name === "HorizontalRule") {
+      const line = state.doc.lineAt(from)
+      containers.add(line.from)
+      if (/^[-*][ \t]/.test(text(from, from + 2))) add(line.from, from)
+      add(from, to)
     } else if (span.test(name)) {
       // Formatting that continues on the next line starts a new token
       // after the indentation, even when Lezer gives us one inline node.

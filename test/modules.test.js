@@ -10,7 +10,7 @@ for (const feature of [null, ...modules, "core"]) {
       'export { livePreview } from "pickaxe-md"',
       feature ? `export { ${name} } from "pickaxe-md/${feature}"` : "",
     ].join("\n")
-    const external = ["@codemirror/view", "@codemirror/language", "@codemirror/state"]
+    const external = ["@codemirror/view", "@codemirror/language", "@codemirror/state", "@lezer/common"]
     if (feature === "core" || feature === "syntax") external.push("@lezer/markdown")
     if (feature === "core" || feature === "editor") external.push("@codemirror/commands", "@codemirror/autocomplete")
     if (feature === "core") external.push("@codemirror/lang-markdown")
@@ -20,11 +20,11 @@ for (const feature of [null, ...modules, "core"]) {
     })
     const expected = ["dist/index.js", "<stdin>"]
     if (feature === "core") expected.push("dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
-    if (feature === "links") expected.push("dist/inline-editor.js")
+    if (feature === "links" || feature === "blocks") expected.push("dist/inline-editor.js")
     if (feature === "core" || feature === "tasks") expected.push("dist/checkbox.js")
     if (feature === "core" || feature === "syntax") expected.push("dist/setext.js")
     if (["headings","tasks","lists","blocks","editor","core"].includes(feature)) expected.push("dist/line-context.js")
-    if (["blocks","core"].includes(feature)) expected.push("dist/quote-context.js")
+    if (["blocks","core"].includes(feature)) expected.push("dist/quote-context.js", "dist/preview-blocks.js", "dist/static-block.js")
     if (feature === "core" || feature === "headings") expected.push("dist/heading-styles.js")
     if (["syntax", "links", "core"].includes(feature)) expected.push("dist/inline-tokens.js")
     if (feature === "core" || feature === "links") expected.push("dist/link-reference.js")
