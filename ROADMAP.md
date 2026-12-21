@@ -71,7 +71,9 @@ Done means the behavior in the last column is implemented. A passing scenario es
 | `npm test` | Markdown preservation, syntax, changes, undo, module isolation and package boundaries |
 | `npm run test:browser` | Real keyboard, pointer, clipboard, focus and layout tests in Chrome |
 | `npm run test:parity` | Recorded Obsidian navigation in Live Preview and Source on macOS, with Markdown and both selection endpoints checked after every key |
-| `npm pack` | Local installation of the ESM files and type declarations in a clean consumer |
+| `npm run test:obsidian` | Optional keystroke comparison with a locally installed Obsidian 1.15.1 renderer |
+| `npm run bench`, `npm run test:size`, `npm run test:memory` | [Performance, bundle budgets and editor teardown](test/PERFORMANCE.md) |
+| `npm pack` followed by `node scripts/check-package.mjs` | Local installation of the ESM files and type declarations in a clean consumer |
 
 See [verification notes and known differences](test/PARITY.md) for the reference setup, fixtures and results. The two main compatibility choices are [deletion toward folded text](README.md#folding) and [automatic table alignment](README.md#table-selection-and-context-menus). The defaults protect hidden text and preserve source spacing. Hosts can choose Obsidian’s behavior separately for each.
 

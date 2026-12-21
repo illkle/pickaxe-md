@@ -1,0 +1,202 @@
+import assert from "node:assert/strict"
+
+export async function tables({ t, page, mount, read, selected, head, run, cursor, mode, key, get, example, modifier }) {
+  await t.test("a rendered table link delegates to the parent before entering a cell", async () => {
+    const doc = "x\n\n| A | B |\n| --- | --- |\n| [[My Note#Title\\|Link]] | [Relative](Other%20Note.md) |"
+    await mount(doc)
+    const labels = get(".cm-lp-table .cm-lp-internal")
+    assert.deepEqual(await labels.allTextContents(), ["Link", "Relative"])
+    await labels.first().click()
+    await labels.last().click({ button: "middle" })
+    assert.deepEqual(await page.evaluate(() => events), [
+      { path: "My Note", headings: ["Title"], block: undefined }, { path: "Other Note.md", headings: [], block: undefined },
+    ])
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    await get(".cm-lp-table td").first().click({ position: { x: 2, y: 3 } })
+    assert.equal((await page.evaluate(() => cellState()))[0], "[[My Note#Title|Link]]")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("images in a table share the parent resolver, key bindings, escaping and history", async () => {
+    const doc = "x\n\n| A | B |\n| --- | --- |\n| ![Alt\\|80x40](pic.png) | Test |\n| ![[icon.png\\|90]] | More |"
+    await mount(doc)
+    const pictures = get(".cm-lp-table .cm-lp-cell-image[src]")
+    assert.deepEqual(await pictures.evaluateAll(els => els.map(el => [el.alt, el.width, el.getAttribute("height")])),
+      [["Alt",80,"40"], ["icon.png",90,null]])
+    await pictures.first().click()
+    const active = () => page.evaluate(() => cellState())
+    const original = "![Alt|80x40](pic.png)"
+    assert.deepEqual(await active(), [original,0,0])
+    assert.ok(await page.evaluate(() => events.includes("aborted")))
+    await key.press("ArrowRight")
+    assert.equal(await get("td .cm-lp-image-selected").count(), 1)
+    await key.press("Enter")
+    assert.deepEqual(await active(), [original,13,20])
+    await key.press("Escape")
+    await key.press("Tab")
+    assert.deepEqual(await active(), [original,2,11])
+    await key.press("Escape")
+    for (const [k, label] of [["=","Alt\\|100"], ["-","Alt\\|75"], ["0","Alt"]]) {
+      await key.press(k)
+      assert.equal(await read(), doc.replace("Alt\\|80x40", label))
+    }
+    await key.press("ControlOrMeta+z")
+    assert.equal(await read(), doc.replace("80x40", "75"))
+    await mount(doc)
+    await pictures.last().click({ position: { x: 8, y: 8 } })
+    await key.press("ArrowRight")
+    await key.press("Enter")
+    assert.deepEqual(await active(), ["![[icon.png|90]]",3,11])
+    await key.press("Escape")
+    await key.press("0")
+    assert.equal(await read(), doc.replace("\\|90", ""))
+    await mode("source")
+    assert.equal(await pictures.count(), 0)
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    await mount(doc, {readOnly: true})
+    await pictures.first().waitFor()
+    await pictures.first().click()
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("completing a wiki link inside a cell and navigating to the parent document", async () => {
+    const doc = "Top\n\n| A | B |\n| --- | --- |\n|   | [[#Target]] |\n\n# Target"
+    await mount(doc)
+    await get(".cm-lp-table td").first().click()
+    await key.type("[[My")
+    const choice = get(".cm-lp-choice")
+    await choice.waitFor()
+    await key.press("Tab")
+    assert.deepEqual(await page.evaluate(() => cellState()), ["[[My Note#Title|Alias]]",16,21])
+    await choice.waitFor({ state: "detached" })
+    assert.equal(await read(), doc.replace("|   |", "| [[My Note#Title\\|Alias]] |"))
+    await key.press("Tab")
+    await get(".cm-lp-cell-editor .cm-lp-internal").click(modifier)
+    assert.equal(await head(), (await read()).lastIndexOf("# Target"))
+    assert.ok(await page.evaluate(() => view.hasFocus))
+    await mount(doc)
+    await get(".cm-lp-table td").first().click()
+    await key.type("[[co")
+    await choice.waitFor()
+    await key.press("Shift+Enter")
+    assert.deepEqual(await page.evaluate(() => cellState()), ["[[co]]",6,6])
+    assert.equal(await read(), doc.replace("|   |", "| [[co]] |"))
+  })
+
+  await t.test("paste in a cell keeps ordinary text, URLs, converted HTML and structured rectangles distinct", async () => {
+    const doc = "x\n\n| A | B |\n| --- | --- |\n| 2 | keep |\n| 3 | stay |"
+    const paste = data => page.evaluate(data => {
+      const transfer = new DataTransfer()
+      for (const [mime, value] of Object.entries(data)) transfer.setData(mime, value)
+      document.activeElement.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer }))
+    }, data)
+    for (const [data, value] of [
+      [{ "text/plain": "a\tb\nc\td" }, "a\tb\nc\td"],
+      [{ "text/plain": "https://example.org" }, "[2](https://example.org)"],
+      [{ "text/plain": "fallback", "text/html": "<b>Rich</b>" }, "**Rich**"],
+      [{ "text/plain": "fallback", "text/html": "<table><tr><th>One</th><th>B</th></tr><tr><td><strong>red</strong></td><td>12</td></tr></table>" },
+        "|One|B|\n|---|---|\n|**red**|12|"],
+    ]) {
+      await mount(doc)
+      await get("td").first().click()
+      await key.press("ControlOrMeta+a")
+      await paste(data)
+      assert.equal((await page.evaluate(() => cellState()))[0], value)
+      assert.ok((await read()).endsWith("| keep |\n| 3 | stay |"))
+      await run("undo")
+      assert.equal(await read(), doc)
+    }
+    await mount(doc)
+    await get("td").first().click()
+    await key.press("End")
+    await key.press("Shift+ArrowRight")
+    await key.press("Shift+ArrowDown")
+    await paste({ "obsidian/table": JSON.stringify({ rows: [["A","B"],["C","D"]], alignment: [null,null] }) })
+    assert.deepEqual(await page.evaluate(() => cellState()), ["D",0,0])
+    assert.equal(await get("td[aria-selected=true]").count(), 4)
+    assert.equal(await read(), doc.replace("| 2 | keep |\n| 3 | stay |", "| A | B |\n| C | D |"))
+  })
+
+  await t.test("table pointer, Tab, Enter, arrows, escaped aliases and soft breaks", async () => {
+    await mount(example)
+    const selection = () => page.evaluate(() => cellState())
+    const cell = get(".cm-lp-table td").first()
+    const width = (await cell.boundingBox()).width
+    await cell.locator("b").click()
+    const [value, start, end] = await selection()
+    assert.equal(value, "**B**")
+    assert.equal(start, end)
+    assert.ok(Math.abs((await cell.boundingBox()).width - width) < 3)
+    await key.press("Tab")
+    assert.deepEqual(await selection(), ["2", 0, 1])
+    await key.press("Enter")
+    assert.deepEqual(await selection(), ["10", 0, 2])
+    await key.press("ArrowLeft")
+    await key.press("ArrowLeft")
+    assert.deepEqual(await selection(), ["A", 1, 1])
+    await key.press("ArrowLeft")
+    await key.press("ArrowLeft")
+    assert.deepEqual(await selection(), ["[[Compare|Link]]", 16, 16])
+    await key.press("ArrowRight")
+    assert.deepEqual(await selection(), ["A", 0, 0])
+    await key.press("ArrowDown")
+    assert.equal(await head(), example.indexOf("\n\n<div>") + 1)
+    await key.press("ArrowUp")
+    assert.deepEqual(await selection(), ["A", 0, 0])
+    assert.equal(await read(), example)
+    await key.press("Tab")
+    await key.press("ArrowLeft")
+    await key.press("Shift+Enter")
+    await key.type("x")
+    assert.deepEqual(await selection(), ["\nx10", 2, 2])
+    assert.equal(await read(), example.replace(" 10 ", " <br>x10 "))
+    await key.press("Tab")
+    assert.equal(await get(".cm-lp-table td .cm-lp-cell-text > br").count(), 1)
+    await key.press("Enter")
+    assert.deepEqual(await selection(), ["", 0, 0])
+    assert.equal(await get(".cm-lp-table td").count(), 9)
+    await get(".cm-lp-addColumn").click()
+    assert.equal(await get(".cm-lp-table th").count(), 4)
+    await get(".cm-lp-addRow").click()
+    assert.equal(await get(".cm-lp-table td").count(), 16)
+  })
+
+  await t.test("visual table, inline markup, aligned cells, keyboard, structural edits and history", async () => {
+    await mount(example)
+    const table = get(".cm-lp-table")
+    assert.equal(await table.locator("b").textContent(), "B")
+    assert.equal(await table.locator("u").textContent(), "Link")
+    assert.deepEqual(await table.locator("th").evaluateAll(els => els.map(el => el.style.textAlign)), ["start", "end", "center"])
+    const first = table.locator("td").first()
+    await first.click()
+    await key.press("ControlOrMeta+a")
+    await key.type("C d|D")
+    await key.press("Tab")
+    assert.equal(await page.evaluate(() => cellState()[0]), "2")
+    assert.equal(await read(), example.replace("**B**", "C d\\|D"))
+    await key.press("Escape")
+    assert.equal(await table.locator(".cm-lp-cell-editor .cm-content:focus").count(), 1)
+    assert.equal(await first.textContent(), "C d|D")
+    for (const action of ["addRow", "removeRow", "up", "down", "left", "right", "alignCenter", "alignLeft",
+      "alignRight", "ascending", "descending", "columnsAscending", "columnsDescending", "removeColumn", "addColumn"]) {
+      await mount(example)
+      const index = action === "ascending" ? 2 : action === "up" ? 3 : action === "alignCenter" || action === "alignRight" ? 0 : 1
+      await table.locator("td").nth(index).click({ position: { x: 4, y: 7 } })
+      await table.locator("select").selectOption(action)
+      const changed = await read()
+      assert.notEqual(changed, example, action)
+      assert.ok(changed.endsWith(example.slice(example.indexOf("<div>"))))
+      assert.equal(await run("undo"), true)
+      assert.equal(await read(), example)
+      assert.equal(await run("redo"), true)
+      assert.equal(await read(), changed)
+    }
+    await mount("Start\n\n")
+    await cursor(7)
+    assert.ok(await run("insertTable"))
+    assert.equal(await table.locator("td").count(), 2)
+    await table.locator("select").selectOption("source")
+    assert.match(await get(".cm-content").innerText(), /---/)
+  })
+}

@@ -99,6 +99,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/prune-dist.mjs",
     "test": "npm run build && node --test test/*.test.js",
+    "bench": "npm run build && node scripts/bench.mjs",
+    "test:size": "npm run build && node scripts/bundles.mjs",
+    "test:memory": "npm run build && node --test test/lifecycle.mjs",
+    "test:obsidian": "npm run build && node --test test/obsidian.mjs",
     "prepack": "npm run build",
     "test:parity": "npm run build && node --test test/parity.mjs",
     "test:browser": "npm run build && node --test test/browser.mjs test/extended.mjs test/tables.mjs test/context-menu.mjs",

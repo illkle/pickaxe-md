@@ -27,7 +27,7 @@ Every push to `main` creates a GitHub prerelease with version `<package.json ver
 
 For a stable release, open [Actions → Release](https://github.com/illkle/pickaxe-md/actions/workflows/release.yml), select **Run workflow** on `main`, and enter an unused version such as `0.1.0` without a `v` prefix. The workflow tags the tested commit as `v<version>` and attaches `pickaxe-md-<version>.tgz`. It sets the package version only on the runner. Update the base version in the repository separately when starting a new development cycle.
 
-Both paths run `npm test` (including the build), pack the library and install the archive in a clean project to check the version, ESM imports and TypeScript declarations. The package stays marked `private` to prevent publishing to the npm registry.
+Pull requests and releases run the build, Node tests, [performance checks](https://github.com/illkle/pickaxe-md/blob/main/test/PERFORMANCE.md), and Chrome tests on macOS. CI installs the packed archive in a clean project to check the version, ESM imports and TypeScript declarations. Releases require both jobs to pass. The package stays marked `private` to prevent publishing to the npm registry.
 
 ## Build a local archive
 
@@ -38,11 +38,16 @@ npm ci
 npm test
 npm run test:browser  # requires a local installation of Google Chrome
 npm run test:parity   # replay the macOS navigation fixtures in Chrome
+npm run test:memory   # check collection of destroyed editors in Chrome
+npm run test:size     # check the gzip budget of each measured entry
+npm run bench         # measure navigation, block updates and table edits
 npm pack
 node scripts/check-package.mjs
 ```
 
 Use the local archive path in place of `<asset-url>` in the install command above.
+
+For an optional live comparison on macOS, see [testing against a local Obsidian installation](https://github.com/illkle/pickaxe-md/blob/main/test/PARITY.md#local-renderer).
 
 ## Start with one preset
 

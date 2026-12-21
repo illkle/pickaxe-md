@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
     inputs:
       version:
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -34,6 +35,8 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             VERSION="$(node -p "require('./package.json').version")-canary.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            VERSION="$(node -p "require('./package.json').version")"
           elif [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::Enter a stable version in X.Y.Z format"
             exit 1
@@ -42,6 +45,8 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm test
+      - run: node scripts/bundles.mjs
+      - run: node scripts/bench.mjs
       - run: npm pack
       - name: Test the packed archive
         run: node scripts/check-package.mjs "${{ steps.version.outputs.version }}"
@@ -52,8 +57,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  browser:
+    # Option shortcuts and wrapped-line positions use macOS font metrics.
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run test:browser
+      - run: npm run test:memory
+      - run: npm run test:parity
+
   release:
-    needs: package
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [package, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

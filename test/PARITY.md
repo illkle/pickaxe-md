@@ -68,3 +68,11 @@ The reference ran in a local, offline Chrome context using the editor and defaul
 - **Native selection.** A browser selection inside a rendered block is independent of the CodeMirror document selection. Collapsing a block can move a Shift-click target or remove it. Compare the target under the pointer after layout settles.
 - **HTML and assets.** The host approves HTML and provides images. Unapproved tags stay literal. Unmatched closing tags can affect paragraph spacing differently. Rich clipboard HTML can differ in structure and attributes. An image or URL unsupported by the host cannot be checked against a real vault.
 - **Platform.** Fonts, scrolling, OS shortcuts, accessibility input and installed keyboard layouts can affect the result. The paired run tested the editor with a stub host. Desktop application commands, sync, plugins and host-specific actions require separate integration tests.
+
+## Local renderer
+
+On macOS, `npm run test:obsidian` compares the library with **Obsidian 1.15.1** in two isolated Chrome contexts. The [adapter](obsidian.mjs) reads the installed renderer from `/Applications/Obsidian.app/Contents/Resources/obsidian.asar`. Set `OBSIDIAN_ASAR` to a trusted local copy at a different path if needed. Other versions fail explicitly because the editor entry point is private and can change.
+
+The adapter replaces startup in memory, supplies a minimal host and serves the two fonts from the same local archive. It runs offline, never opens a vault and leaves the installed app unchanged. CI only uses the recorded fixtures. The package excludes the adapter and the reference application.
+
+Each case places the cursor at offset zero, then compares Markdown, main selection index and all anchor/head pairs after every keystroke. The 166 steps cover heading input, emphasis, links, code, task continuation, indentation and quote selection in both modes. This isolates editor behavior from application startup, plugins, vault settings and OS shortcuts. It does not compare the appearance of the desktop window.
