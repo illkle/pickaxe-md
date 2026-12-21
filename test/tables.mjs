@@ -705,6 +705,69 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("replacing a selection across a table keeps the first character and restores direction on undo", async () => {
+    const grid = "| A   | B   |\n| --- | --- |\n| 1   | 2   |"
+    for (const [prefix, selected, suffix, gap = ""] of [
+      ["", grid, ""],
+      ["", grid, "\n\nafter"],
+      ["", grid + "\n", "\nafter"],
+      ["before\n\n", grid, ""],
+      ["before\n\n", grid + "\n", "\n" + grid + "\n\nafter", "\n"],
+      ["\n" + grid, "\n", ""],
+      ["before\n\n" + grid, "\n", "\nnext"],
+    ]) {
+      const doc = prefix + selected + suffix
+      const start = prefix.length, end = start + selected.length
+      for (const [anchor, head] of [[start, end], [end, start]]) {
+        await mount("", doc)
+        await select(anchor, head)
+        await page.keyboard.type("abc")
+        const result = prefix + "abc" + gap + suffix
+        assert.equal(await read(), result)
+        assert.ok(await page.evaluate(() => undo()))
+        assert.equal(await read(), doc)
+        const restored = await page.evaluate(() => parentSelection().toJSON())
+        assert.deepEqual([restored.anchor, restored.head], [anchor,head])
+        assert.ok(await page.evaluate(() => redo()))
+        assert.equal(await read(), result)
+      }
+    }
+    await mount("", grid + "\n\nafter")
+    await select(0,grid.length)
+    await page.keyboard.type("(x")
+    assert.equal(await read(), "(x)\n\nafter")
+    await mount("filtered", grid + "\n\nafter")
+    await select(0,grid.length)
+    await page.keyboard.type("!")
+    assert.equal(await read(), grid + "\n\nafter")
+  })
+
+  await t.test("vertical entry uses the Markdown column, including escaped pipes and soft breaks", async () => {
+    const title = "## A sufficiently long title"
+    const after = "The last paragraph is long enough"
+    const doc = title + "\n| Foo | Bar |\n|---|---|\n| first<br>last | x\\|y |\n" + after
+    for (const [direction, offset, expected] of [
+      ["Down", 0, [0,0,"Foo",0]],
+      ["Down", 6, [0,0,"Foo",3]],
+      ["Down", 7, [0,1,"Bar",0]],
+      ["Down", 10, [0,1,"Bar",2]],
+      ["Down", 22, [0,0,"Foo",0]],
+      ["Up", 0, [1,0,"first\nlast",6]],
+      ["Up", 4, [1,0,"first\nlast",2]],
+      ["Up", 8, [1,0,"first\nlast",5]],
+      ["Up", 11, [1,0,"first\nlast",6]],
+      ["Up", 20, [1,1,"x|y",1]],
+      ["Up", 21, [1,1,"x|y",2]],
+      ["Up", 26, [1,0,"first\nlast",6]],
+    ]) {
+      await mount("", doc)
+      await select((direction === "Up" ? doc.indexOf(after) : 0) + offset)
+      await press("Arrow" + direction)
+      assert.deepEqual((await current()).slice(0,4), expected, direction + " at " + offset)
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("collapsing a document selection on a delimiter enters the correct side of the table", async () => {
     const start = original.indexOf("|"), end = original.lastIndexOf("|") + 1
     const separator = original.indexOf("---")
@@ -748,6 +811,54 @@ test("Table interactions in Chrome", async t => {
     await page.keyboard.type("abc")
     assert.equal(await cell(0,0).textContent(), "one")
     assert.deepEqual(await current(), [1,0,"abc",3,3,true])
+  })
+
+  await t.test("a grid occupying the whole document leaves an editable caret after the separator", async () => {
+    const header = "| first | second |\n"
+    const separator = "| --- | --- |"
+    await mount("", header)
+    await select(header.length)
+    await page.keyboard.type(separator)
+    assert.equal(await read(), header + separator)
+    assert.equal(await current(), null)
+    assert.equal(await get("tr").count(), 1)
+    assert.ok(await page.evaluate(() => getSelection().anchorNode !== null))
+    await press("ArrowRight ArrowDown")
+    assert.equal(await current(), null)
+    assert.equal(await page.evaluate(() => parentSelection().head), header.length + separator.length)
+    await press("Enter")
+    await page.keyboard.type("|abc")
+    assert.deepEqual(await current(), [1,0,"abc",3,3,true])
+  })
+
+  await t.test("restoring the blank line between tables leaves navigation and typing in the document", async () => {
+    const grid = "| A   | B   |\n| --- | --- |\n| 1   | 2   |"
+    const prefix = "before\n\n" + grid
+    const doc = prefix + "\n\n" + grid + "\n\nafter"
+    for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "abc"]) {
+      await mount("", doc)
+      await select(prefix.length + 1, prefix.length)
+      await press("Backspace")
+      assert.equal(await read(), doc)
+      assert.equal(await current(), null)
+      assert.equal(await page.evaluate(() => parentSelection().head), prefix.length)
+      if (key === "abc") {
+        await page.keyboard.type(key)
+        assert.equal(await read(), prefix + "\nabc\n\n" + grid + "\n\nafter")
+        assert.equal(await get("table").count(), 2)
+        assert.ok(await page.evaluate(() => undo()))
+        assert.equal(await read(), doc)
+      } else {
+        await press(key)
+        assert.equal(await read(), doc)
+        if (key === "ArrowLeft") assert.deepEqual(await current(), [1,1,"2",1,1,true])
+        else if (key === "ArrowUp") assert.deepEqual(await current(), [1,0,"1",0,0,true])
+        else {
+          assert.equal(await current(), null)
+          assert.equal(await page.evaluate(() => parentSelection().head), prefix.length + 1)
+        }
+      }
+    }
   })
 
   await t.test("typing and pasting preserve the separator above a grid in the same history step", async () => {

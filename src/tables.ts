@@ -1,5 +1,5 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
-import { EditorState, findClusterBreak, Prec, StateEffect, StateField, Text, Transaction, type Extension } from "@codemirror/state"
+import { Annotation, EditorState, findClusterBreak, Prec, StateEffect, StateField, Text, Transaction, type Extension } from "@codemirror/state"
 import { NodeWeakMap } from "@lezer/common"
 import { visualEdge } from "./direction.js"
 import { staticBlock } from "./static-block.js"
@@ -65,6 +65,10 @@ const sourceTable = StateField.define<{ from: number, to: number } | null>({
   },
 })
 
+// Restoring the separator above a table is an edit in the parent
+// document. Even if the mapped selection touches a grid, stay outside.
+const restoredBoundary = Annotation.define<boolean>()
+
 // A search result, Source mode switch or word movement can place the
 // parent selection in a cell without an arrow key or click on the grid.
 // Focus the nested editor after CM finishes applying the parent update.
@@ -72,7 +76,7 @@ const follow = (display: ReturnType<typeof previewBlocks>) => EditorView.updateL
   const { view, state, startState } = update
   if (!update.selectionSet && !update.focusChanged && !update.transactions.some(tr => tr.effects.some(e => e.is(setPreviewMode)))) return
   if (!view.hasFocus || state.readOnly || view.composing || previewMode(state) !== "live" ||
-      state.selection.ranges.length !== 1) return
+      state.selection.ranges.length !== 1 || update.transactions.some(tr => tr.annotation(restoredBoundary))) return
   const { main } = state.selection
   const row = state.doc.lineAt(main.head)
   if (main.from < row.from || !row.text.includes("|")) return
@@ -104,18 +108,41 @@ const follow = (display: ReturnType<typeof previewBlocks>) => EditorView.updateL
 // A table needs a boundary above it. Deleting the only separator would
 // turn its rows into prose. Backspace below the table first selects the
 // block so that a second press can remove it in one undoable edit.
-const boundaries = Prec.highest(EditorView.domEventHandlers({
+const boundaries = (display: ReturnType<typeof previewBlocks>) => Prec.highest(EditorView.domEventHandlers({
   beforeinput(event, view) {
     // At the end of a new table the browser can anchor the native caret
     // in the *preceding* paragraph. Keep typing at the Markdown offset,
     // including the next column of a partially typed separator.
     if (event.inputType !== "insertText" || !event.data || event.isComposing || view.composing) return false
     const { state } = view, { main, ranges } = state.selection
-    if (state.readOnly || ranges.length !== 1 || !main.empty) return false
-    const row = state.doc.lineAt(main.head)
-    if (row.to !== main.head || !row.text.includes("|")) return false
-    if (!visibleGrids(view).some(g => g.to === main.head)) return false
-    view.dispatch(state.replaceSelection(event.data), { userEvent: "input.type", scrollIntoView: true })
+    if (state.readOnly) return false
+    const { decorations } = state.field(display)
+    if (!decorations.size) return false
+    // A native selection spanning a non-editable block can be reported
+    // at either end of its DOM node. The next letter would overwrite the
+    // first or land in the next grid. Keep the actual Markdown ranges and
+    // run the editor's usual input handlers (pairs, host overrides, etc.).
+    let touches = false
+    for (const { from, to } of ranges) {
+      decorations.between(from, to, (start, end) => {
+        // A caret just after a completed body has a real text line to
+        // receive input below it. Let CM use that native position.
+        if (from === to && from === end && end < state.doc.length &&
+            state.doc.lineAt(end).number > state.doc.lineAt(start).number + 1 &&
+            state.doc.sliceString(end - 1, end) === "|") return
+        if (start < to && end >= from) {
+          touches = true
+          return false
+        }
+      })
+      if (touches) break
+    }
+    if (!touches) return false
+    const text = event.data
+    let transaction: Transaction | undefined
+    const insert = () => transaction ??= state.update(state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true })
+    if (!state.facet(EditorView.inputHandler).some(handle => handle(view, main.from, main.to, text, insert)))
+      view.dispatch(insert())
     return true
   },
   keydown(event, view) {
@@ -173,6 +200,29 @@ const navigation = Prec.high(EditorView.domEventHandlers({
         if (up ? line.from !== to + 1 : line.to + 1 !== from) continue
         if (horizontal ? main.head !== (up ? line.from : line.to) :
           line.length && visualEdge(view, main, !up).head !== (up ? line.from : line.to)) continue
+        // Vertical movement enters the matching Markdown column of the
+        // adjacent row. Let the usual selection bridge decode cell padding,
+        // escaped pipes and soft breaks before focusing its editor.
+        const row = state.doc.lineAt(up ? to : from)
+        const anchor = horizontal ? (up ? to : from) : Math.min(row.to, row.from + main.head - line.from)
+        view.dispatch({ selection: { anchor }, userEvent: "select", scrollIntoView: true })
+        return true
+      }
+      // A freshly typed alignment row or a restored blank line can
+      // leave a parent caret on the trailing edge of the widget. Moving
+      // away must not wrap it around to the first cell of the grid.
+      if (main.head === to && (horizontal || !up)) {
+        if (up) {
+          const anchor = line.from + findClusterBreak(line.text, line.length, false)
+          view.dispatch({ selection: { anchor }, userEvent: "select", scrollIntoView: true })
+        } else if (line.number < state.doc.lines) {
+          const next = state.doc.line(line.number + 1)
+          const anchor = horizontal ? next.from : Math.min(next.to, next.from + line.length)
+          view.dispatch({ selection: { anchor }, userEvent: "select", scrollIntoView: true })
+        } else if (!horizontal && grid.rowCount > 1) {
+          grid.enter({ row: grid.rowCount - 1, col: 0 }, "lastLine")
+        }
+        return true
       }
       grid.enter({ row: up ? grid.rowCount - 1 : 0, col: 0 }, up ? "lastLine" : 0)
       return true
@@ -281,7 +331,11 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     if (!raw) return
     const selected = state.selection.ranges.some(r => r.from <= node.from && r.to >= node.to)
     const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0], state.facet(inlineEditor))
-    ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
+    // At a document edge CM needs an editable line beside the block.
+    // Without one, a note consisting of a grid has no DOM caret and the
+    // browser stops delivering text and composition input altogether.
+    ranges.push(Decoration.replace({ widget, block: true, inclusiveStart: node.from > 0,
+      inclusiveEnd: node.to < state.doc.length }).range(node.from, node.to))
   }, { selection: "document", changed: tr => tr.startState.field(sourceTable) !== tr.state.field(sourceTable) })
   // Protect an existing grid when typing, pasting or deleting just above
   // it. Map the old boundary through the complete edit so simultaneous
@@ -293,7 +347,10 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     const { decorations } = tr.startState.field(display)
     if (!decorations.size) return tr
     const positions = new Set<number>()
-    tr.changes.iterChangedRanges((from, to) => {
+    tr.changes.iterChangedRanges((from, to, after, end) => {
+      // Backspace at a heading's end protects a single-character
+      // boundary. Word deletion may remove the whole heading text.
+      if (tr.isUserEvent("delete.backward") && (from + 1 !== to || after !== end)) return
       decorations.between(to, to + 1, start => {
         if (start < to || start > to + 1 || from >= start) return
         const at = tr.changes.mapPos(start)
@@ -302,9 +359,9 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     })
     if (!positions.size) return tr
     const changes = Array.from(positions, from => ({ from, insert: "\n" }))
-    return [tr, { changes, sequential: true }]
+    return [tr, { changes, sequential: true, annotations: restoredBoundary.of(true) }]
   })
-  return { syntax: tableSyntax, source: true, theme: [sourceTable, staticTables, display, separate, follow(display), boundaries, navigation, theme, cellTheme, menuTheme,
+  return { syntax: tableSyntax, source: true, theme: [sourceTable, staticTables, display, separate, follow(display), boundaries(display), navigation, theme, cellTheme, menuTheme,
     EditorView.contentAttributes.of({ class: "cm-lp-tables" })],
     decorate(node, state, ranges) {
       if (previewMode(state) !== "source") return
