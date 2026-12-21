@@ -33,10 +33,28 @@ class Rule extends WidgetType {
 
 const rule = new Rule()
 
+// An indented callout can render entirely as code. Keep the edit control
+// in the same block widget, otherwise CM splits the selection container.
+class StandaloneBlock extends WidgetType {
+  constructor(readonly content: WidgetType, readonly edit: WidgetType) { super() }
+  eq(other: StandaloneBlock) { return this.content === other.content && this.edit.eq(other.edit) }
+  toDOM(view: EditorView) {
+    const element = view.dom.ownerDocument.createElement("div")
+    element.className = "cm-lp-callout-standalone"
+    element.append(this.content.toDOM(view), this.edit.toDOM(view))
+    return element
+  }
+  ignoreEvent(event: Event) { return event.type !== "contextmenu" }
+  destroy(dom: HTMLElement) {
+    this.content.destroy(dom.firstElementChild as HTMLElement)
+    this.edit.destroy(dom.lastElementChild as HTMLElement)
+  }
+}
+
 type RenderChild = (node: SyntaxNode, from: number, to: number, depth: number) => boolean
 
 export function calloutBody(node: SyntaxNode, state: EditorState, title: number, last: number, depth: number,
-  ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[], refs: CalloutReferences, outer: number, child: RenderChild) {
+  ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[], refs: CalloutReferences, outer: number, child: RenderChild, edit?: WidgetType) {
   if (last === title) return ""
   const body = bodyOf(node, state, title, last, depth)
   if (!body) return " cm-lp-body cm-lp-body-start cm-lp-body-end"
@@ -97,7 +115,7 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
     const tight = resume || continuation || name === "NoteDefinition" || from > text.line(first).from && name === "Paragraph" && /^[ \t]*>/.test(physical.text)
     const titleBlock = heading || !!html?.heading
     const spaced = !lineBreak && !continuation && name !== "HorizontalRule"
-    const gap = !depth ? (lastGap || spaced && (html?.before ?? true) ? "1em" : "0px")
+    const gap = !depth ? (physical.from > outer && (lastGap || spaced && (html?.before ?? true)) ? "1em" : "0px")
       : !hasContent || tight ? "0px" : titleBlock && !previousHeading ? "2.5em" : "1em"
     const previousGap = lastGap
     if (html?.empty && !html.before && text.sliceString(from, from + 2) === "</") {
@@ -153,6 +171,7 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
       if (widget) break
     }
     if (widget) {
+      if (edit && physical.from === outer) widget = new StandaloneBlock(widget, edit)
       wrappers.push(BlockWrapper.create({ tagName: "div", rank: 0, attributes: {
         class: "cm-lp-callout-block", style: "padding-block-start:" + gap,
       } }).range(physical.from, Math.min(end, refs.limit)))

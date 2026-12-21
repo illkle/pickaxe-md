@@ -253,8 +253,7 @@ test("a rejected task transaction leaves the checkbox in sync with the document"
 
 test("core installs a Markdown parser, all basic features and a shared mode switch", t => {
   const doc = "\n# Plan\n\n- **write**\n  + _edit_\n  + [ ] `test`\n\n3) ship"
-  const view = new EditorView({ parent: document.body, doc, extensions: core({ mode: "source" }) })
-  t.after(() => view.destroy())
+  const view = parsedView(t, new EditorView({ parent: document.body, doc, extensions: core({ mode: "source" }) }))
   assert.deepEqual(lines(view), doc.split("\n"))
   view.dispatch({ effects: setPreviewMode.of("live") })
   assert.equal(previewMode(view.state), "live")
@@ -303,9 +302,9 @@ test("inline reveal is scoped to the span at each cursor and preserves its forma
   view.dispatch({ selection: EditorSelection.create(["bold", "color"].map(word =>
     EditorSelection.cursor(doc.indexOf(word) + 1))) })
   assert.equal(lines(view)[1], "**bold** and italic then strike and ==🔵color==.")
-  const strong = view.contentDOM.querySelector(".cm-lp-strong")
-  assert.equal(strong.textContent, "**bold**")
-  assert.deepEqual([...strong.querySelectorAll(".cm-lp-mark")].map(el => el.textContent), ["**", "**"])
+  const strong = [...view.contentDOM.querySelectorAll(".cm-lp-strong")]
+  assert.deepEqual(strong.map(el => el.textContent), ["**", "bold", "**"])
+  assert.deepEqual(strong.map(el => el.classList.contains("cm-lp-mark")), [true, false, true])
   assert.equal(view.contentDOM.querySelector(".cm-lp-strike").textContent, "strike")
   view.dispatch({ effects: setPreviewMode.of("source") })
   assert.deepEqual(lines(view), doc.split("\n"))
@@ -516,6 +515,39 @@ test("a reference link resolves its destination without hiding unrelated bracket
   view.dispatch({ selection: { anchor: doc.indexOf("alias") } })
   assert.equal(lines(view)[2], "[alias][Ref] [brackets] and unfinished(ur")
   assert.equal(view.state.sliceDoc(), doc)
+})
+
+test("reference destinations on a following line update without styling the whole paragraph", t => {
+  for (const indent of ["", "  ", "    ", "\t"]) {
+    const url = "https://example.test/one"
+    const doc = "x\n\n[alias][Ref]\n\n[ref]:\n" + indent + url + "\n\noutside"
+    const view = preset(t, doc)
+    const target = () => view.contentDOM.querySelectorAll(".cm-line")[2].querySelector("[data-lp-url]")?.dataset.lpUrl
+    assert.equal(target(), url)
+    assert.equal(view.contentDOM.querySelectorAll(".cm-line")[5].classList.contains("cm-lp-link-definition"),
+      indent === "    " || indent === "\t")
+    const from = doc.indexOf("one")
+    view.dispatch({ changes: { from, to: from + 3, insert: "two" } })
+    assert.equal(target(), url.replace("one", "two"))
+    view.dispatch({ changes: { from: doc.indexOf("[ref]:") + 6, insert: " **body**" } })
+    assert.equal(target(), undefined)
+    assert.equal(view.contentDOM.querySelector(".cm-lp-strong").textContent, "body")
+    view.dispatch({ effects: setPreviewMode.of("source") })
+    assert.deepEqual(lines(view), doc.replace("one", "two").replace("[ref]:", "[ref]: **body**").split("\n"))
+  }
+})
+
+test("wide list labels keep inline styles, tasks and the original spacing", t => {
+  for (const marker of ["-", "23.", "1)"]) {
+    const doc = "start\n\n" + marker + "     [x] **done**\n" + " ".repeat(marker.length + 5) + "*extra*"
+    const view = preset(t, doc)
+    assert.equal(view.contentDOM.querySelector(".cm-lp-task").checked, true)
+    assert.equal(view.contentDOM.querySelector(".cm-lp-strong").textContent, "done")
+    assert.equal(view.contentDOM.querySelector(".cm-lp-em").textContent, "extra")
+    view.dispatch({ effects: setPreviewMode.of("source") })
+    assert.deepEqual(lines(view), doc.split("\n"))
+    assert.equal(view.state.sliceDoc(), doc)
+  }
 })
 
 test("reference labels, URLs and their titles reveal independently and round-trip in Source", t => {

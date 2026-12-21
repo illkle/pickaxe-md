@@ -44,7 +44,8 @@ function sections(state: EditorState, tree = syntaxTree(state), visible?: { firs
   const startAt = visible?.first.from ?? 0, through = visible?.last.to ?? doc.length
   const headings = new Map<number, number>()
   if (config.headings !== false) tree.iterate({ from: startAt, to: Math.min(doc.length, through + 2), enter(n) {
-    if (n.name === "Document" || n.name === "BlockComment") return
+    // A quoted fence keeps inline code open across a top-level heading.
+    if (n.name === "Document" || n.name === "BlockComment" || n.name === "CommentGroup" || n.name === "Blockquote" || n.name === "QuotedCode") return
     const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
     if (!heading) return false
     const line = doc.lineAt(n.from)

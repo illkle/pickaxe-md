@@ -1,10 +1,10 @@
+import { inlineSpans } from "./continued-formatting.js"
 import { quoteDepth } from "./quote-context.js"
 import { headingStart } from "./line-context.js"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
 import { literalRanges } from "./index.js"
 import { highlightColor } from "./colors.js"
-import { formattingSpans } from "./inline-runs.js"
 import { literalInline } from "./inline-literals.js"
 
 const styles: Record<string, string> = {
@@ -47,7 +47,7 @@ export function selectionStyles(state: EditorState, range = state.selection.main
       span(from, from + (name === "NoteRef" ? 2 : 1), "marker")
       span(to - 1, to, "marker")
     }
-    if (name === "LinkMark" || name === "Hashtag" && !literalInline(node))
+    if (name === "LinkMark" || name === "Hashtag" && !literalInline(node, state))
       span(from, name === "LinkMark" ? to : from + 1, "marker")
     const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name)
     if (heading) {
@@ -61,21 +61,20 @@ export function selectionStyles(state: EditorState, range = state.selection.main
         else if (/\s#+\s*$/.test(row.text)) return false
       }
     }
-    if (name === "FormattingRun") {
-      for (const part of formattingSpans(node)) {
-        if (part.kind === "highlight") {
-          const prefix = highlightColor(doc.sliceString(part.start, part.start + 2))
-          part.start += prefix.symbol.length
-          if (range.head >= part.from && range.head <= part.to) color = prefix.label
-        }
-        span(part.from, part.start, "marker")
-        span(part.start, part.end, part.kind)
-        span(part.end, part.to, "marker")
+    for (const part of inlineSpans(state, node)) {
+      let start = part.start
+      if (part.kind === "highlight") {
+        const origin = "origin" in part ? part.origin : start
+        const prefix = highlightColor(doc.sliceString(origin, origin + 2))
+        if (!("origin" in part)) start += prefix.symbol.length
+        if (range.head >= part.from && range.head <= part.to) color = prefix.label
       }
-      return
+      span(part.from, start, "marker")
+      span(start, part.end, part.kind)
+      span(part.end, part.to, "marker")
     }
     const style = styles[name]
-    if (!style || literalInline(node)) return
+    if (!style || literalInline(node, state)) return
     const comment = style === "comment"
     let start = comment ? from + 2 : node.firstChild!.to
     const end = comment ? to - (to >= from + 4 && doc.sliceString(to - 2, to) === "%%" ? 2 : 0)

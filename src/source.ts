@@ -1,10 +1,10 @@
+import { inlineSpans } from "./continued-formatting.js"
 import { Decoration, EditorView } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { externalDestination, revealLink } from "./markers.js"
 import { highlightColor } from "./colors.js"
-import { formattingSpans } from "./inline-runs.js"
 import { listRule } from "./blocks.js"
-import { literalInline, markStyled } from "./inline-literals.js"
+import { literalInline, markCode, markStyled } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
 import { syntaxTree } from "@codemirror/language"
 import { calloutLabel } from "./quote-context.js"
@@ -12,7 +12,6 @@ import { listStart, quoteStart } from "./line-context.js"
 
 const styles: Record<string, string> = {
   StrongEmphasis: "strong", OpenStrong: "strong", Emphasis: "em", OpenItalic: "em",
-  InlineCode: "code cm-lp-raw-code", OpenCode: "code cm-lp-raw-code",
   Strikethrough: "strike", OpenStrike: "strike", Hashtag: "tag",
   InlineComment: "comment", BlockComment: "comment", QuoteMark: "mark", ListMark: "mark",
   Link: "raw-link", OpenLink: "raw-link", Image: "raw-link", Autolink: "raw-link", LinkMark: "mark",
@@ -57,18 +56,22 @@ export const sourceText: PreviewFeature = {
       }
       revealLink(node, ranges)
     }
-    if (name === "FormattingRun") {
-      for (const part of formattingSpans(node.node)) {
-        const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(part.start, part.start + 2)) : null
-        const cls = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }[part.kind]
-        markStyled(state, ranges, Decoration.mark({ class: "cm-lp-" + cls, attributes: color ?
-          { style: "--cm-lp-color:" + color.background } : undefined }), part.from, part.to)
-      }
+    for (const part of inlineSpans(state, node)) {
+      const start = "origin" in part ? part.origin : part.start
+      const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(start, start + 2)) : null
+      const cls = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }[part.kind]
+      markStyled(state, ranges, Decoration.mark({ class: "cm-lp-" + cls, attributes: color ?
+        { style: "--cm-lp-color:" + color.background } : undefined }), "visualFrom" in part ? part.visualFrom : part.from, part.to)
+    }
+    if (name === "InlineCode" || name === "OpenCode") {
+      if (!literalInline(node.node, state))
+        markCode(state, ranges, from, node.node.firstChild!.to, name === "OpenCode" ? to : node.node.lastChild!.from, to, true, true)
+      return
     }
     const style = styles[name]
-    if (style && !literalInline(node.node)) {
+    if (style && !literalInline(node.node, state)) {
       const mark = Decoration.mark({ class: "cm-lp-" + style })
-      if (style === "strong" || style === "em" || style === "strike" || name === "InlineCode" || name === "OpenCode")
+      if (style === "strong" || style === "em" || style === "strike")
         markStyled(state, ranges, mark, from, to)
       else ranges.push(mark.range(from, to))
     }
@@ -76,10 +79,12 @@ export const sourceText: PreviewFeature = {
       const row = state.doc.lineAt(from)
       ranges.push(Decoration.line({ class: "cm-lp-raw-item cm-lp-hanging" }).range(row.from))
       const prefix = indentWidth(row.text.slice(0, from - row.from))
-      const width = row.text[to - row.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(from, to), node.node.nextSibling?.name === "Task", true, true)
+      const task = node.node.nextSibling
+      const joined = task?.name === "Task" && task.from === to + 1 && row.text[to - row.from] === " "
+      const width = row.text[to - row.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(from, to), joined, true, true)
       ranges.push(Decoration.line({ attributes: { style: `--cm-lp-hang:calc(${prefix} + ${width})` } }).range(row.from))
     }
-    if (name === "Highlight" || name === "OpenHighlight") {
+    if ((name === "Highlight" || name === "OpenHighlight") && !literalInline(node.node, state)) {
       const color = highlightColor(state.sliceDoc(node.node.firstChild!.to, node.node.firstChild!.to + 2))
       markStyled(state, ranges, Decoration.mark({ class: "cm-lp-highlight",
         attributes: { style: "--cm-lp-color:" + color.background } }), from, to)

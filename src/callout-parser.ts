@@ -134,6 +134,9 @@ export function bodyOf(node: SyntaxNode, state: EditorState, line: number, last:
 // when read as Markdown. Only the first block belongs to the rendered
 // callout. Keep the entire source range for disclosure and editing.
 export function lastBodyLine(doc: Text, title: number, last: number) {
+  // A definition can open a callout inside one full indent. Reading
+  // Markdown sees an indented code block starting on the title itself.
+  if (/^(?: {4}|\t)/.test(doc.line(title).text)) return title - 1
   let lazy = false
   for (let n = title + 1; n <= last; n++) {
     const row = doc.line(n).text

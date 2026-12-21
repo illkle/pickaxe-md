@@ -1,7 +1,10 @@
-import { definitionText } from "./definition.js"
+import { commentLines } from "./comment-lines.js"
+import { definitionBody, definitionText } from "./definition.js"
 import { reading } from "./reading-syntax.js"
 import { addressEnd } from "./inline-tokens.js"
-import { parser, InlineContext, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { outdent } from "./list-margin.js"
+import { longCode } from "./long-code.js"
+import { parser, InlineContext, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension, type MarkdownParser } from "@lezer/markdown"
 import { singleLineHeadings } from "./setext.js"
 import { formattingRuns } from "./inline-runs.js"
 import { flowTags, htmlTag, textTags } from "./html-tags.js"
@@ -77,10 +80,35 @@ const tag = /#[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200d_-]+(?:\/[\p{L}\p{M}\p{N}\p{So}\
 
 const lastAt = new WeakMap<object, number>()
 const breaks = new WeakMap<InlineContext, number>()
+// In a quoted paragraph a run of backticks is ordinary punctuation.
+// Parse the text between runs normally, including any nested formatting.
+const quoted = new WeakMap<MarkdownParser, MarkdownParser>()
+function quotedParagraph(cx: BlockContext) {
+  if (cx.parentType(0).prop(reading)) return false
+  for (let i = 1; i < cx.depth; i++) if (cx.parentType(i).name === "Blockquote") return true
+  return false
+}
+function quoteGrammar(base: MarkdownParser) {
+  let grammar = quoted.get(base)
+  if (!grammar) {
+    grammar = base.configure({ parseInline: [{
+      name: "LiteralTicks", before: "OpenCode",
+      parse(cx, ch, pos) {
+        if (ch !== 96 || cx.char(pos + 1) !== 96) return -1
+        let end = pos + 2
+        while (cx.char(end) === 96) end++
+        return cx.addElement(cx.elt("LiteralRun", pos, end))
+      },
+    }] })
+    quoted.set(base, grammar)
+  }
+  return grammar
+}
+
 const syntax: MarkdownConfig = {
   defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment", "OpenCode",
     "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun", "OpenLink",
-    { name: "BlockComment", block: true }],
+    { name: "BlockComment", block: true }, { name: "CommentGroup", block: true }],
   parseInline: [{
     // A standalone [] is one punctuation token. Leave a following
     // destination or reference to the regular link parser.
@@ -191,6 +219,34 @@ const syntax: MarkdownConfig = {
     },
   }],
   parseBlock: [singleLineHeadings, {
+    name: "QuotedParagraph", after: "TaskList",
+    leaf(cx) {
+      if (!quotedParagraph(cx)) return null
+      return {
+        nextLine: () => false,
+        finish(cx, leaf) {
+          if (!leaf.content.includes("``")) return false
+          const body = quoteGrammar(cx.parser).parseInline(leaf.content, leaf.start)
+          cx.addLeafElement(leaf, cx.elt("Paragraph", leaf.start, leaf.start + leaf.content.length, body))
+          return true
+        },
+      }
+    },
+  }, {
+    // A tilde run after a bullet in a quote acts as an inline strike
+    // opener. The same run at the quote margin is a code fence.
+    name: "QuotedTildes", before: "FencedCode",
+    parse(cx, line) {
+      if (line.next !== 126 || cx.parentType().name !== "ListItem" || cx.parentType(0).prop(reading) ||
+          !line.text.slice(0, line.pos).includes(">")) return false
+      const content = line.text.slice(line.pos)
+      if (!/^~{3,}[^~\s]/.test(content)) return false
+      const from = cx.lineStart + line.pos
+      cx.addElement(cx.elt("Paragraph", from, from + content.length, cx.parser.parseInline(content, from)))
+      cx.nextLine()
+      return true
+    },
+  }, {
     // A long backtick span can continue after a blank line. Only join
     // plain prose, leaving headings, lists and other blocks to Lezer.
     name: "LongInlineCode",
@@ -201,21 +257,25 @@ const syntax: MarkdownConfig = {
       const last = cx.parser.parseInline(first, start).at(-1)
       if (!last || cx.parser.nodeSet.types[last.type].name !== "OpenCode") return false
       const width = /^`+/.exec(first.slice(last.from - start))![0].length
-      if (width < 3) return false
-      const lines = [first]
-      while (cx.nextLine()) {
-        const text = line.text
-        if (/^[ \t]*(?:`{3,}|~{3,}|#{1,6}(?:\s|$)|[-+*]\s|\d+[.)]\s|>|<|\||\[[^\]]+\]:|[-*_]{3,}\s*$)/.test(text)) break
-        lines.push(text)
-        if (text.includes("`") && [...text.matchAll(/`+/g)].some(run => run[0].length === width)) {
-          cx.nextLine()
-          break
-        }
-      }
-      while (lines.at(-1) === "") lines.pop()
-      const content = lines.join("\n")
-      cx.addElement(cx.elt("Paragraph", start, start + content.length, cx.parser.parseInline(content, start)))
-      return true
+      return width >= 3 && longCode(cx, line, width)
+    },
+  }, {
+    // Five or more spaces after a bullet are part of the list marker
+    // in the editor. CommonMark instead starts indented code there.
+    name: "WideLabel", before: "BulletList",
+    parse(cx, line) {
+      if (cx.parentType(0).prop(reading)) return false
+      const mark = /^(?:[-+*]|\d{1,9}[.)])(?=[ \t])/.exec(line.text.slice(line.pos))?.[0]
+      if (!mark) return false
+      const end = line.pos + mark.length, content = line.skipSpace(end)
+      const width = line.countIndent(content)
+      if (content === line.text.length || width - line.countIndent(end) < 5) return false
+      const type = mark.length === 1 ? "BulletList" : "OrderedList"
+      if (cx.parentType().name !== type) cx.startComposite(type, line.basePos, line.text.charCodeAt(end - 1))
+      cx.startComposite("ListItem", line.basePos, width - line.baseIndent)
+      cx.addElement(cx.elt("ListMark", cx.lineStart + line.pos, cx.lineStart + end))
+      line.moveBase(content)
+      return null
     },
   }, {
     // A paragraph may be followed directly by an explicitly numbered
@@ -224,6 +284,24 @@ const syntax: MarkdownConfig = {
     endLeaf(cx, line) {
       return line.next >= 48 && line.next <= 57 && !cx.parentType(0).prop(reading) &&
         /^\d{1,9}[.)][ \t]/.test(line.text.slice(line.pos))
+    },
+  }, {
+    name: "CommentTail", before: "ATXHeading",
+    endLeaf(cx, line) {
+      return !cx.parentType(0).prop(reading) && line.text.includes("<!--", line.pos) &&
+        line.text.lastIndexOf("<!--") > line.text.lastIndexOf("-->")
+    },
+    parse(cx, line) {
+      if (!line.text.includes("<!--", line.pos) || cx.parentType(0).prop(reading)) return false
+      const first = line.text.slice(line.pos), from = cx.lineStart + line.pos
+      if (!line.pos && /^\[(?!\[)[^\]]+\]:/.test(first) || openingTag.test(first) || first.startsWith("|")) return false
+      const level = /^#{1,6}(?=[ \t])/.exec(first)?.[0].length
+      if (level) return commentLines(cx, line, from + level + 1, {
+        name: "ATXHeading" + level, from, marks: [cx.elt("HeaderMark", from, from + level)],
+      })
+      if (cx.parentType().name === "ListItem" && /^\[.\][ \t]/.test(first))
+        return commentLines(cx, line, from + 3, { name: "Task", from, marks: [cx.elt("TaskMarker", from, from + 3)] })
+      return commentLines(cx, line, from)
     },
   }, {
     // A closed block ends at its own closing tag. A following paragraph
@@ -287,23 +365,31 @@ const syntax: MarkdownConfig = {
       if (line.pos || cx.parentType(0).prop(reading)) return false
       const match = definition.exec(line.text)
       if (!match) return false
+      const first = line.text
+      // A reference destination can occupy the following line, even
+      // with less than four spaces. Let the stock leaf parser validate
+      // it and retain the original URL and optional title offsets.
+      if (!first.slice(match[0].length).trim() && /^(?: {0,3}|[ \t]*<)(?:https?:\/\/|mailto:)/i.test(cx.peekLine())) return false
       const start = cx.lineStart, end = start + match[0].length
       const children = [cx.elt("LinkLabel", start, end - 1), cx.elt("LinkMark", end - 1, end)]
+      if (first.includes("<!--") && commentLines(cx, line, end, { name: "LinkReference", from: start, marks: children })) return true
       // Keep Lezer's destination and title for link resolution. The
       // editor also accepts formatted text in place of a destination.
-      const first = line.text
       const body = definitionText(cx, line, end)
       const reference = parser.parse(first).topNode.getChild("LinkReference")
       const url = reference?.getChild("URL")
       const value = url && first.slice(url.from, url.to)
       let skip = 0
-      if (url && value && (addressEnd(value, 0, true) >= 0 || !/^[*_=~`%[!^]/.test(value))) {
-        children.push(cx.elt("URL", start + url.from, start + url.to))
+      if (url && value) {
+        const inline = /^[*_=~`%[!^]/.test(value) && addressEnd(value, 0, true) < 0 ?
+          cx.parser.parseInline(value, start + url.from) : []
+        children.push(cx.elt("URL", start + url.from, start + url.to, inline))
         const title = reference?.getChild("LinkTitle")
         if (title) children.push(cx.elt("LinkTitle", start + title.from, start + title.to))
         skip = first.length - match[0].length
       }
-      if (skip < body.length) children.push(...cx.parser.parseInline(body.slice(skip), end + skip))
+      if (!skip) children.push(...definitionBody(cx, body, end))
+      else if (skip < body.length) children.push(...cx.parser.parseInline(body.slice(skip), end + skip))
       cx.addElement(cx.elt("LinkReference", start, end + body.length, children))
       return true
     },
@@ -331,7 +417,11 @@ const syntax: MarkdownConfig = {
       const from = cx.lineStart + open
       if (open > line.pos) {
         const start = cx.lineStart + line.pos
-        cx.addElement(cx.elt("Paragraph", start, from, cx.parser.parseInline(line.text.slice(line.pos, open), start)))
+        const before = line.text.slice(line.pos, open)
+        if (cx.parentType().name === "ListItem" && /^\[.\][ \t]/.test(before)) {
+          cx.addElement(cx.elt("Task", start, from, [cx.elt("TaskMarker", start, start + 3),
+            ...cx.parser.parseInline(before.slice(3), start + 3)]))
+        } else cx.addElement(cx.elt("Paragraph", start, from, cx.parser.parseInline(before, start)))
       }
       // Feed only the body back into Lezer, with offsets relative to the original
       // document. Keeping the two boundary markers outside prevents recursion.
@@ -341,13 +431,21 @@ const syntax: MarkdownConfig = {
         cx.addElement(cx.elt("BlockComment", from, to, [content]))
       }
       while (cx.nextLine()) {
+        outdent(cx, line)
         const close = line.text.indexOf("%%")
+        const code = close === line.pos && line.indent >= line.baseIndent + 4 &&
+          !body.at(-1)?.trim() && !cx.parentType(0).prop(reading)
         body.push(close < 0 ? line.text : line.text.slice(0, close))
         if (close < 0) continue
         const end = cx.lineStart + close + 2
         finish(end)
         const tail = line.text.slice(close + 2)
-        if (tail.trim()) {
+        // At the start of an indented paragraph the same %% can
+        // close the comment and introduce a literal code token.
+        if (code && tail.length) {
+          const to = end + tail.length
+          cx.addElement(cx.elt("CodeBlock", end, to, [cx.elt("CodeText", end, to)]))
+        } else if (tail.trim()) {
           cx.addElement(cx.elt("Paragraph", end, end + tail.length, cx.parser.parseInline(tail, end)))
         }
         cx.nextLine()
@@ -369,9 +467,10 @@ const syntax: MarkdownConfig = {
         nextLine: () => false,
         finish(context, block) {
           const end = block.start + size
+          const grammar = block.content.includes("``") && quotedParagraph(context) ? quoteGrammar(context.parser) : context.parser
           context.addLeafElement(block, context.elt("Task", block.start, block.start + block.content.length, [
             context.elt("TaskMarker", block.start, end),
-            ...context.parser.parseInline(block.content.slice(size), end),
+            ...grammar.parseInline(block.content.slice(size), end),
           ]))
           return true
         },

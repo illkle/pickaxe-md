@@ -94,8 +94,22 @@ test("Obsidian navigation traces in Chrome", { skip }, async t => {
       [35, "==green==", 45, "Shift+Home", 39],
       [38, "~~strike~~", 3, "End", 50],
     ]
-    for (const [at, text, start, key, head] of cases) {
-      const doc = "x\n\n" + line.slice(0, at) + " " + text + " " + line.slice(at) + "\n\ny"
+    const paragraphs = cases.map(([at, text, start, key, head]) =>
+      [line.slice(0, at) + " " + text + " " + line.slice(at), start, key, head])
+    // Width and hit testing both change when just one span on a long
+    // mixed-direction line reveals its delimiters.
+    const repeated = (text, n = 9) => (text + " ").repeat(n).trimEnd()
+    const code = repeated("שלום `שלום` שלום שלום")
+    paragraphs.push(
+      [repeated("عربي _عربي_ عربي عربي"), 79, "End", 102],
+      [repeated("test `test` test test"), 79, "Shift+End", 97],
+      [code, 79, "ArrowDown", 120],
+      [code, 79, "Shift+ArrowDown", 120],
+      [repeated("عربي **كلام** عربي _نص عادي_ كلمة #اللغة هنا", 4), 100, "Shift+End", 145],
+      [repeated("שלום `word` עברית [[Note|שם]] #עברית ❤️ مرحبا", 4), 100, "ArrowDown", 146],
+    )
+    for (const [text, start, key, head] of paragraphs) {
+      const doc = "x\n\n" + text + "\n\ny"
       await page.evaluate(args => setup(args), [doc, "live"])
       await page.evaluate(anchor => view.dispatch({ selection: { anchor } }), start)
       await page.keyboard.press(key)

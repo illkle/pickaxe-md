@@ -6,7 +6,7 @@ import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
 import { touchesInline } from "./markers.js"
 import { previewBlocks } from "./preview-blocks.js"
 import { containersChanged, containerSource, insideContainer } from "./static-block.js"
-import { quoteStart } from "./line-context.js"
+import { commentStart, quoteStart } from "./line-context.js"
 import { quoteDepth } from "./quote-context.js"
 
 // Inside a list label, a run such as '---' is ordinary text. A
@@ -66,6 +66,7 @@ const quote = Decoration.mark({ class: "cm-lp-quote" })
 // Keep the marker's native advance so a click or an arrow can land on either
 // side of '>' even while it is transparent.
 const marker = Decoration.mark({ class: "cm-lp-quote-hidden" })
+const innerMarker = Decoration.mark({ class: "cm-lp-quote-hidden cm-lp-quote-border" })
 const hidden = Decoration.replace({})
 const comment = Decoration.mark({ class: "cm-lp-comment" })
 
@@ -100,6 +101,8 @@ export const blocks: PreviewFeature = {
       paddingInlineStart: "calc(6px + var(--cm-lp-inset))", paddingInlineEnd: "2px", textIndent: "calc(-1 * var(--cm-lp-inset))",
     },
     ".cm-lp-quote-hidden": { color: "transparent" },
+    // The invisible second and later rails keep normal glyph metrics.
+    ".cm-lp-quote-border": { fontStyle: "normal", fontWeight: "400" },
     ".cm-lp-quote-row::after": {
       content: '""', position: "absolute", insetBlock: "0", insetInlineStart: "6px",
       width: "var(--cm-lp-inset)", pointerEvents: "none",
@@ -112,12 +115,15 @@ export const blocks: PreviewFeature = {
   decorateLine(line, tree, ranges, active, state) {
     for (let n: SyntaxNode | null = tree.resolve(line.from, 1); n; n = n.parent) {
       if (n.name === "BlockComment" && n.from <= line.from && n.to >= line.to) {
-        ranges.push(Decoration.line({ class: "cm-lp-comment" }).range(line.from))
+        const start = commentStart(tree, line, n.from, n.to)
+        if (start === line.from) ranges.push(Decoration.line({ class: "cm-lp-comment" }).range(line.from))
+        else if (start < line.to) ranges.push(comment.range(start, line.to))
         break
       }
     }
     const depth = quoteDepth(state.doc, tree, line)
     if (depth) {
+      if (line.length) ranges.push(quote.range(line.from, line.to))
       ranges.push(Decoration.line({ attributes: {
         class: "cm-lp-quote-row" + (/^\s*>/.test(line.text) ? " cm-lp-quote-prefix" + (active ? " cm-lp-quote-editing" : "") : ""),
         style: `--cm-lp-inset:${depth * 0.875}em`,
@@ -131,9 +137,10 @@ export const blocks: PreviewFeature = {
     } else if (name === "BlockComment") {
       const start = state.doc.lineAt(from), end = state.doc.lineAt(to)
       if (from > start.from) ranges.push(comment.range(from, Math.min(to, start.to)))
-      if (to < end.to && (start.from === from || start.number !== end.number)) ranges.push(comment.range(end.from, to))
-    } else if (name === "Blockquote") {
-      if (quoteStart(state.doc, node.node)) ranges.push(quote.range(from, to))
+      if (to < end.to && (start.from === from || start.number !== end.number)) {
+        const at = commentStart(syntaxTree(state), end, from, to)
+        if (at < to) ranges.push(comment.range(at, to))
+      }
     } else if (name === "HorizontalRule") {
       if (!listRule(node.node, state.doc)) ranges.push(Decoration.mark({ class: "cm-lp-raw-rule" }).range(from, to))
     } else if (name === "QuoteMark") {
@@ -143,7 +150,7 @@ export const blocks: PreviewFeature = {
         ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(from, to))
         return
       }
-      ranges.push(marker.range(from, to))
+      ranges.push((line.text.indexOf(">") === from - line.from ? marker : innerMarker).range(from, to))
     }
   },
 }

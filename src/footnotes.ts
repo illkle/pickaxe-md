@@ -1,7 +1,8 @@
 import { previewMode } from "./index.js"
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
 import type { MarkdownParser } from "@lezer/markdown"
-import { definitionText, lastDefinitionLine } from "./definition.js"
+import { commentLines } from "./comment-lines.js"
+import { definitionBody, definitionText, lastDefinitionLine } from "./definition.js"
 import { reading } from "./reading-syntax.js"
 import { inlineNoteEnd } from "./inline-note.js"
 import { Text } from "@codemirror/state"
@@ -38,8 +39,9 @@ export const footnotes: CoreFeature = {
         const styles = /[*_`~\\=]/.test(label) ? cx.parser.parseInline(label, start + 2) : []
         const children = [cx.elt("NoteLabel", start, start + label.length + 4, styles)]
         if (!cx.parentType(0).prop(reading)) {
+          if (line.text.includes("<!--") && commentLines(cx, line, body, { name: "NoteDefinition", from: start, marks: children })) return true
           const content = definitionText(cx, line, body)
-          children.push(...cx.parser.parseInline(content, body))
+          children.push(...definitionBody(cx, content, body))
           cx.addElement(cx.elt("NoteDefinition", start, body + content.length, children))
           return true
         }
@@ -112,10 +114,10 @@ export const footnotes: CoreFeature = {
       } }
     }),
     EditorView.baseTheme({
-      ".cm-lp-note": { verticalAlign: "text-top", fontSize: ".8em", cursor: "pointer" },
-      ".cm-lp-note .cm-lp-tag": { fontSize: "inherit" },
+      ".cm-lp-note": { position: "relative", top: "-.2em", verticalAlign: "text-top", fontSize: ".8em", cursor: "pointer" },
+      ".cm-lp-note .cm-lp-tag, .cm-lp-heading .cm-lp-note": { fontSize: "inherit" },
       ".cm-lp-note[data-lp-note]": { color: "var(--cm-lp-muted,#888)" },
-      ".cm-lp-definition .cm-lp-note": { verticalAlign: "baseline" },
+      ".cm-lp-note[data-definition]": { verticalAlign: "baseline", top: "-.3em" },
       ".cm-lp-definition .cm-lp-note:hover": { textDecoration: "underline" },
       ".cm-line.cm-lp-definition": { fontSize: ".875em" },
     }),

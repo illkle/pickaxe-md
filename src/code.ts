@@ -1,10 +1,13 @@
 import { countColumn, type EditorState, type Line, type Range } from "@codemirror/state"
-import type { MarkdownConfig } from "@lezer/markdown"
+import type { BlockContext, Line as BlockLine, MarkdownConfig } from "@lezer/markdown"
 import { classHighlighter, highlightTree, tagHighlighter, tags, type Highlighter } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { NodeProp, NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
-import { codePrefix } from "./inline-tokens.js"
-import { codeTokenEdges, externalDestination } from "./markers.js"
+import { codeLabels, codePrefix } from "./inline-tokens.js"
+import { longCode } from "./long-code.js"
+import { reading } from "./reading-syntax.js"
+import { quotedCode } from "./quoted-code.js"
+import { codeTokenEdges, conceal, externalDestination } from "./markers.js"
 import { staticBlock } from "./static-block.js"
 import { previewMode, previewRanges } from "./index.js"
 import type { CoreFeature } from "./core.js"
@@ -32,6 +35,24 @@ const tokens = tagHighlighter([
 ])
 const codeHighlighter: Highlighter = { style: tags => tokens.style(tags) ?? classHighlighter.style(tags) }
 
+// Lezer groups "yield*" into one keyword, even while recovering from
+// a missing yield. Keep the operator separate without splitting the star
+// in a generator declaration, import, or export.
+function highlightCode(tree: Tree, emit: (from: number, to: number, classes: string) => void,
+  start = 0, end = tree.length) {
+  highlightTree(tree, codeHighlighter, (from, to, cls) => {
+    if (cls === "tok-keyword") {
+      const last = tree.resolveInner(to, -1)
+      if (last.from >= from && last.from < to && last.name === "Star" && last.parent?.name === "YieldExpression") {
+        if (from < last.from) emit(from, last.from, cls)
+        emit(last.from, to, "tok-operator")
+        return
+      }
+    }
+    emit(from, to, cls)
+  }, start, end)
+}
+
 // Punctuation and whitespace form the gaps between highlighted tokens.
 // Adjacent pieces of a string, including escapes, stay a single stop.
 const codeMotion = codeTokenEdges.of((state, block, edge) => {
@@ -39,7 +60,7 @@ const codeMotion = codeTokenEdges.of((state, block, edge) => {
   if (!mount?.overlay?.length) return
   const start = block.from + mount.overlay[0].from
   let end = -1, last = ""
-  highlightTree(mount.tree, codeHighlighter, (from, to, cls) => {
+  highlightCode(mount.tree, (from, to, cls) => {
     const text = state.doc.sliceString(start + from, start + to)
     if (cls === "tok-monospace" || cls === "tok-punctuation" && text !== "..." || cls === "tok-operator" && text === ":") return
     // Error recovery can attach whitespace to a name. Inside a template
@@ -97,7 +118,7 @@ class StaticCode extends WidgetType {
     const doc = view.dom.ownerDocument, pre = doc.createElement("pre"), code = doc.createElement("code")
     pre.className = "cm-lp-code-line cm-lp-language"
     let pos = 0
-    if (this.tree) highlightTree(this.tree, codeHighlighter, (from, to, cls) => {
+    if (this.tree) highlightCode(this.tree, (from, to, cls) => {
       if (cls === "tok-monospace") return
       const start = from - this.offset, end = to - this.offset
       if (start > pos) code.append(this.code.slice(pos, start))
@@ -138,62 +159,132 @@ const nestedCode = staticBlock.of((node, text) => {
 // to align with the opening one, except immediately after a list marker,
 // where any additional indentation is allowed. Keep CodeText contiguous
 // so language parsers see the same source offsets as the editor.
+function parseFence(cx: BlockContext, line: BlockLine) {
+  if (line.next !== 96 && line.next !== 126 && line.next !== 91) return false
+  const parent = cx.parentType().name
+  if (parent !== "Document" && parent !== "ListItem") return false
+  const prefix = line.text.slice(0, line.pos)
+  if (prefix.includes(">")) return false
+  const item = parent === "ListItem" && !!prefix.trim()
+  const task = item && /^\[.\][ \t]+/.exec(line.text.slice(line.pos))
+  const at = line.pos + (task ? task[0].length : 0)
+  const match = /^(`{3,}|~{3,})(.*)$/.exec(line.text.slice(at))
+  if (!match) return false
+  if (parent === "ListItem" && !item && line.indent >= 4 && !cx.parentType(0).prop(reading) &&
+      (!indentToken.test(prefix) || afterLazy.get(cx) === cx.lineStart)) {
+    if (match[1].startsWith("`") && !match[2].includes("`")) return longCode(cx, line, match[1].length, true)
+    const start = cx.lineStart + line.pos
+    cx.addElement(cx.elt("Paragraph", start, start + line.text.length - line.pos,
+      cx.parser.parseInline(line.text.slice(line.pos), start)))
+    cx.nextLine()
+    return true
+  }
+  if (match[2].includes("`")) {
+    // A backtick in the info string makes even a tilde opener prose.
+    if (match[1][0] !== "~" || task) return false
+    const start = cx.lineStart + at
+    cx.addElement(cx.elt("Paragraph", start, cx.lineStart + line.text.length,
+      cx.parser.parseInline(line.text.slice(at), start)))
+    cx.nextLine()
+    return true
+  }
+  const indent = countColumn(/^[ \t]*/.exec(prefix)![0], 4)
+  const marker = cx.lineStart + line.pos, from = cx.lineStart + at
+  const nodes = [cx.elt("CodeMark", from, from + match[1].length)]
+  const info = match[2].trim()
+  let to = cx.lineStart + line.text.length
+  if (info) {
+    const start = from + match[1].length + match[2].indexOf(info)
+    nodes.push(cx.elt("CodeInfo", start, start + info.length))
+  }
+  const body = to + 1
+  let closed = false
+  while (cx.nextLine()) {
+    const end = /^([ \t]*)(`{3,}|~{3,}) *$/.exec(line.text)
+    if (end && end[2].startsWith(match[1])) {
+      const width = countColumn(end[1], 4)
+      if (width === indent || item && width > indent) {
+        if (to > body) nodes.push(cx.elt("CodeText", body, to))
+        closed = true
+        const close = cx.lineStart + end[1].length
+        nodes.push(cx.elt("CodeMark", close, close + end[2].length))
+        to = cx.lineStart + line.text.length
+        cx.nextLine()
+        break
+      }
+    }
+    to = cx.lineStart + line.text.length
+  }
+  if (!closed && to > body) nodes.push(cx.elt("CodeText", body, to))
+  const fence = cx.elt("FencedCode", from, to, nodes)
+  cx.addElement(task ? cx.elt("Task", marker, to, [cx.elt("TaskMarker", marker, marker + 3), fence]) : fence)
+  return true
+}
+
+const indentToken = /^(?:\t|    )* {0,3}$/
+const afterLazy = new WeakMap<BlockContext, number>()
 const fenceSyntax: MarkdownConfig = {
   parseBlock: [{
     name: "EditorFence", before: "FencedCode",
-    parse(cx, line) {
-      if (line.next !== 96 && line.next !== 126 && line.next !== 91) return false
-      const parent = cx.parentType().name
-      if (parent !== "Document" && parent !== "ListItem") return false
-      const prefix = line.text.slice(0, line.pos)
-      if (prefix.includes(">")) return false
-      const item = parent === "ListItem" && !!prefix.trim()
-      const task = item && /^\[.\][ \t]+/.exec(line.text.slice(line.pos))
-      const at = line.pos + (task ? task[0].length : 0)
-      const match = /^(`{3,}|~{3,})(.*)$/.exec(line.text.slice(at))
-      if (!match) return false
-      if (match[2].includes("`")) {
-        // A backtick in the info string makes even a tilde opener prose.
-        if (match[1][0] !== "~" || task) return false
-        const start = cx.lineStart + at
-        cx.addElement(cx.elt("Paragraph", start, cx.lineStart + line.text.length,
-          cx.parser.parseInline(line.text.slice(at), start)))
-        cx.nextLine()
-        return true
-      }
-      const indent = countColumn(/^[ \t]*/.exec(prefix)![0], 4)
-      const marker = cx.lineStart + line.pos, from = cx.lineStart + at
-      const nodes = [cx.elt("CodeMark", from, from + match[1].length)]
-      const info = match[2].trim()
-      let to = cx.lineStart + line.text.length
-      if (info) {
-        const start = from + match[1].length + match[2].indexOf(info)
-        nodes.push(cx.elt("CodeInfo", start, start + info.length))
-      }
-      const body = to + 1
-      let closed = false
-      while (cx.nextLine()) {
-        const end = /^([ \t]*)(`{3,}|~{3,}) *$/.exec(line.text)
-        if (end && end[2].startsWith(match[1])) {
-          const width = countColumn(end[1], 4)
-          if (width === indent || item && width > indent) {
-            if (to > body) nodes.push(cx.elt("CodeText", body, to))
-            closed = true
-            const close = cx.lineStart + end[1].length
-            nodes.push(cx.elt("CodeMark", close, close + end[2].length))
-            to = cx.lineStart + line.text.length
-            cx.nextLine()
-            break
+    parse: parseFence,
+    leaf(cx) {
+      if (cx.parentType().name !== "ListItem" || cx.parentType(0).prop(reading)) return null
+      for (let i = 1; i < cx.depth; i++) if (cx.parentType(i).name === "Blockquote") return null
+      return {
+        nextLine(cx, line, leaf) {
+          if (line.baseIndent) return false
+          // Lezer keeps a lazy paragraph inside the list. Its next
+          // indent, however, can no longer introduce a list fence.
+          if (line.indent < 4) {
+            afterLazy.set(cx, cx.lineStart + line.text.length + 1)
+            return false
           }
-        }
-        to = cx.lineStart + line.text.length
+          // With a wide list marker, an aligned fence can be indented
+          // four columns yet still fall short of the label. Lezer skips
+          // normal paragraph interrupts on such lines.
+          if (afterLazy.get(cx) === cx.lineStart || !indentToken.test(line.text.slice(0, line.pos)) ||
+              !/^(?:`{3,}|~{3,})[^`]*$/.test(line.text.slice(line.pos))) return false
+          if (!leaf.parsers.some(p => p.finish(cx, leaf)))
+            cx.addLeafElement(leaf, cx.elt("Paragraph", leaf.start, leaf.start + leaf.content.length,
+              cx.parser.parseInline(leaf.content, leaf.start)))
+          return parseFence(cx, line)
+        },
+        finish: () => false,
       }
-      if (!closed && to > body) nodes.push(cx.elt("CodeText", body, to))
-      const fence = cx.elt("FencedCode", from, to, nodes)
-      cx.addElement(task ? cx.elt("Task", marker, to, [cx.elt("TaskMarker", marker, marker + 3), fence]) : fence)
-      return true
     },
   }],
+}
+
+// A fence below a wide list marker may close that list even though
+// the parser still sees the preceding item while consuming the fence.
+function listFence(state: EditorState, block: SyntaxNode) {
+  const parent = block.parent
+  if (parent?.name === "Task") return true
+  if (parent?.name !== "ListItem") return false
+  const mark = parent.getChild("ListMark")
+  if (!mark) return false
+  const opening = state.doc.lineAt(block.from)
+  if (mark.from >= opening.from) return true
+  const marker = state.doc.lineAt(mark.from)
+  const indent = state.doc.sliceString(opening.from, block.from)
+  const width = mark.to - marker.from + /^[ \t]*/.exec(marker.text.slice(mark.to - marker.from))![0].length
+  return countColumn(indent, 4) >= width
+}
+
+// The first label is already open and only its trailing brackets and
+// alias separator disappear. Following labels have their own opener.
+function continuedLabels(state: EditorState, line: Line, embed: boolean, ranges: Range<Decoration>[]) {
+  const selection = previewRanges(state)
+  let first = true
+  for (const label of codeLabels(line.text)) {
+    const from = line.from + (first ? 0 : label.from), to = line.from + label.to
+    if ((!first || !embed) && !selection.some(r => r.from <= to && r.to >= from)) {
+      if (first && label.pipe >= 0) ranges.push(Decoration.replace({}).range(line.from + label.pipe, line.from + label.pipe + 1))
+      const open = first ? from : line.from + (label.pipe < 0 ? label.start : label.pipe + 1)
+      conceal(ranges, from, open, line.from + label.end, to)
+    }
+    first = false
+  }
 }
 
 // The first token can carry its own style and padding. The whitespace
@@ -225,9 +316,13 @@ function indentedCode(state: EditorState, line: Line, start: number, first: bool
   part(end, line.to, note + (joined ? " cm-lp-code-rest" : "") + (marker === "[^" ? " cm-lp-code-ref" : ""))
 }
 
+const code = Decoration.mark({ class: "cm-lp-code" })
+const raw = Decoration.mark({ class: "cm-lp-code cm-lp-raw-code" })
+const punctuation = Decoration.mark({ class: "cm-lp-mark" })
+
 /** Inject the optional parser via core({codeLanguages}). */
 export const codeBlocks: CoreFeature = {
-  syntax: fenceSyntax,
+  syntax: [fenceSyntax, quotedCode],
   source: true,
   reveal: "never",
   theme: [nestedCode, codeMotion, EditorView.baseTheme({
@@ -239,6 +334,14 @@ export const codeBlocks: CoreFeature = {
       direction: "ltr",
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em",
       "--cm-lp-code-bg": "light-dark(#fafafa,#232323)", background: "var(--cm-lp-code-bg)", paddingInline: "1.143em", paddingInlineEnd: "0", marginInline: "6px 2px",
+    },
+    ".cm-line.cm-lp-code-line.cm-lp-list-code": {
+      paddingInline: "0", textIndent: "0", paddingBlock: "0 .075em", tabSize: "var(--cm-lp-tab,2.25em)",
+    },
+    ".cm-lp-code-line.cm-lp-list-code .cm-lp-indent": { width: "auto", tabSize: "inherit" },
+    ".cm-lp-list-code .cm-lp-marker-space": {
+      fontFamily: 'var(--cm-lp-text-font, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif)',
+      fontSize: "calc(1em / .875)", lineHeight: "1.5",
     },
     ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
     ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },
@@ -280,7 +383,7 @@ export const codeBlocks: CoreFeature = {
       for (let n: SyntaxNode | null = tree.resolve(line.to, -1); n; n = n.parent) {
         if (n.name !== "FencedCode" || n.parent?.name !== "Blockquote") continue
         const content = line.from + quote.length
-        if (content < line.to) ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(content, line.to))
+        if (content < line.to) ranges.push(code.range(content, line.to))
         if (n.from < line.from) {
           const show = active || previewMode(state) === "source"
           const mark = Decoration.mark({ class: show ? "cm-lp-mark" : "cm-lp-quote-hidden" })
@@ -294,9 +397,20 @@ export const codeBlocks: CoreFeature = {
     }
     const prefix = /^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?(?=`{3,}|~{3,}))?/.exec(line.text)![0]
     const start = line.from + prefix.length
-    for (let n: SyntaxNode | null = tree.resolve(start, 1); n; n = n.parent) {
+    // A closing %% belongs to the preceding comment in the syntax
+    // tree. When it doubles as the first code token, include it here.
+    const pos = line.text.startsWith("%%", prefix.length) && start + 2 < line.to ? start + 2 : start
+    for (let n: SyntaxNode | null = tree.resolve(pos, 1); n; n = n.parent) {
       if (n.name === "CodeBlock") {
-        indentedCode(state, line, start, n.from >= line.from, ranges)
+        // One Lezer CodeBlock can contain several indented paragraphs.
+        // A blank line allows a fresh opener except in a wiki label.
+        const resumed = n.from < line.from && !state.doc.line(line.number - 1).text.trim()
+        const previous = resumed ? codePrefix(state.doc.lineAt(n.from).text.trimStart())?.marker : null
+        const wiki = previous === "[[" || previous === "![["
+        if (wiki && previewMode(state) === "live") {
+          continuedLabels(state, line, previous === "![[", ranges)
+        }
+        indentedCode(state, line, start, n.from >= line.from || resumed && !wiki, ranges)
         break
       }
       if (n.name !== "FencedCode") continue
@@ -304,12 +418,20 @@ export const codeBlocks: CoreFeature = {
       const marks = n.getChildren("CodeMark")
       const mark = marks.find(m => m.from >= line.from && m.to <= line.to)
       const block = n
-      const inList = n.parent?.name === "ListItem" || n.parent?.name === "Task"
-      const opening = inList ? block.from : state.doc.lineAt(block.from).from
+      const inList = listFence(state, block)
+      const first = state.doc.lineAt(block.from)
+      const before = first.text.slice(0, block.from - first.from)
+      const marker = inList && /^[ \t]*(?:[-*+]|\d+[.)]) /.exec(before)
+      const opening = !inList ? first.from : marker && n.parent?.name === "ListItem" ?
+        first.from + marker[0].length : block.from
+      if (mark && mark === marks[0] && inList && !before.trim() && previewMode(state) === "live") {
+        const rest = / *$/.exec(before)![0].length % 4
+        if (rest) ranges.push(Decoration.mark({ class: "cm-lp-partial-indent" }).range(block.from - rest, block.from))
+      }
       const hide = mark && marks.length > 1 && previewMode(state) === "live" &&
         !previewRanges(state).some(r => r.from <= block.to && r.to >= opening)
       const label = hide && mark === marks[0]
-      const classes = "cm-lp-code-line" + (mark ? " cm-lp-fence" : "") + (label ? " cm-lp-language" : "") +
+      const classes = "cm-lp-code-line" + (inList ? " cm-lp-list-code" : "") + (mark ? " cm-lp-fence" : "") + (label ? " cm-lp-language" : "") +
         (n.from >= line.from ? " cm-lp-code-start" : "") + (marks[1] && n.to <= line.to ? " cm-lp-code-end" : "")
       ranges.push(Decoration.line({ class: classes }).range(line.from))
       if (label) {
@@ -322,12 +444,32 @@ export const codeBlocks: CoreFeature = {
         ranges.push(Decoration.replace({}).range(opening, line.to),
           Decoration.widget({ widget, side: -1 }).range(line.to))
       } else if (hide) ranges.push(Decoration.replace({}).range(line.from, line.to))
-      if (!mark) highlightTree(tree, codeHighlighter, (from, to, cls) => {
+      if (!mark) highlightCode(tree, (from, to, cls) => {
         if (cls === "tok-variableName" && state.sliceDoc(from, to) === "undefined") cls = "tok-atom"
         if (cls !== "tok-monospace") ranges.push(Decoration.mark({ class: cls }).range(from, to))
       }, line.from, line.to)
       break
     }
   },
-  decorate() {},
+  decorate(node, state, ranges) {
+    if (node.name !== "QuotedCodeText") return
+    const { from, to } = node, parent = node.node.parent, close = node.node.getChild("CodeMark")
+    const heading = parent?.name.startsWith("ATX") ? parent : null
+    const active = previewMode(state) === "source" || previewRanges(state).some(r => r.from <= to && r.to >= (heading?.from ?? from))
+    if (heading && active) {
+      // Keep the marker and title separate so both inherit the heading
+      // size, regardless of the order of the installed features.
+      ranges.push(raw.range(heading.from, from), raw.range(from, to))
+      return
+    }
+    const end = close?.from ?? to
+    if (end > from) ranges.push(code.range(from, end))
+    if (close) {
+      if (active) ranges.push(raw.range(end, to), punctuation.range(end, to))
+      else {
+        const open = parent?.from ?? from
+        conceal(ranges, open, open, end, to)
+      }
+    }
+  },
 }

@@ -22,9 +22,9 @@ for (const feature of [null, ...modules, "core"]) {
     if (feature === "core") expected.push("dist/indented-code.js", "dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (feature === "links" || feature === "blocks") expected.push("dist/inline-editor.js")
     if (feature === "core" || feature === "tasks") expected.push("dist/checkbox.js")
-    if (feature === "core" || feature === "syntax") expected.push("dist/setext.js", "dist/reading-syntax.js")
-    if (["headings","tasks","lists","blocks","editor","core"].includes(feature)) expected.push("dist/line-context.js")
-    if (["blocks","core","editor","headings"].includes(feature)) expected.push("dist/quote-context.js")
+    if (feature === "core" || feature === "syntax") expected.push("dist/setext.js", "dist/reading-syntax.js", "dist/long-code.js", "dist/list-margin.js", "dist/comment-lines.js")
+    if (["headings","tasks","lists","blocks","editor","core","inline"].includes(feature)) expected.push("dist/line-context.js")
+    if (["blocks","core","editor","headings","inline"].includes(feature)) expected.push("dist/quote-context.js")
     if (["blocks","core"].includes(feature)) expected.push("dist/preview-blocks.js", "dist/static-block.js")
     if (feature === "core" || feature === "headings") expected.push("dist/heading-styles.js")
     if (["syntax", "links", "core"].includes(feature)) expected.push("dist/inline-tokens.js", "dist/definition.js")
@@ -33,7 +33,7 @@ for (const feature of [null, ...modules, "core"]) {
     if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
     if (["lists","core"].includes(feature)) expected.push("dist/list-editing.js")
     if (["inline","links","blocks","lists","core"].includes(feature)) expected.push("dist/markers.js", "dist/dom-selection.js")
-    if (["inline","editor","core"].includes(feature)) expected.push("dist/colors.js", "dist/inline-literals.js")
+    if (["inline","editor","core"].includes(feature)) expected.push("dist/colors.js", "dist/inline-literals.js", "dist/continued-formatting.js")
     if (["syntax","inline","editor","core"].includes(feature)) expected.push("dist/inline-runs.js", "dist/html-tags.js")
     if (["editor","core"].includes(feature)) expected.push("dist/format.js", "dist/format-ranges.js", "dist/format-state.js")
     if (feature) expected.push(`dist/${feature}.js`)
@@ -61,6 +61,10 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     }
     if (["footnotes", "tables", "clipboard", "callouts"].includes(name)) allowed.add("dist/reading-syntax.js")
     if (["footnotes", "clipboard", "callouts", "tables"].includes(name)) allowed.add("dist/definition.js")
+    if (name === "code") {
+      allowed.add("dist/quoted-code.js")
+      allowed.add("dist/reading-syntax.js")
+    }
     if (name === "images") allowed.add("dist/image-viewer.js")
     if (name === "callouts") {
       for (const helper of ["callout-menu", "callout-body", "callout-parser", "callout-text", "checkbox", "icon"]) allowed.add("dist/" + helper + ".js")
@@ -70,6 +74,8 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["images", "internal", "footnotes", "html", "callouts"].includes(name)) allowed.add("dist/inline-editor.js")
     if (name === "internal") allowed.add("dist/link-completion.js")
     if (name === "internal" || name === "footnotes") allowed.add("dist/link-preview.js")
+    if (["footnotes", "callouts", "tables", "clipboard"].includes(name)) allowed.add("dist/comment-lines.js")
+    if (["callouts", "tables", "clipboard"].includes(name)) allowed.add("dist/list-margin.js")
     if (name === "footnotes" || name === "tables") allowed.add("dist/inline-note.js")
     if (name === "picker") allowed.add("dist/colors.js")
     if (name === "folding") allowed.add("dist/indent.js")
@@ -77,7 +83,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       for (const helper of ["paste", "html-tags", "html-preview", "heading-styles"]) allowed.add("dist/" + helper + ".js")
     }
     if (name === "context-menu" || name === "tables") {
-      for (const helper of ["paste", "format", "format-ranges", "colors", "inline-literals", "inline-runs", "html-tags", "menu", "menu-icons", "format-state", "text-menu", "menu-target", "link-reference", "inline-editor", "markers"])
+      for (const helper of ["paste", "format", "format-ranges", "colors", "inline-literals", "continued-formatting", "inline-runs", "html-tags", "menu", "menu-icons", "format-state", "text-menu", "menu-target", "link-reference", "inline-editor", "markers"])
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "context-menu") {
@@ -93,6 +99,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       for (const helper of ["direction", "inline-editor", "syntax", "setext", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid", "rendered-inline", "rendered-text"])
         allowed.add("dist/" + helper + ".js")
     }
+    if (name === "code" || allowed.has("dist/syntax.js")) allowed.add("dist/long-code.js")
     if (name === "folding" || allowed.has("dist/markers.js")) allowed.add("dist/dom-selection.js")
     const modules = Object.keys(result.metafile.inputs)
     assert.ok(modules.includes("dist/" + name + ".js"))

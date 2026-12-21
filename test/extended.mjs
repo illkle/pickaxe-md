@@ -657,7 +657,7 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await get(".cm-lp-h1").textContent(), "# Title")
     assert.equal(await get(".cm-lp-strong").textContent(), "**bold**")
     assert.equal(await get(".cm-lp-raw-url").first().textContent(), "https://example.org")
-    assert.equal(await get(".cm-lp-raw-code").textContent(), "`code`")
+    assert.deepEqual(await get(".cm-lp-code").allTextContents(), ["`", "code", "`"])
     assert.equal(await get(".cm-lp-code-line").count(), 3)
     assert.equal(await get(".cm-lp-table-source").count(), 3)
     assert.equal(await get(".cm-lp-table, .cm-lp-image, .cm-lp-task, .cm-lp-bullet, .cm-lp-rule").count(), 0)
@@ -2013,6 +2013,362 @@ test("Extended Live Preview in Chrome", async t => {
     await mount("Start\n\n![Logo|50x60](logo.png)\n\n```\n[[ignore]] [^x] ==text==\n```")
     assert.equal(await get(".cm-lp-image img").getAttribute("height"), "60")
     assert.equal(await get(".cm-lp-internal,.cm-lp-note,.cm-lp-highlight").count(), 0)
+  })
+
+  await t.test("editing a heading rechecks whether the following indented lines are code", async () => {
+    const suffix = "\n    **strong**\n\tand *more*\n\n## Next\n" + "text ".repeat(45)
+    const doc = "# Title" + suffix
+    const content = () => get(".cm-line").nth(1).textContent()
+    await mount(doc)
+    assert.equal(await content(), "    **strong**")
+    await page.evaluate(() => view.dispatch({ changes: { from: 0, to: 2, insert: "> " }, userEvent: "input" }))
+    assert.equal(await content(), "    strong")
+    await mode("source")
+    assert.equal(await content(), "    **strong**")
+    await mode("live")
+    assert.equal(await content(), "    strong")
+    await run("undo")
+    assert.equal(await content(), "    **strong**")
+    assert.equal(await read(), doc)
+    await run("redo")
+    assert.equal(await content(), "    strong")
+    for (const [prefix, code] of [["***", false], ["<!-- comment -->", false], ["<div>text</div>", false],
+      ["Title\n---", true], ["~~~\ntext\n~~~", true]]) {
+      await mount("start\n\n" + prefix + suffix)
+      assert.equal(await get(".cm-lp-strong").count() > 0, !code, prefix)
+      assert.equal(await read(), "start\n\n" + prefix + suffix)
+    }
+  })
+
+  await t.test("definitions keep exact indent levels, styled text and short-tab cursor stops", async () => {
+    const move = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Control" : "Alt")
+    for (const label of ["[id]:", "[^id]:"]) {
+      const doc = "x\n\n" + label + " **answer**\n\tplain\n\n    *extra*\n     **outside**\nend"
+      await mount(doc)
+      const rows = get(".cm-line")
+      const style = () => rows.evaluateAll(lines => lines.slice(2).map(el => {
+        const css = getComputedStyle(el)
+        return [css.fontSize, css.textIndent]
+      }))
+      assert.deepEqual(await rows.allTextContents(), ["x", "", "id answer", "\tplain", "", "    extra", "     outside", "end"])
+      const expected = [["14px", "0px"], ["14px", "-31px"], ["14px", "0px"], ["14px", "-31px"], ["16px", "-40px"], ["16px", "0px"]]
+      assert.deepEqual(await style(), expected)
+      const end = doc.indexOf("\n\t")
+      await cursor(end)
+      await key.press("Shift+" + move + "+ArrowRight")
+      assert.equal(await selected(), "\n\tplain")
+      await key.press(move + "+ArrowLeft")
+      assert.equal(await head(), end + 1)
+      await mode("source")
+      assert.deepEqual(await rows.allTextContents(), doc.split("\n"))
+      assert.deepEqual(await style(), expected)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a callout under an empty definition previews code and edits exactly its indented source", async () => {
+    const body = "    > [!info]+ Top\n    > **child**"
+    for (const label of ["[file]:", "[^n]:"]) {
+      const prefix = "begin\n\n" + label + "\n"
+      const doc = prefix + body + "\n\noutside"
+      await mount(doc)
+      const block = get(".cm-lp-callout-standalone")
+      assert.equal(await block.locator("pre code").textContent(), "> [!info]+ Top\n> **child**\n")
+      await block.hover()
+      const edit = block.locator(".cm-lp-callout-edit")
+      const copy = block.locator("pre button")
+      const a = await edit.boundingBox(), b = await copy.boundingBox()
+      assert.ok(a && b && (a.x + a.width <= b.x || b.x + b.width <= a.x))
+      await edit.click()
+      assert.equal(await selected(), body)
+      assert.equal(await head(), prefix.length)
+      await key.type("replacement")
+      assert.equal(await read(), prefix + "replacement\n\noutside")
+      await run("undo")
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a fence at the quote margin keeps literal lines across implicit and explicit quotes", async () => {
+    const doc = "x\n\n> ```js\n**strong**\n> ~~~\n**plain**"
+    await mount(doc)
+    const rows = get(".cm-line")
+    assert.equal(await get(".cm-lp-code-line").count(), 0)
+    assert.deepEqual(await get(".cm-lp-code").allTextContents(), ["```js", "**strong**", "~~~"])
+    assert.equal(await rows.nth(5).textContent(), "plain")
+    await cursor(doc.indexOf("strong"))
+    assert.equal(await rows.nth(3).textContent(), "**strong**")
+    await mode("source")
+    assert.deepEqual(await rows.allTextContents(), doc.split("\n"))
+    await mode("live")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("quoted backtick runs leave ordinary styles and single-backtick code editable", async () => {
+    const doc = "x\n\n> one ``**strong**`` and `code`\n> - ``*italic*``"
+    await mount(doc)
+    assert.equal(await get(".cm-lp-strong").textContent(), "strong")
+    assert.equal(await get(".cm-lp-em").textContent(), "italic")
+    assert.deepEqual(await get(".cm-lp-code").allTextContents(), ["code"])
+    assert.ok((await get(".cm-line").nth(2).textContent()).includes("``strong``"))
+    await cursor(doc.indexOf("strong"))
+    assert.ok((await get(".cm-line").nth(2).textContent()).includes("``**strong**``"))
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("a heading inside an open quoted code span keeps its fold and heading metrics", async () => {
+    const doc = "x\n\n> ```\n## Some ##\nAfter\n\nend"
+    await mount(doc)
+    const start = doc.indexOf("Some"), row = get(".cm-lp-title-2")
+    await cursor(doc.indexOf(">"))
+    await key.press("ArrowDown")
+    assert.equal(await head(), start)
+    assert.equal(await row.evaluate(el => getComputedStyle(el).fontSize),
+      await row.locator(".cm-lp-code").first().evaluate(el => getComputedStyle(el).fontSize))
+    await row.locator(".cm-lp-fold").click()
+    assert.deepEqual(await page.evaluate(() => folded()), [[doc.indexOf("\nAfter"), doc.length]])
+    await run("unfoldAll")
+    await mode("source")
+    assert.equal(await row.textContent(), "## Some ##")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("indented list fences honor the label width, mixed tabs and lazy prose", async () => {
+    for (const [prefix, indent, fenced] of [["   - task", "    ", true], ["   123. wide", "\t  ", true],
+      ["- [ ] task", "    ", true], ["- item", " \t", false], ["  - item\nlazy", "    ", false], ["****", "    ", false]]) {
+      const doc = prefix + "\n" + indent + "```js\n**strong**\n" + indent + "```\nAfter"
+      await mount(doc)
+      await cursor(doc.length)
+      assert.equal(await get(".cm-lp-code-line").count(), fenced ? 3 : 0, doc)
+      assert.equal(await get(".cm-lp-strong").count(), 0, doc)
+      await mode("source")
+      assert.deepEqual(await get(".cm-line").allTextContents(), doc.split("\n"), doc)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("styles across a quote reveal one row at a time and stop at the right marker", async () => {
+    const doc = "x\n\n**first\n> last**word\n\nend"
+    await mount(doc)
+    const quote = doc.indexOf(">"), end = doc.lastIndexOf("**")
+    const rows = get(".cm-line")
+    const styles = () => get(".cm-lp-strong").allTextContents()
+    assert.deepEqual(await styles(), ["first", "> last"])
+    await cursor(doc.indexOf("first"))
+    assert.deepEqual((await rows.allTextContents()).slice(2, 4), ["**first", "> lastword"])
+    await cursor(quote)
+    assert.equal(await rows.nth(3).textContent(), "> lastword")
+    for (const [anchor, head] of [[quote, end], [end, quote]]) {
+      await page.evaluate(selection => view.dispatch({ selection }), { anchor, head })
+      assert.equal(await selected(), "> last")
+      assert.deepEqual((await rows.allTextContents()).slice(2, 4), ["first", "> last**word"])
+    }
+    await cursor(0)
+    await page.evaluate(() => view.dispatch({ changes: { from: 3, to: 5 }, userEvent: "delete" }))
+    assert.deepEqual(await styles(), ["word"])
+    await run("undo")
+    await cursor(0)
+    assert.deepEqual(await styles(), ["first", "> last"])
+    await mode("source")
+    assert.deepEqual(await rows.allTextContents(), doc.split("\n"))
+    assert.deepEqual(await styles(), ["**first", "> last**"])
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("a shared opener can close inside nested quotes, across blank prefixes and beside another style", async () => {
+    const move = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Control" : "Alt")
+    const doc = "x\n\n***a\n>  \n> > b**c*\n\nend"
+    await mount(doc)
+    const rows = get(".cm-line")
+    assert.equal(await rows.nth(4).textContent(), "> > bc")
+    assert.equal(await rows.nth(4).locator(".cm-lp-strong").textContent(), "> > b")
+    assert.equal(await rows.nth(4).locator(".cm-lp-em").textContent(), "> > bc")
+    await cursor(doc.indexOf(">  "))
+    await key.press("Shift+" + move + "+ArrowRight")
+    assert.equal(await selected(), ">  ")
+    await cursor(doc.indexOf("c*"))
+    assert.equal(await rows.nth(4).textContent(), "> > b**c*")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("a single space joins the checkbox to the marker and extra spaces preserve the bullet", async () => {
+    const doc = "x\n\n- [ ] one\n-  [ ] two\n-\t[ ] three\n\nend"
+    await mount(doc)
+    const rows = get(".cm-line")
+    for (let i = 0; i < 3; i++) {
+      const row = rows.nth(i + 2)
+      assert.equal(await row.locator(".cm-lp-bullet").count(), i ? 1 : 0)
+      await row.locator("input.cm-lp-task").click()
+      const at = doc.indexOf(["one", "two", "three"][i]) - 3
+      assert.equal(await read(), doc.slice(0, at) + "x" + doc.slice(at + 1))
+      await run("undo")
+      await cursor(0)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a syntax selection crosses adjacent HTML comments and leaves trailing Markdown independent", async () => {
+    const comments = "<!--one--><!--two-->"
+    const doc = "x\n\n" + comments + " **bold**\nend"
+    const move = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Control" : "Alt")
+    await mount(doc)
+    await cursor(3)
+    await key.press("Shift+" + move + "+ArrowRight")
+    assert.equal(await selected(), comments)
+    assert.equal(await get(".cm-lp-strong").textContent(), "bold")
+    await mode("source")
+    assert.equal(await get(".cm-lp-strong").textContent(), "**bold**")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("inline code keeps its middle inset and a list fence does not add a second inset", async () => {
+    const doc = "x\n\nrun ```here\nnormal\nend``` tail\n\n- abc\n  ```js\n  x\n  ```\nend"
+    await mount(doc)
+    const code = get(".cm-line").nth(3).locator(".cm-lp-code")
+    const inset = locator => locator.evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart))
+    await cursor(doc.indexOf("normal"))
+    for (const display of ["live", "source"]) {
+      await mode(display)
+      assert.equal(await code.textContent(), "normal")
+      assert.ok(await inset(code) > 0)
+      assert.equal(await inset(get(".cm-lp-list-code").nth(1)), 0)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("HTML comments protect literal lines and release the closing line back to Markdown", async () => {
+    const move = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Control" : "Alt")
+    for (const prefix of ["", "# title ", "- [ ] ", "> ", "[id]: ", "[^note]: "]) {
+      const doc = "x\n\n" + prefix + "<!--one--><!--two\n*literal*\n\n    end--> **after**\n\nlast"
+      const end = doc.indexOf("--> **") + 3
+      await mount(doc)
+      assert.deepEqual(await get(".cm-lp-strong").allTextContents(), ["after"], prefix)
+      assert.equal(await get(".cm-lp-em").count(), 0, prefix)
+      if (prefix === "- [ ] ") assert.equal(await get(".cm-lp-task").count(), 1)
+      if (prefix === "# title ") assert.equal(await get(".cm-line").nth(2).locator(".cm-lp-fold").count(), 1)
+      await cursor(doc.indexOf("end-->"))
+      await key.press("Shift+" + move + "+ArrowRight")
+      assert.equal(await selected(), "end-->")
+      await cursor(end)
+      await key.press("Backspace")
+      assert.equal(await get(".cm-lp-strong").count(), 0, prefix)
+      assert.equal(await read(), doc.slice(0, end - 1) + doc.slice(end))
+      await run("undo")
+      await cursor(0)
+      assert.deepEqual(await get(".cm-lp-strong").allTextContents(), ["after"], prefix)
+      await mode("source")
+      assert.deepEqual(await get(".cm-line").allTextContents(), doc.split("\n"))
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("outdenting a continuation changes the next code boundary while keeping tab offsets", async () => {
+    for (const text of ["- a\n  child", "- a\n  - b\n  child", "- [ ] %%a\n  child%%"]) {
+      const doc = "x\n\n" + text + "\n\n\t**next**\nend"
+      const at = doc.indexOf("  child")
+      await mount(doc)
+      assert.deepEqual(await get(".cm-lp-strong").allTextContents(), ["next"], text)
+      await page.evaluate(at => view.dispatch({ changes: { from: at, to: at + 2 }, userEvent: "delete" }), at)
+      assert.equal(await read(), doc.replace("  child", "child"))
+      assert.deepEqual(await get(".cm-lp-code").allTextContents(), ["**next**"], text)
+      assert.equal(await get(".cm-lp-strong").count(), 0)
+      await run("undo")
+      await cursor(0)
+      assert.deepEqual(await get(".cm-lp-strong").allTextContents(), ["next"], text)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("a numbered label reveals from its first digit through all separator spaces", async () => {
+    for (const separator of [" ", "  ", "   "]) {
+      const doc = "x\n\n- outer\n    12." + separator + "**inside**"
+      const number = doc.indexOf("12.")
+      await mount(doc)
+      const row = get(".cm-line").last()
+      await cursor(number - 1)
+      assert.equal(await row.textContent(), "    12." + separator + "inside")
+      for (let at = number; at <= doc.indexOf("**"); at++) {
+        await cursor(at)
+        assert.equal(await row.textContent(), doc.split("\n").at(-1))
+      }
+      await key.press("Shift+ArrowLeft")
+      assert.equal(await selected(), " ")
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("blank lines restart the first token of indented code", async () => {
+    const doc = "x\n\n    text\n    [[literal]]\n\n    [[target]]\nend"
+    await mount(doc)
+    const row = get(".cm-line").nth(5)
+    assert.equal(await row.textContent(), "    target]]")
+    await cursor(doc.indexOf("target"))
+    assert.equal(await row.textContent(), "    [[target]]")
+    await cursor(0)
+    assert.equal(await get(".cm-line").nth(3).textContent(), "    [[literal]]")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("revealing inline code removes the inset from later spans on that line only", async () => {
+    const doc = "x\n\n`one` and `two` and `three`\nnext `four`"
+    await mount(doc)
+    const padded = () => get(".cm-lp-code:not(.cm-lp-raw-code)").evaluateAll(els =>
+      els.map(el => parseFloat(getComputedStyle(el).paddingInlineStart) > 0))
+    assert.deepEqual(await padded(), [true, true, true, true])
+    await cursor(doc.indexOf("two"))
+    assert.deepEqual(await padded(), [true, false, false, true])
+    await cursor(doc.indexOf("one"))
+    assert.deepEqual(await padded(), [false, false, false, true])
+    await cursor(0)
+    assert.deepEqual(await padded(), [true, true, true, true])
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("wiki delimiters in adjacent code paragraphs reveal locally and never become links", async () => {
+    const doc = "x\n\n    [[first]]\n\n    [[next|Name]]\nend"
+    await mount(doc)
+    const row = get(".cm-line").nth(4)
+    assert.equal(await row.textContent(), "    [[nextName")
+    await cursor(doc.indexOf("    [[next"))
+    assert.equal(await row.textContent(), "    [[next|Name]]")
+    assert.equal(await get(".cm-line").nth(2).textContent(), "    first]]")
+    assert.equal(await get(".cm-lp-internal").count(), 0)
+    await mode("source")
+    assert.deepEqual(await get(".cm-line").allTextContents(), doc.split("\n"))
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("the first token after indented code keeps its brackets without affecting later links", async () => {
+    const doc = "x\n\n    code\n[[target]]\n\nnext [[target]]"
+    await mount(doc)
+    assert.equal(await get(".cm-line").nth(3).textContent(), "[[target]]")
+    assert.equal(await get(".cm-line").nth(5).textContent(), "next target")
+    await cursor(doc.lastIndexOf("target"))
+    assert.equal(await get(".cm-line").nth(5).textContent(), "next [[target]]")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("an unindented HTML comment body preserves the list margin on the following code row", async () => {
+    const doc = "x\n\n- <!--hi\nx-->\n\n  \t**after**\n\nend"
+    await mount(doc)
+    const row = get(".cm-line").nth(5)
+    assert.equal(await row.textContent(), "  \t**after**")
+    assert.equal(await row.evaluate(el => el.classList.contains("cm-lp-list-continuation")), true)
+    await cursor(doc.indexOf("\n\nend") + 1)
+    await key.press("ArrowUp")
+    assert.equal(await head(), doc.indexOf("  \t"))
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("closing bold in a lazy quote does not reopen it in a nested quote", async () => {
+    const doc = "x\n\n**a\n> word**next\n> > z**"
+    await mount(doc)
+    assert.equal(await get(".cm-line").nth(3).textContent(), "> wordnext")
+    assert.equal(await get(".cm-line").nth(4).textContent(), "> > z**")
+    assert.deepEqual(await get(".cm-lp-strong").allTextContents(), ["a", "> word"])
+    await mode("source")
+    assert.deepEqual(await get(".cm-line").allTextContents(), doc.split("\n"))
+    assert.equal(await read(), doc)
   })
 
   await t.test("indented code recognizes only the first opener and leaves later lines literal", async () => {

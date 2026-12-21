@@ -29,6 +29,18 @@ function rank(char: string | undefined) {
   return !char || /\s/.test(char) ? 0 : /[\p{P}\p{S}]/u.test(char) ? 1 : 2
 }
 
+// The same punctuation rules apply when a quote or heading starts a
+// new parse block in the middle of a style.
+export function canClose(symbol: string, size: number, before?: string, after?: string) {
+  if (symbol === "=" || symbol === "~") return size !== 2 || before !== " " || after !== " "
+  const left = rank(before), right = rank(after)
+  return left > 0 && left >= right && !(symbol === "_" && left === 2 && right === 2)
+}
+
+export function formattingPattern() {
+  return /\*{1,3}|_{1,3}|={2,}|~{2,}/g
+}
+
 function scan(cx: InlineContext) {
   const { text, offset } = cx
   const result = new Map<number, Element>()
@@ -58,7 +70,7 @@ function scan(cx: InlineContext) {
       tokens.push(...cx.parser.parseInline(cx.slice(part.from, part.to), part.from))
     else tokens.push(part)
   }
-  const pattern = /\*{1,3}|_{1,3}|={2,}|~{2,}/g
+  const pattern = formattingPattern()
   for (let match; (match = pattern.exec(text));) {
     const start = match.index, size = match[0].length, symbol = match[0][0]
     const from = offset + start, to = from + size
@@ -87,7 +99,7 @@ function scan(cx: InlineContext) {
     let change = 0
     if (symbol === "=" || symbol === "~") {
       const bit = symbol === "=" ? 8 : 4
-      if (active & bit ? size !== 2 || before !== " " || after !== " " : after && !/\s/.test(after))
+      if (active & bit ? canClose(symbol, size, before, after) : after && !/\s/.test(after))
         change = bit
     } else {
       const left = rank(before), right = rank(after)
@@ -95,7 +107,7 @@ function scan(cx: InlineContext) {
       if (symbol !== "_" || left !== 2 || right !== 2) {
         for (const bit of [1, 2]) {
           if (!(size & bit)) continue
-          if (active & bit ? symbols[bit] === symbol && left && left >= right : right && right >= left) {
+          if (active & bit ? symbols[bit] === symbol && canClose(symbol, size, before, after) : right && right >= left) {
             symbols[bit] = symbol
             change |= bit
           }

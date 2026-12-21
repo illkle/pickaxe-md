@@ -1,3 +1,4 @@
+import { continuedFormatting, continuesStyle } from "./continued-formatting.js"
 import { syntaxTree } from "@codemirror/language"
 import type { SyntaxNode } from "@lezer/common"
 import { ChangeSet, EditorSelection, type EditorState, type Line, type SelectionRange } from "@codemirror/state"
@@ -34,10 +35,12 @@ export function clearFormatting(state: EditorState, input: readonly SelectionRan
     const slice = (a: number, b: number) => state.doc.sliceString(a, b)
     syntaxTree(state).iterate({ from: state.doc.lineAt(range.from).from, to: range.to + 4, enter({ name, from, to, node }) {
       if (isLiteral(state, from, to)) return false
+      for (const p of continuedFormatting(state, node)) if (!p.open) remove(p.end, p.to)
       // An escaped wiki alias can look like nested shortcut links to
       // the Markdown parser. Keep it intact even without a wiki module.
       if ((name === "Image" || name === "Link") && /^!?\[\[[^\]\n]+\]\]$/.test(slice(from, to))) return false
-      if ((name === "OpenCode" || name === "InlineCode") && literalInline(node)) return false
+      if ((name === "OpenCode" || name === "InlineCode") && literalInline(node, state)) return false
+      if (continuesStyle(state, node)) return false
       if (name === "InlineComment" || name === "BlockComment") {
         remove(from, from + 2)
         if (to >= from + 4 && slice(to - 2, to) === "%%") remove(to - 2, to)
@@ -55,7 +58,7 @@ export function clearFormatting(state: EditorState, input: readonly SelectionRan
         remove(from, from + 1)
         remove(to - 1, to)
       } else if (name === "Hashtag") {
-        if (!literalInline(node)) remove(from, from + 1)
+        if (!literalInline(node, state)) remove(from, from + 1)
       } else if (name === "QuoteMark" || name === "HeaderMark" || name === "ListMark") {
         const line = state.doc.lineAt(from)
         const rest = line.text.slice(to - line.from)
@@ -67,12 +70,12 @@ export function clearFormatting(state: EditorState, input: readonly SelectionRan
         const color = (name === "ColorMark" || node.parent?.from === from) && slice(from, to).startsWith("==") ? highlightColor(slice(to, to + 2)) : null
         remove(from, to + (color?.symbol?.length ?? 0))
       } else if (name === "EmphasisMark" && node.parent) {
-        if (literalInline(node.parent)) return
+        if (literalInline(node.parent, state)) return
         // A shared triple boundary is one token, even if the bold
         // and italic spans end (or begin) at different positions.
         const adjacent = from === node.parent.from ? node.nextSibling?.firstChild : node.prevSibling?.lastChild
         if (adjacent?.name === "EmphasisMark" && (adjacent.from === to || adjacent.to === from) &&
-            adjacent.parent && !literalInline(adjacent.parent))
+            adjacent.parent && !literalInline(adjacent.parent, state))
           remove(Math.min(from, adjacent.from), Math.max(to, adjacent.to))
         else remove(from, to)
       } else if (["LinkMark", "StrikethroughMark", "CodeMark", "TaskMarker", "ItalicMark", "BoldMark", "BothMark", "StrikeMark"].includes(name)) {

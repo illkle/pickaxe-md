@@ -40,15 +40,19 @@ function advance(doc: Text, tree: Tree, row: Line, previous: QuoteLine): QuoteLi
     const block = n.name === "HTMLBlock" && n.from <= row.from && doc.sliceString(n.from, n.from + 2) !== "</"
     const tag = n.name === "HTMLTag" && text.startsWith("<") && !text.startsWith("</") &&
       tree.resolve(row.from, 1).name === "HTMLTag" && !/<\/[\w-]+>[^<]+</.test(text)
-    if (block || tag)
+    const comment = n.name === "Comment" && n.from <= row.from && (n.from < row.from || n.to > row.to)
+    if (block || tag || comment)
       return { start: previous.start, depth: 0, next: previous.next }
-    if (n.name === "FencedCode" && n.from <= row.from + 3 && n.from >= row.from) return none
+    if (n.name === "FencedCode" && n.from <= row.from + 3 && n.from >= row.from)
+      return n.from > row.from ? { start: previous.start, depth: previous.next, next: 0 } : none
   }
   // An unindented heading or item interrupts lazy prose. When its
   // marker is indented, the previous rail survives on the first line.
-  if (fence.test(text)) return none
-  if (itemOrHeading.test(text) && !rule.test(text))
-    return text.startsWith(" ") ? { start: previous.start, depth: previous.next, next: 0 } : none
+  if (fence.test(text) || itemOrHeading.test(text) && !rule.test(text)) {
+    const first = tree.resolve(row.from, 1)
+    if (first.name !== "Comment" || first.from >= row.from)
+      return text.startsWith(" ") ? { start: previous.start, depth: previous.next, next: 0 } : none
+  }
   return previous.depth === previous.next ? previous : { ...previous, depth: previous.next }
 }
 

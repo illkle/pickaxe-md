@@ -15,6 +15,9 @@ export function reference(state: EditorState, label: string) {
       if (node.name !== "LinkReference") return
       const key = node.node.getChild("LinkLabel"), url = node.node.getChild("URL")
       if (!key || !url || url.from <= key.to) return
+      // An unfinished definition can contain inline links in its prose.
+      // Only a destination immediately following the label can resolve it.
+      if (!/^[ \t]*\n?[ \t]*$/.test(state.doc.sliceString(key.to + 1, url.from))) return
       const id = state.doc.sliceString(key.from + 1, key.to - 1).trim().toLowerCase()
       if (!found.has(id)) found.set(id, state.doc.sliceString(url.from, url.to))
     } })

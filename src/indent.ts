@@ -91,14 +91,16 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
   if (!match) return
   const prefix = match[0], blank = prefix.length === line.length && !prefix.includes(">")
   const pos = blank ? previousPosition(doc, line) : line.from + prefix.length
-  let quote = false, item = false, nestedMarker = false, quotedCode = false
+  let quote = false, item = false, nestedMarker = false, quotedCode = false, indentedCode = false
   const leading = /^[ \t]*/.exec(prefix)![0]
   for (let n: SyntaxNode | null = tree.resolve(pos, blank || pos === line.to ? -1 : 1); n; n = n.parent) {
+    if (n.name === "QuotedCode") quotedCode = true
     if (n.name === "FencedCode") {
       if (n.parent?.name !== "Blockquote") return
       quotedCode = true
     }
-    if (n.name === "CodeBlock" || n.name === "HTMLBlock") return
+    if (n.name === "HTMLBlock") return
+    if (n.name === "CodeBlock") indentedCode = true
     if (n.name === "Blockquote" && quoteStart(doc, n)) {
       quote = true
       if (n.from < line.from) item = false
@@ -114,16 +116,17 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
       // list padding. A checkbox is part of the label for this purpose.
       const parent = doc.lineAt(mark.from)
       const width = mark.to - parent.from + 1
-      item = mark.from < line.from && leading.length >= width && continues(doc, parent, line, width) &&
+      item = mark.from < line.from && leading.length >= width && continues(doc, parent, line, width, n) &&
         (!quote || line.text.startsWith(leading + ">") && n.getChild("Blockquote")?.from === line.from + leading.length)
     }
   }
+  if (indentedCode && !item) return
   const bars = prefix.split(">").length - 1
   const rest = line.text.slice(prefix.length)
   const marker = /^(?:[-*+]|\d+[.)])[ \t](?:\[(.)\] )?/.exec(rest)
   // A marker too deep for a child item is prose. Its indentation is
   // still an independent tab context within the surrounding list.
-  if (marker && (item || nestedMarker) && !bars) {
+  if (marker && !indentedCode && (item || nestedMarker) && !bars) {
     item = false
     if (leading.includes("\t"))
       ranges.push(Decoration.mark({ class: "cm-lp-mixed-indent" }).range(line.from, line.from + leading.length))
@@ -152,6 +155,12 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
       ranges.push(Decoration.mark({ class: "cm-lp-partial-indent" }).range(to - trailing, to))
       if (rest) hang = "calc(" + hang + " + 1em)"
     }
+  }
+  if (indentedCode) {
+    // Inside a list the indent keeps the list's tab stops and inset.
+    // The code itself has no hanging indent when it wraps.
+    ranges.push(Decoration.line({ class: "cm-lp-list-continuation" }).range(line.from))
+    return
   }
   ranges.push(Decoration.line({ attributes: {
     class: "cm-lp-hanging" + (item ? " cm-lp-list-continuation" : ""), style: "--cm-lp-hang:" + hang,

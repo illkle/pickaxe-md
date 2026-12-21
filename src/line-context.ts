@@ -1,29 +1,54 @@
 import { countColumn, type Line, type Text } from "@codemirror/state"
-import type { SyntaxNode } from "@lezer/common"
+import { NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
+
+// The first row after indented code resets %% comment styling. A
+// closing marker on that row still belongs to the comment.
+export function commentStart(tree: Tree, row: Line, from: number, to: number) {
+  if (row.from <= from) return from
+  const last = tree.resolve(row.from - 1, -1)
+  const code = last.name === "CodeText" ? last.parent : last
+  if (code?.name !== "CodeBlock" || code.to !== row.from - 1) return row.from
+  if (row.to < to) return row.to
+  return row.text.slice(0, to - row.from).endsWith("%%") ? to - 2 : to
+}
 
 // Lezer may keep lazy text in the same list paragraph even when its
 // indentation ends the visible list. Check each intervening row once.
-const continuation = new WeakMap<Text, Map<string, { through: number, ended: boolean }>>()
-export function continues(doc: Text, parent: Line, line: Line, width: number) {
-  if (line.number <= parent.number + 1) return true
-  let cache = continuation.get(doc)
-  if (!cache) continuation.set(doc, cache = new Map())
-  const key = parent.from + "/" + width
-  let progress = cache.get(key)
-  if (!progress) cache.set(key, progress = { through: parent.number, ended: false })
-  while (!progress.ended && progress.through < line.number - 1) {
-    const row = doc.line(progress.through + 1)
-    if (row.text.trim() && countColumn(/^[ \t]*/.exec(row.text)![0], 4) < width) progress.ended = true
-    else progress.through++
+const continuation = new NodeWeakMap<{ width: number, through: number, ended: boolean }>()
+export function continues(doc: Text, parent: Line, line: Line, width: number, item: SyntaxNode) {
+  // Offsets are relative to the list item so a reused syntax node
+  // remains valid after an insertion higher up in the document.
+  const before = line.number - parent.number - 1
+  if (before <= 0) return true
+  let progress = continuation.get(item)
+  if (!progress || progress.width !== width)
+    continuation.set(item, progress = { width, through: 0, ended: false })
+  while (!progress.ended && progress.through < before) {
+    const row = doc.line(parent.number + progress.through + 1)
+    if (row.text.trim() && countColumn(/^[ \t]*/.exec(row.text)![0], 4) < width) {
+      // Literal lines inside an HTML comment do not outdent the item.
+      const first = item.resolve(row.from, 1)
+      if (first.name !== "Comment" || first.from >= row.from) {
+        progress.ended = true
+        break
+      }
+    }
+    progress.through++
   }
-  return progress.through >= line.number - 1
+  return progress.through >= before
+}
+
+// Structural indentation counts a tab as four columns even when a
+// proportional space precedes it.
+export function indentColumns(indent: string) {
+  return indent.length + 3 * (indent.match(/\t/g)?.length ?? 0)
 }
 
 // Four columns of indentation require a containing list. Lezer may
 // still supply a parent after a lazy, unindented paragraph. That parent
 // no longer makes a following indented marker part of the list.
 function withinMargin(doc: Text, row: Line, node: SyntaxNode, indent: string) {
-  const columns = indent.length + 3 * (indent.match(/\t/g)?.length ?? 0)
+  const columns = indentColumns(indent)
   if (columns < 4) return true
   for (let p = node.parent; p; p = p.parent) {
     if (p.name !== "ListItem" || p.from >= row.from) continue
@@ -32,7 +57,7 @@ function withinMargin(doc: Text, row: Line, node: SyntaxNode, indent: string) {
     const parent = doc.lineAt(marker.from)
     if (!/^[ \t]*$/.test(parent.text.slice(0, marker.from - parent.from))) continue
     const width = countColumn(parent.text.slice(0, marker.to - parent.from), 4) + 1
-    if (columns < width + 4 && continues(doc, parent, row, width)) return true
+    if (columns < width + 4 && continues(doc, parent, row, width, p)) return true
   }
   return false
 }
@@ -57,7 +82,8 @@ export function quoteStart(doc: Text, node: SyntaxNode) {
   const row = doc.lineAt(node.from), before = row.text.slice(0, node.from - row.from)
   if (!/^[ \t>]*$/.test(before)) return false
   const leading = before.split(">")[0]
-  if (withinMargin(doc, row, node, leading)) return true
+  const parent = node.parent?.parent?.name
+  if (parent === "NoteDefinition" || parent === "LinkReference" || withinMargin(doc, row, node, leading)) return true
   // A tab following spaces occupies four columns for this test even
   // if Lezer has already closed the previous indented child list.
   if (row.number <= 1 || !/ \t/.test(leading)) return false

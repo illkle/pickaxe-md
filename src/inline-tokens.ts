@@ -34,3 +34,14 @@ export function codePrefix(text: string) {
   const end = addressEnd(text, 0, text.includes("@"))
   return end > 0 ? { marker: "url", length: end } : null
 }
+
+// A wiki opener tokenized on the first row of indented code can
+// continue after a blank. Keep these offsets local to the code block.
+// They never become link destinations or request external resources.
+export function* codeLabels(text: string) {
+  for (const match of text.matchAll(/\[\[([^[\]\n]+)\]\]/g)) {
+    const from = match.index, end = from + match[0].length - 2
+    const pipe = match[1].indexOf("|")
+    yield { from, start: from + 2, pipe: pipe < 0 ? -1 : from + 2 + pipe, end, to: end + 2 }
+  }
+}

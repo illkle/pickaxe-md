@@ -1,8 +1,8 @@
+import { inlineSpans } from "./continued-formatting.js"
 import { syntaxTree } from "@codemirror/language"
 import { EditorSelection, type ChangeSet, type EditorState, type SelectionRange, type Text } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
 import { selectionStyles } from "./format-state.js"
-import { formattingSpans } from "./inline-runs.js"
 import { isLiteral } from "./index.js"
 import { literalInline, styledParts } from "./inline-literals.js"
 import { clearFormatting, lineContent, toggleComments, toggleHighlights } from "./format-ranges.js"
@@ -48,16 +48,13 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
   const found: Span[] = []
   syntaxTree(state).iterate({ from: Math.max(0, from - 1), to: to + 1, enter(node) {
     if (isLiteral(state, node.from, node.to)) return false
-    if (node.name === "FormattingRun") {
-      for (const part of formattingSpans(node.node)) {
-        if (marker(part.kind) === mark && part.from <= to && part.to >= from) found.push({ ...part, width: mark.length })
-      }
-      return
+    for (const part of inlineSpans(state, node)) {
+      if (marker(part.kind) === mark && part.from <= to && part.to >= from) found.push({ ...part, width: mark.length })
     }
     const open = node.name.startsWith("Open")
     const delim = open ? ({ OpenItalic: "*", OpenStrong: "**", OpenStrike: "~~",
       OpenHighlight: "==", OpenCode: "`" } as Record<string, string>)[node.name] : marks[node.name]
-    if (!delim || (mark && delim !== mark) || literalInline(node.node)) return
+    if (!delim || (mark && delim !== mark) || literalInline(node.node, state)) return
     const width = delim.length
     if (delim === "`" && state.doc.lineAt(node.from).to < node.to) {
       // Multi-line inline code is styled continuously, but its command

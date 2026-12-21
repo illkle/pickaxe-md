@@ -239,11 +239,12 @@ const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers, add
       previewSource: { from, to: refs.end } }).range(line.to, to))
     return true
   }
-  render(outer, outer.from, state.doc.line(refs.lastBody).to, 1, title)
+  if (refs.lastBody >= line.number) render(outer, outer.from, state.doc.line(refs.lastBody).to, 1, title)
   if (refs.lastBody < last) {
     // The editor treats these blocks as one unit. Reading Markdown
     // places them after the tinted box, even when it is collapsed.
-    const rest = calloutBody(outer, state, refs.lastBody, last, 0, ranges, wrappers, refs, from, render)
+    const edit = refs.lastBody < line.number ? new TitleEnd(from, refs.end, true) : undefined
+    const rest = calloutBody(outer, state, refs.lastBody, last, 0, ranges, wrappers, refs, from, render, edit)
     wrappers.push(BlockWrapper.create({ tagName: "div", rank: 99.9, attributes: {
       class: "cm-lp-callout-tail cm-lp-reading" + rest,
     } }).range(state.doc.line(refs.lastBody + 1).from, refs.limit))
@@ -365,6 +366,8 @@ export const callouts = [expanded, display, containers.from(display, value => va
   gestures, blockEdges, calloutBodyTheme, calloutMenu(kinds), EditorView.baseTheme({
   ".cm-content > :is(.cm-lp-callout-box,.cm-lp-callout-group)": { marginInline: "6px 2px", outline: "none" },
   ".cm-content > :is(.cm-lp-callout-box,.cm-lp-callout-group):hover": { outline: "1px solid var(--cm-lp-border,#8885)" },
+  ".cm-lp-callout-standalone": { position: "relative" },
+  ".cm-lp-callout-standalone pre button": { insetInlineEnd: "2.75em" },
   ".cm-lp-callout-box": {
     position: "relative", paddingInline: "1.5em .75em", borderRadius: "4px",
     backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",

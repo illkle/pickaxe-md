@@ -1,7 +1,7 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { owner } from "./inline-editor.js"
 import { syntaxTree } from "@codemirror/language"
-import { lastDefinitionLine } from "./definition.js"
+import { definitionContinuation, lastDefinitionLine } from "./definition.js"
 import { definitionTarget, reference } from "./link-reference.js"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
@@ -36,7 +36,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         kind === "external" ? event => options.onOpenLink!(value, owner(view), event) : undefined) : [],
       EditorView.baseTheme({
         ".cm-line.cm-lp-link-definition": { fontSize: ".875em" },
-        ".cm-lp-link-id": { fontSize: ".8em", color: "var(--cm-lp-muted,#888)" },
+        ".cm-lp-link-id": { position: "relative", top: "-.3em", fontSize: ".8em", color: "var(--cm-lp-muted,#888)" },
         ".cm-lp-link-title": { color: "var(--cm-lp-muted,#888)" },
         ".cm-lp-link-icon": {
           display: "inline", paddingInlineEnd: ".9em", wordBreak: "break-all",
@@ -104,8 +104,11 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         const active = source || previewRanges(state).some(r => r.from <= end && r.to >= from)
         if (from === line.from && state.sliceDoc(from, from + 2) !== "[^") {
           const style = Decoration.line({ class: "cm-lp-link-definition" })
-          for (let i = line.number, last = lastDefinitionLine(state.doc, ref.to); i <= last; i++)
-            ranges.push(style.range(state.doc.line(i).from))
+          for (let i = line.number, last = lastDefinitionLine(state.doc, ref.to); i <= last; i++) {
+            const row = state.doc.line(i)
+            if (i !== line.number && !definitionContinuation.test(row.text)) break
+            ranges.push(style.range(row.from))
+          }
           ranges.push(Decoration.mark({ class: "cm-lp-link-id" }).range(from, end))
         } else {
           ranges.push(Decoration.mark({ class: "cm-lp-link-label" }).range(from, end))

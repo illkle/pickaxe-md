@@ -320,7 +320,7 @@ test("Chrome editing interactions", async t => {
     ]) {
       const doc = "x\n\na " + markdown + " tail\n\ny"
       await mount(doc)
-      const mark = page.locator(".cm-lp-" + cls)
+      const mark = page.locator(".cm-lp-" + cls + ":not(.cm-lp-mark)")
       await mark.dblclick()
       await page.waitForFunction(() => !!view.contentDOM.querySelector(".cm-lp-mark"))
       assert.deepEqual(await selection(), [5, 5 + markdown.length], markdown)

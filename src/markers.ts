@@ -35,6 +35,9 @@ interface InlineRun {
   to: number
   gaps?: { from: number, to: number }[]
 }
+// The inline feature can continue a style into another block. Nested
+// links and inline styles share its reveal boundary when installed.
+export const outerSpans = Facet.define<(state: EditorState, block: SyntaxNode) => readonly InlineRun[]>()
 const neighbors = new WeakMap<Tree, Map<number, InlineRun>>()
 function inlineRun(state: EditorState, node: SyntaxNode) {
   const tree = syntaxTree(state)
@@ -66,7 +69,15 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
   while (outer.parent && span.test(outer.parent.name)) outer = outer.parent
   const line = state.doc.lineAt(at)
   const run = inlineRun(state, outer)
-  let from = run.from
+  let from = run.from, to = run.to
+  if (outer.parent) {
+    for (const get of state.facet(outerSpans)) for (const parent of get(state, outer.parent)) {
+      if (parent.from <= from && to <= parent.to) {
+        from = parent.from
+        to = parent.to
+      }
+    }
+  }
   if (from < line.from) {
     from = line.from + /^[ \t]*/.exec(line.text)![0].length
     // Inside a continuing quote, the marker and intervening spaces
@@ -74,9 +85,14 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
     if (line.text[from - line.from] === ">" && syntaxTree(state).resolve(from, 1).name === "QuoteMark")
       from = line.from + /^[ \t>]+/.exec(line.text)![0].length
   }
-  if (from > line.from && outer.parent?.parent?.name === "ListItem" &&
-      /^\s*\d+[.)] $/.test(line.text.slice(0, from - line.from))) from = line.from
-  let to = Math.min(line.to, run.to)
+  // Numbered labels reveal the first formatted run from the number
+  // itself, including its whole separator but excluding any indentation.
+  if (from > line.from && outer.parent?.parent?.name === "ListItem") {
+    const marker = outer.parent.parent.getChild("ListMark")
+    if (marker && marker.from >= line.from && /^\d+[.)][ \t]+$/.test(line.text.slice(marker.from - line.from, from - line.from)))
+      from = marker.from
+  }
+  to = Math.min(line.to, to)
   if (run.gaps) {
     let low = 0, high = run.gaps.length
     while (low < high) {
@@ -87,6 +103,9 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
     if (low) from = Math.max(from, run.gaps[low - 1].to)
     if (low < run.gaps.length) to = Math.min(to, run.gaps[low].from)
   }
+  return touchesRun(state, from, to, at)
+}
+export function touchesRun(state: EditorState, from: number, to: number, at: number) {
   // Embedded HTML has its own editing surface. Its edges split the
   // surrounding formatting into independently revealed pieces.
   for (const set of state.facet(literalRanges)) {

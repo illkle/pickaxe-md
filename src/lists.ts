@@ -1,4 +1,5 @@
 import { inside, linePrefix } from "./list-editing.js"
+import { syntaxTree } from "@codemirror/language"
 import type { EditorState, Line, SelectionRange } from "@codemirror/state"
 import type { Command, KeyBinding } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
@@ -39,12 +40,15 @@ export const lists: PreviewFeature = {
     const end = task ? next.firstChild?.to ?? ref.to : ref.to
     const active = previewRanges(state).some(r => r.from <= end && r.to >= ref.from)
     const ordered = marker.parent?.parent?.name === "OrderedList"
-    const width = line.text[ref.to - line.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(ref.from, ref.to), task, false, active)
+    // Only a single space joins a checkbox to its bullet. With a
+    // wider gap the bullet and task remain separate editing targets.
+    const joined = task && next.from === ref.to + 1 && line.text[ref.to - line.from] === " "
+    const width = line.text[ref.to - line.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(ref.from, ref.to), joined, false, active)
     ranges.push(Decoration.line({ attributes: {
       class: "cm-lp-hanging",
       style: `--cm-lp-hang:calc(${indentWidth(prefix)} + ${width})`,
     } }).range(line.from))
-    if (!active && task && !ordered) {
+    if (!active && joined && !ordered) {
       ranges.push(hidden.range(ref.from, next.from))
       return
     }
@@ -59,7 +63,14 @@ export { listKeys } from "./list-editing.js"
 
 function prefix(state: EditorState, line: Line) {
   const match = linePrefix(line.text)
-  const item = !!match.marker && !inside(state, line, true)
+  // A fence starting in a label uses the code block's horizontal
+  // coordinate system for all lines, including its opening bullet.
+  let item = !!match.marker && !inside(state, line, true)
+  if (item) {
+    const start = match.size + /^[ \t]*/.exec(line.text.slice(match.size))![0].length
+    const node = syntaxTree(state).resolve(line.from + start, 1)
+    if (node.name === "CodeMark" && node.parent?.name === "FencedCode") item = false
+  }
   return { item, pos: line.from + (item ? match.size : match.lead.length) }
 }
 
