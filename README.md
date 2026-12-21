@@ -8,7 +8,28 @@ The `core()` preset includes inline formatting, headings, lists, tasks, blockquo
 
 Run `npm ci` and `npm run demo` in the checkout, then open [the local demo](http://127.0.0.1:5303/). Set `PORT` to change the loopback port. Use the note selector or open the [extended example](http://127.0.0.1:5303/#extended) to try the optional modules. Open the [folding example](http://127.0.0.1:5303/#folding) to try nested headings, lists and the fold-all controls. Each sample has an independent draft. Edits stay in the current browser’s local storage. Switch between Live Preview and Source to compare the rendered note with its Markdown.
 
-## Install from a local archive
+## Install from GitHub Releases
+
+Open [Releases](https://github.com/illkle/pickaxe-md/releases) and copy the link to the attached `pickaxe-md-<version>.tgz` asset. The automatic source archives lack the compiled files. Replace `<asset-url>` below with the full link and commit your application's lockfile to pin the build.
+
+```sh
+npm install "<asset-url>" \
+  @codemirror/state@6 @codemirror/view@^6.43.0 @codemirror/language@6 \
+  @codemirror/commands@6 @codemirror/autocomplete@6 \
+  @codemirror/lang-markdown@6 @lezer/common@1 @lezer/markdown@1
+```
+
+The package ships as ESM with TypeScript declarations. Keep one copy of each CodeMirror package in your app. Nested callouts use ranked block wrappers from `@codemirror/view` 6.43 or later. Install all the peers above for `pickaxe-md/core`. The root engine only requires state, view, language, and Lezer common. The editor helpers use commands and autocomplete. The syntax extension uses Lezer Markdown.
+
+## Cut a release
+
+Every push to `main` creates a GitHub prerelease with version `<package.json version>-canary.<run ID>.<attempt>`. A rerun of the full workflow gets a new version. Canaries never replace the latest stable release.
+
+For a stable release, open [Actions → Release](https://github.com/illkle/pickaxe-md/actions/workflows/release.yml), select **Run workflow** on `main`, and enter an unused version such as `0.1.0` without a `v` prefix. The workflow tags the tested commit as `v<version>` and attaches `pickaxe-md-<version>.tgz`. It sets the package version only on the runner. Update the base version in the repository separately when starting a new development cycle.
+
+Both paths run `npm test` (including the build), pack the library and install the archive in a clean project to check the version, ESM imports and TypeScript declarations. The package stays marked `private` to prevent publishing to the npm registry.
+
+## Build a local archive
 
 In the library checkout, use Node.js 26 and npm to build and test the package.
 
@@ -18,18 +39,10 @@ npm test
 npm run test:browser  # requires a local installation of Google Chrome
 npm run test:parity   # replay the macOS navigation fixtures in Chrome
 npm pack
+node scripts/check-package.mjs
 ```
 
-In your application, replace the path below with the archive you just built.
-
-```sh
-npm install /path/to/pickaxe-md-0.1.0.tgz \
-  @codemirror/state@6 @codemirror/view@^6.43.0 @codemirror/language@6 \
-  @codemirror/commands@6 @codemirror/autocomplete@6 \
-  @codemirror/lang-markdown@6 @lezer/common@1 @lezer/markdown@1
-```
-
-The package is private and ships as ESM with TypeScript declarations. Keep one copy of each CodeMirror package in your app. Nested callouts use ranked block wrappers from `@codemirror/view` 6.43 or later. Install all the peers above for `pickaxe-md/core`. The root engine only requires state, view, language, and Lezer common. The editor helpers use commands and autocomplete. The syntax extension uses Lezer Markdown.
+Use the local archive path in place of `<asset-url>` in the install command above.
 
 ## Start with one preset
 
