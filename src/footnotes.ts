@@ -1,6 +1,7 @@
 import { previewMode } from "./index.js"
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
 import type { MarkdownParser } from "@lezer/markdown"
+import { reading } from "./reading-syntax.js"
 import { inlineNoteEnd } from "./inline-note.js"
 import { Text } from "@codemirror/state"
 import { Decoration, EditorView, type Command } from "@codemirror/view"
@@ -17,7 +18,7 @@ export const footnotes: CoreFeature = {
     defineNodes: ["NoteRef", "InlineNote", "OpenInlineNote", { name: "NoteDefinition", block: true }, "NoteLabel"],
     parseBlock: [{
       name: "NoteDefinition", before: "LinkReference",
-      endLeaf(_cx, line) { return !line.pos && definition.test(line.text) },
+      endLeaf(cx, line) { return !line.pos && definition.test(line.text) && !cx.parentType(0).prop(reading) },
       parse(cx, line) {
         const match = definition.exec(line.text.slice(line.pos))
         if (!match) return false
@@ -25,7 +26,7 @@ export const footnotes: CoreFeature = {
         // Definitions start in column zero. An indented reference or
         // one inside a quote/list must not take over as the jump target.
         if (/^(?: {4}| *\t)/.test(line.text) && cx.parentType().name === "Document") return false
-        if (line.pos) {
+        if (line.pos && !cx.parentType(0).prop(reading)) {
           const content = line.text.slice(line.pos)
           cx.addElement(cx.elt("Paragraph", start, start + content.length, cx.parser.parseInline(content, start)))
           cx.nextLine()

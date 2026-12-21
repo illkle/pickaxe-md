@@ -1,10 +1,11 @@
+import { syntaxTree } from "@codemirror/language"
 import type { Text } from "@codemirror/state"
 import type { SyntaxNode } from "@lezer/common"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
 import { touchesInline } from "./markers.js"
 import { previewBlocks } from "./preview-blocks.js"
-import { containersChanged, insideContainer } from "./static-block.js"
+import { containersChanged, containerSource, insideContainer } from "./static-block.js"
 import { quoteStart } from "./line-context.js"
 import { quoteDepth } from "./quote-context.js"
 
@@ -41,10 +42,19 @@ class Rule extends WidgetType {
 // A divider occupies its own visual line. Any indentation or quote
 // prefix before it stays editable without revealing the rule itself.
 const divider = Decoration.replace({ widget: new Rule(), block: true, renderedLine: true })
-const dividers = previewBlocks("HorizontalRule", (node, state, ranges) => {
+const dividers = previewBlocks(["HorizontalRule", "SetextHeading2"], (node, state, ranges, _wrappers, boundary) => {
+  // A line of dashes following lazy quote text is a divider even when
+  // Lezer closed the quote earlier and parsed a Setext heading.
+  if (node.name === "SetextHeading2") {
+    const marker = node.getChild("HeaderMark")
+    if (!marker || marker.to - marker.from < 3 || !quoteDepth(state.doc, syntaxTree(state), state.doc.lineAt(node.from))) return
+    node = marker
+    boundary(marker.from)
+  }
   if (listRule(node, state.doc) || insideContainer(state, node)) return
   const { from, to } = node, line = state.doc.lineAt(from)
-  const raw = previewMode(state) === "source" || previewRanges(state).some(r => r.from <= to && r.to >= from)
+  const raw = previewMode(state) === "source" || state.facet(containerSource).some(test => test(state, node)) ||
+    previewRanges(state).some(r => r.from <= to && r.to >= from)
   if (!raw) ranges.push(divider.range(from, to))
   if (raw || line.from < from) {
     ranges.push(Decoration.line({ attributes: {

@@ -8,7 +8,7 @@ import { definitionTarget } from "./link-reference.js"
 import { literalInline } from "./inline-literals.js"
 import { htmlTag } from "./html-tags.js"
 import { headingStart, listStart, quoteStart } from "./line-context.js"
-import { quoteDepth } from "./quote-context.js"
+import { calloutLabel, quoteDepth, quoteLine } from "./quote-context.js"
 import { codeTokenEdges, type CodeTokenizer } from "./markers.js"
 
 // The syntax shortcut walks formatted runs, including punctuation, and
@@ -87,6 +87,12 @@ function stops(state: EditorState) {
   const lists: ListStart[] = []
   const html: { from: number, to: number, depth: number }[] = []
   const containers = new Set<number>()
+  // Inside a lazy quote, text after a definition marker resumes
+  // quote styling after its separator. Plain definitions have no run.
+  function definitionBody(end: number) {
+    const row = state.doc.lineAt(end)
+    if (containers.has(row.from) && quoteDepth(state.doc, tree, row)) edge(end + /^[ \t]*/.exec(row.text.slice(end - row.from))![0].length)
+  }
   tree.iterate({ enter(n) {
     const { name, from, to } = n
     if (from < prefixEnd && to <= prefixEnd) return false
@@ -105,13 +111,15 @@ function stops(state: EditorState) {
       if (state.doc.lineAt(from).to < to) lines(from, to, true)
       else add(from, to)
     } else if (name === "Blockquote") {
-      const last = Math.min(state.doc.lines, state.doc.lineAt(to).number + 1)
+      let last = state.doc.lineAt(to).number
+      if (last <= throughQuote) return
+      while (last < state.doc.lines && quoteLine(state.doc, tree, state.doc.line(last)).next) last++
       for (let i = Math.max(throughQuote + 1, state.doc.lineAt(from).number); i <= last; i++) {
         const row = state.doc.line(i)
         if (!quoteDepth(state.doc, tree, row)) continue
         containers.add(row.from)
         const explicit = row.text.match(/^[ \t]*(?=>)/)?.[0]
-        const firstPrefix = explicit && (i === 1 || !quoteDepth(state.doc, tree, state.doc.line(i - 1)))
+        const firstPrefix = explicit && (i === 1 || !quoteLine(state.doc, tree, state.doc.line(i - 1)).next)
         add(row.from + (firstPrefix ? explicit.length : 0), row.to)
         edge(row.from + /^[ \t]*/.exec(row.text)![0].length)
       }
@@ -120,6 +128,8 @@ function stops(state: EditorState) {
       if (!name.startsWith("ATX") || headingStart(state.doc, n.node) &&
           !/^#+\t/.test(text(from, Math.min(to, from + 7)))) lines(from, to, true)
     } else if (name === "FencedCode") {
+      // A quoted fence keeps each intervening quote prefix as a stop.
+      if (quoteDepth(state.doc, tree, state.doc.lineAt(from))) return
       lines(from, to)
       for (const tokenize of code) tokenize(state, n.node, edge)
       for (let i = state.doc.lineAt(from).number, last = state.doc.lineAt(to).number; i <= last; i++)
@@ -161,9 +171,9 @@ function stops(state: EditorState) {
       add(name === "ListMark" ? row.from : from, row.to)
       const spaces = / {2,}$/.exec(row.text)
       if (spaces) for (let i = row.from + spaces.index; i < row.to; i++) edge(i)
-      const suffix = name === "QuoteMark" ? /^[ \t]*(?:\[![\w-]+\][+-]?[ \t]*)?/.exec(tail) :
-        name === "HeaderMark" ? /^[ \t]?/.exec(tail) : /^[ \t]*/.exec(tail)
+      const suffix = name === "HeaderMark" ? /^[ \t]?/.exec(tail) : /^[ \t]*/.exec(tail)
       prefixEnd = to + (suffix?.[0].length ?? 0)
+      if (name === "QuoteMark") prefixEnd += calloutLabel(state.doc, tree, row, prefixEnd)?.length ?? 0
       add(from, prefixEnd)
     } else if (name === "EmphasisMark") {
       // The adjacent * and ** of a triple emphasis run are one stop.
@@ -191,7 +201,9 @@ function stops(state: EditorState) {
       }
       if (parent !== "Link" && parent !== "Image") add(from, to)
     } else if (name === "LinkLabel") {
-      add(from, to + Number(n.node.parent?.name === "LinkReference"))
+      const definition = n.node.parent?.name === "LinkReference"
+      add(from, to + Number(definition))
+      if (definition) definitionBody(to + 1)
       if (from + 2 < to) { edge(from + 1); edge(to - 1) }
     } else if (name === "TaskMarker") {
       add(from, to)
@@ -201,6 +213,7 @@ function stops(state: EditorState) {
     } else if (name === "TableDelimiter") {
       for (const match of text(from, to).matchAll(/\|/g)) add(from + match.index, from + match.index + 1)
     } else if (name.endsWith("Mark")) {
+      if (name === "CodeMark" && n.node.parent?.name === "FencedCode") return
       if (name === "LinkMark" && n.node.parent?.name === "LinkReference") return
       add(from, to)
       if (name === "LinkMark") {
@@ -224,6 +237,7 @@ function stops(state: EditorState) {
       add(from, end)
       edge(from + 2)
       edge(end - (name === "NoteLabel" ? 2 : 1))
+      if (name === "NoteLabel") definitionBody(end)
     } else if (name === "NoteDefinition") {
       // Only the label and indentation have a style. Plain prose at the
       // end of the definition is reached from within the same line.

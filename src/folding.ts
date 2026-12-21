@@ -2,6 +2,7 @@ import { nativeSelection } from "./dom-selection.js"
 import { countColumn, EditorState, Facet, Prec, type Extension, type Line, type Range, type StateEffect } from "@codemirror/state"
 import { codeFolding, ensureSyntaxTree, foldedRanges, foldEffect, foldService, syntaxTree, unfoldAll, unfoldCode, unfoldEffect } from "@codemirror/language"
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
+import { quoteDepth } from "./quote-context.js"
 import { indentWidth } from "./indent.js"
 import type { Tree } from "@lezer/common"
 export { unfoldAll }
@@ -49,7 +50,7 @@ function sections(state: EditorState, tree = syntaxTree(state), visible?: { firs
     const line = doc.lineAt(n.from)
     if (heading[1] === "ATX") {
       if (line.from === n.from && /^#{1,6}( |$)/.test(line.text)) headings.set(line.from, Number(heading[2]))
-    } else {
+    } else if (!quoteDepth(doc, tree, line)) {
       const underline = doc.lineAt(n.to)
       if (underline.number > 1 && /^(?:=+|-{2,})\s*$/.test(underline.text))
         headings.set(doc.line(underline.number - 1).from, Number(heading[2]))

@@ -4,7 +4,9 @@ import { outlineIcon } from "./icon.js"
 import { CalloutNotes, passage, references } from "./callout-text.js"
 import { EditorSelection, EditorState, Text, StateEffect, StateField, type ChangeSpec } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
-import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
+import type { SyntaxNode, Tree } from "@lezer/common"
+import { syntaxTree } from "@codemirror/language"
+import { quoteLine } from "./quote-context.js"
 import { extendNestedSelection, previewBlocks } from "./preview-blocks.js"
 import { containers, containerSource } from "./static-block.js"
 import { calloutBody, calloutBodyTheme } from "./callout-body.js"
@@ -149,52 +151,59 @@ function header(from: number, state: EditorState) {
   return { line, start, end, icon, color, label, open, type, metadata: meta.join("|") }
 }
 
-// A line entirely owned by an HTML element is no longer a quote line.
-// The preceding opener still belongs to the callout. Keep the remaining
-// source outside the disclosure, its edit command and its local notes.
-const extents = new NodeWeakMap<number>()
-function calloutEnd(state: EditorState, outer: SyntaxNode) {
-  const known = extents.get(outer)
-  if (known != null) return outer.from + known
-  const cursor = outer.cursor()
-  let end = outer.to
-  while (cursor.next(cursor.name !== "FencedCode" && cursor.name !== "CodeBlock") && cursor.from < outer.to) {
-    if (cursor.name !== "HTMLBlock" || state.doc.sliceString(cursor.from, cursor.from + 2) === "</") continue
-    const row = state.doc.lineAt(cursor.from)
-    if (cursor.to > row.to && state.doc.line(row.number + 1).to <= cursor.to) {
-      end = row.to
+// The quoted range can end before the Lezer block (a line consumed
+// entirely by HTML) or after it (lazy text after a heading or fence).
+const extents = new WeakMap<Tree, Map<number, number>>()
+function calloutEnd(state: EditorState, start: number) {
+  const { doc } = state, tree = syntaxTree(state)
+  let ends = extents.get(tree)
+  if (!ends) extents.set(tree, ends = new Map())
+  const known = ends.get(start)
+  if (known != null) return known
+  let row = doc.lineAt(start)
+  while (row.number < doc.lines && row.to < tree.length) {
+    const next = doc.line(row.number + 1)
+    const quote = quoteLine(doc, tree, next)
+    if (!quote.depth || quote.start !== start) {
+      // The leading spaces of an indented fence still belong to this
+      // block. Editing the callout includes the entire opening line.
+      if (/^ {1,3}(?:`{3,}|~{3,})/.test(next.text) && quoteLine(doc, tree, row).next) row = next
       break
     }
+    row = next
   }
-  extents.set(outer, end - outer.from)
-  return end
+  ends.set(start, row.to)
+  return row.to
 }
 
 const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers, addBoundary) => {
   // A marker inside a plain quote or on the same line as a bullet stays
   // literal. The outer box owns the entire indentation and all children.
-  const from = state.doc.lineAt(outer.from).from
+  const line = state.doc.lineAt(outer.from), from = line.from
   if (state.doc.sliceString(from, outer.from).trim()) return
   const title = header(outer.from, state)
-  if (!title) return
-  const end = calloutEnd(state, outer)
-  if (end < outer.to) addBoundary(end)
+  if (!title || quoteLine(state.doc, syntaxTree(state), line).start !== outer.from) return
+  const end = calloutEnd(state, outer.from)
+  if (end !== outer.to) addBoundary(end)
   if (previewRanges(state).some(r => r.from <= end && r.to >= from)) {
-    outer.cursor().iterate(ref => {
+    syntaxTree(state).iterate({ from, to: end, enter(ref) {
       if (ref.from > end) return false
       if (ref.name !== "Blockquote") return
       const info = header(ref.from, state)
       if (info) ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(info.start, info.end))
-    })
+    } })
     return
   }
 
   const refs = references(state, outer, end)
+  const last = state.doc.lineAt(end).number
+  const group = !!refs.notes.length || refs.lastBody < last
   // Descend through the parsed body of the rendered quote. The editor's
   // original tree can split a child in two when a list indent changes.
   function render(node: SyntaxNode, pos: number, to: number, depth: number, info = header(pos, state)): boolean {
     if (!info) return false
     const { line, start, end, color, icon, label } = info
+    const root = pos === outer.from
     let { open } = info
     const final = state.doc.lineAt(to).number
     if (open != null) {
@@ -218,27 +227,35 @@ const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers, add
     }
     const body = calloutBody(node, state, line.number, last, depth, ranges, wrappers, refs, from, render)
     wrappers.push(BlockWrapper.create({ tagName: "div", rank: 100 - depth, attributes: {
-      class: "cm-lp-callout-box" + body, style: "--lp-tint:" + color,
+      class: "cm-lp-callout-box cm-lp-reading" + body, style: "--lp-tint:" + color,
       "data-callout": info.type, "data-callout-metadata": info.metadata,
-      ...(depth === 1 ? { contenteditable: "false", ...(!refs.notes.length && { tabindex: "-1" }),
+      ...(root ? { contenteditable: "false", ...(!group && { tabindex: "-1" }),
         "data-from": String(from), "data-to": String(refs.end) } : {}),
     } }).range(line.from, Math.min(hidden ? line.to : to, refs.limit)))
     ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
     ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
-      Decoration.widget({ widget: new TitleEnd(from, refs.end, depth === 1, open), side: -1 }).range(line.to))
+      Decoration.widget({ widget: new TitleEnd(from, refs.end, root, open), side: -1 }).range(line.to))
     if (hidden && line.to < to) ranges.push(Decoration.replace({ renderedLine: true,
       previewSource: { from, to: refs.end } }).range(line.to, to))
     return true
   }
-  render(outer, outer.from, end, 1, title)
-  if (refs.notes.length) {
-    // Both siblings share a single focusable, non-editable ancestor.
+  render(outer, outer.from, state.doc.line(refs.lastBody).to, 1, title)
+  if (refs.lastBody < last) {
+    // The editor treats these blocks as one unit. Reading Markdown
+    // places them after the tinted box, even when it is collapsed.
+    const rest = calloutBody(outer, state, refs.lastBody, last, 0, ranges, wrappers, refs, from, render)
+    wrappers.push(BlockWrapper.create({ tagName: "div", rank: 99.9, attributes: {
+      class: "cm-lp-callout-tail cm-lp-reading" + rest,
+    } }).range(state.doc.line(refs.lastBody + 1).from, refs.limit))
+  }
+  if (group) {
+    // All siblings share a single focusable, non-editable ancestor.
     // Otherwise Chrome can drop a native selection between them.
     wrappers.push(BlockWrapper.create({ tagName: "div", rank: 100, attributes: {
       class: "cm-lp-callout-group", contenteditable: "false", tabindex: "-1",
       "data-from": String(from), "data-to": String(end),
     } }).range(from, end))
-    ranges.push(Decoration.widget({ widget: new CalloutNotes(from, end, refs), block: true, side: 1 }).range(end))
+    if (refs.notes.length) ranges.push(Decoration.widget({ widget: new CalloutNotes(from, end, refs), block: true, side: 1 }).range(end))
   }
 }, { selection: "lineStart", changed: tr => tr.startState.field(expanded) !== tr.state.field(expanded) })
 
@@ -341,11 +358,8 @@ const gestures = ViewPlugin.fromClass(class {
 
 export const callouts = [expanded, display, containers.from(display, value => value.wrappers),
   containerSource.of((state, node) => {
-    for (let p = node.parent; p; p = p.parent) {
-      if (p.name === "Blockquote" && !state.doc.sliceString(state.doc.lineAt(p.from).from, p.from).trim())
-        return !!header(p.from, state) && node.from <= calloutEnd(state, p)
-    }
-    return false
+    const { start } = quoteLine(state.doc, syntaxTree(state), state.doc.lineAt(node.from))
+    return start >= 0 && !!header(start, state) && node.from <= calloutEnd(state, start)
   }),
   literalRanges.from(display, value => value.decorations.update({ filter: (_from, _to, mark) => !!mark.spec.previewSource })),
   gestures, blockEdges, calloutBodyTheme, calloutMenu(kinds), EditorView.baseTheme({
@@ -355,8 +369,8 @@ export const callouts = [expanded, display, containers.from(display, value => va
     position: "relative", paddingInline: "1.5em .75em", borderRadius: "4px",
     backgroundColor: "color-mix(in srgb, var(--lp-tint) 10%, transparent)",
   },
-  ".cm-lp-callout-box > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0", textIndent: "0" },
-  ".cm-lp-callout-box .cm-lp-quote-row::after": { display: "none" },
+  ".cm-lp-reading > .cm-line.cm-lp-quote-row:not(.cm-lp-quote-editing)": { paddingInline: "0", textIndent: "0" },
+  ".cm-lp-reading .cm-lp-quote-row::after": { display: "none" },
   ".cm-lp-callout-box > .cm-line.cm-lp-callout-title": { fontWeight: "600", color: "var(--lp-tint)", paddingBlock: ".75em", lineHeight: "1.3" },
   ".cm-lp-callout-icon": { color: "inherit", background: "none", border: "none", font: "inherit", padding: "0" },
   ".cm-lp-callout-icon svg": { width: "1em", height: "1em", verticalAlign: "-.14em", marginInlineEnd: ".25em",
@@ -369,7 +383,7 @@ export const callouts = [expanded, display, containers.from(display, value => va
     display: "grid", placeItems: "center", width: "24px", height: "24px", padding: "0",
     userSelect: "none", background: "transparent", color: "var(--cm-lp-muted,#888)", cursor: "pointer", border: 0, opacity: "0" },
   ".cm-lp-callout-edit svg": { width: "16px", height: "16px" },
-  ".cm-lp-callout-box:hover .cm-lp-callout-edit, .cm-lp-callout-edit:focus": { opacity: "1" },
+  ".cm-lp-callout-group:hover .cm-lp-callout-edit, .cm-lp-callout-box:hover .cm-lp-callout-edit, .cm-lp-callout-edit:focus": { opacity: "1" },
 })]
 
 export const insertCallout: Command = view => {

@@ -5,6 +5,7 @@ import { inlineNoteEnd } from "./inline-note.js"
 import type { InlineHTML } from "./inline-editor.js"
 import { externalDestination } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
+import { readingSyntax } from "./reading-syntax.js"
 import { highlightColor } from "./colors.js"
 
 // A rendered fragment uses matched Markdown pairs. The editing grammar
@@ -68,7 +69,7 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
   const text = "x " + raw
   const doc = content.ownerDocument
   const grammar = callout && raw.includes("\n")
-    ? proseParser ??= inlineParser.configure({ remove: ["SingleLineHeadings", "SetextHeading"] })
+    ? proseParser ??= inlineParser.configure(readingSyntax)
     : inlineParser
   const tree = grammar.parse(text)
   const approved = html && text.includes("<") ? html.tags(tree, text, callout) : undefined

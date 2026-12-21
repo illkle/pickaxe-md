@@ -2,7 +2,7 @@ import { countColumn, type EditorState, type Line, type Range } from "@codemirro
 import type { MarkdownConfig } from "@lezer/markdown"
 import { classHighlighter, highlightTree, tagHighlighter, tags, type Highlighter } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import { NodeProp, type SyntaxNode, type Tree } from "@lezer/common"
+import { NodeProp, NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
 import { codePrefix } from "./inline-tokens.js"
 import { codeTokenEdges, externalDestination } from "./markers.js"
 import { staticBlock } from "./static-block.js"
@@ -113,16 +113,25 @@ class StaticCode extends WidgetType {
   }
 }
 
+// Losing editor focus when a native drag starts in a rendered code
+// block must not replace the DOM containing either selection endpoint.
+const renderedCode = new NodeWeakMap<StaticCode>()
 const nestedCode = staticBlock.of((node, text) => {
+  if (node.name !== "FencedCode" && node.name !== "CodeBlock") return
+  const cached = renderedCode.get(node)
+  if (cached) return cached
   if (node.name === "CodeBlock") {
     const raw = text.sliceString(text.lineAt(node.from).from, node.to)
-    return new StaticCode(raw.replace(/^(?: {4}|\t)/gm, ""), 0)
+    const code = new StaticCode(raw.replace(/^(?: {4}|\t)/gm, ""), 0)
+    renderedCode.set(node, code)
+    return code
   }
-  if (node.name !== "FencedCode") return
   const from = Math.min(node.to, text.lineAt(node.from).to + 1)
   const close = node.getChildren("CodeMark")[1]
   const to = close ? Math.max(from, text.lineAt(close.from).from - 1) : node.to
-  return new StaticCode(text.sliceString(from, to), from - node.from, node.toTree())
+  const code = new StaticCode(text.sliceString(from, to), from - node.from, node.toTree())
+  renderedCode.set(node, code)
+  return code
 })
 
 // An incomplete fence is still editable source. A closing fence has
@@ -233,7 +242,7 @@ export const codeBlocks: CoreFeature = {
     },
     ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
     ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },
-    ".cm-line.cm-lp-language": { position: "relative" },
+    ".cm-lp-language": { position: "relative" },
     ".cm-lp-language button": {
       font: "12px/18px system-ui, sans-serif", color: "var(--cm-lp-muted,#888)",
       position: "absolute", insetInlineEnd: "6px", top: "6px", zIndex: "1", border: 0, background: "none",
@@ -246,12 +255,13 @@ export const codeBlocks: CoreFeature = {
     },
     ".cm-lp-language button:is(:hover,:focus-visible)": { backgroundColor: "light-dark(#0001,#fff1)" },
     ".cm-lp-callout-block pre.cm-lp-code-line": {
-      padding: ".75em 1em", margin: "0", whiteSpace: "pre", overflowX: "auto", borderRadius: "4px",
+      padding: ".75em 1em", margin: "0", whiteSpace: "pre-wrap", overflowX: "auto", borderRadius: "4px",
       textAlign: "start", font: "inherit", direction: "ltr", "--cm-lp-code-bg": "light-dark(#fafafa,#232323)",
       backgroundColor: "var(--cm-lp-code-bg)",
     },
     ".cm-lp-callout-block pre.cm-lp-code-line:has(> code:empty)": { minHeight: "2.375em", boxSizing: "border-box" },
     ".cm-lp-callout-block code": { font: ".875em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace" },
+    ".cm-lp-callout-block pre button": { userSelect: "none" },
     ".cm-lp-callout-block pre:not(:hover,:focus-within) button": { opacity: "0" },
     ".cm-lp-fence": { color: "inherit" },
     ".cm-lp-code-line .tok-keyword": { color: "light-dark(#d53984,#fa99cd)" },
@@ -262,7 +272,26 @@ export const codeBlocks: CoreFeature = {
     ".cm-lp-code-line .tok-variableName:not(.tok-definition)": { color: "light-dark(#00bfbc,#53dfdd)" },
     ".cm-lp-code-line .tok-propertyName": { color: "light-dark(#e0ac00,#e0de71)" },
   })],
-  decorateLine(line, tree, ranges, _active, state) {
+  decorateLine(line, tree, ranges, active, state) {
+    // In a quote, the editor treats each fenced line as inline code.
+    // The quote prefix retains ordinary width and is editable per line.
+    const quote = /^[ \t>]*>[ \t>]*/.exec(line.text)?.[0]
+    if (quote) {
+      for (let n: SyntaxNode | null = tree.resolve(line.to, -1); n; n = n.parent) {
+        if (n.name !== "FencedCode" || n.parent?.name !== "Blockquote") continue
+        const content = line.from + quote.length
+        if (content < line.to) ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(content, line.to))
+        if (n.from < line.from) {
+          const show = active || previewMode(state) === "source"
+          const mark = Decoration.mark({ class: show ? "cm-lp-mark" : "cm-lp-quote-hidden" })
+          for (const token of quote.matchAll(/>/g)) {
+            const at = line.from + token.index
+            ranges.push(mark.range(at, at + 1))
+          }
+        }
+        return
+      }
+    }
     const prefix = /^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?(?=`{3,}|~{3,}))?/.exec(line.text)![0]
     const start = line.from + prefix.length
     for (let n: SyntaxNode | null = tree.resolve(start, 1); n; n = n.parent) {

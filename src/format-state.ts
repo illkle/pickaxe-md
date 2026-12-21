@@ -1,3 +1,4 @@
+import { quoteDepth } from "./quote-context.js"
 import { headingStart } from "./line-context.js"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
@@ -52,7 +53,7 @@ export function selectionStyles(state: EditorState, range = state.selection.main
     if (heading) {
       const row = doc.lineAt(from)
       const marker = node.getChild("HeaderMark")
-      if (headingStart(doc, node) && (heading[1] === "Setext" ||
+      if (headingStart(doc, node) && (heading[1] === "Setext" ? !quoteDepth(doc, tree, row) :
           marker && doc.sliceString(marker.to, marker.to + 1) !== "\t")) {
         const level = Number(heading[2])
         headings.set(row.number, level)

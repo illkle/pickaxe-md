@@ -22,9 +22,10 @@ for (const feature of [null, ...modules, "core"]) {
     if (feature === "core") expected.push("dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (feature === "links" || feature === "blocks") expected.push("dist/inline-editor.js")
     if (feature === "core" || feature === "tasks") expected.push("dist/checkbox.js")
-    if (feature === "core" || feature === "syntax") expected.push("dist/setext.js")
+    if (feature === "core" || feature === "syntax") expected.push("dist/setext.js", "dist/reading-syntax.js")
     if (["headings","tasks","lists","blocks","editor","core"].includes(feature)) expected.push("dist/line-context.js")
-    if (["blocks","core"].includes(feature)) expected.push("dist/quote-context.js", "dist/preview-blocks.js", "dist/static-block.js")
+    if (["blocks","core","editor","headings"].includes(feature)) expected.push("dist/quote-context.js")
+    if (["blocks","core"].includes(feature)) expected.push("dist/preview-blocks.js", "dist/static-block.js")
     if (feature === "core" || feature === "headings") expected.push("dist/heading-styles.js")
     if (["syntax", "links", "core"].includes(feature)) expected.push("dist/inline-tokens.js")
     if (feature === "core" || feature === "links") expected.push("dist/link-reference.js")
@@ -54,10 +55,14 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["images", "callouts", "tables", "context-menu"].includes(name)) allowed.add("dist/block-menu.js")
     if (["images", "tables", "context-menu", "html"].includes(name)) allowed.add("dist/icon.js")
     if (["code", "context-menu", "tables"].includes(name)) allowed.add("dist/inline-tokens.js")
-    if (["folding","tables","context-menu"].includes(name)) allowed.add("dist/line-context.js")
+    if (["folding","tables","callouts","context-menu"].includes(name)) {
+      allowed.add("dist/line-context.js")
+      allowed.add("dist/quote-context.js")
+    }
+    if (["footnotes", "tables", "clipboard", "callouts"].includes(name)) allowed.add("dist/reading-syntax.js")
     if (name === "images") allowed.add("dist/image-viewer.js")
     if (name === "callouts") {
-      for (const helper of ["callout-menu", "callout-body", "callout-text", "checkbox", "icon"]) allowed.add("dist/" + helper + ".js")
+      for (const helper of ["callout-menu", "callout-body", "callout-parser", "callout-text", "checkbox", "icon"]) allowed.add("dist/" + helper + ".js")
     }
     if (["tables", "code", "callouts", "html"].includes(name)) allowed.add("dist/static-block.js")
     // Callouts and HTML share the parent editor facet for Shift-click from a nested cell.

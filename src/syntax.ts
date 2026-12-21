@@ -1,3 +1,4 @@
+import { reading } from "./reading-syntax.js"
 import { addressEnd } from "./inline-tokens.js"
 import { InlineContext, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 import { singleLineHeadings } from "./setext.js"
@@ -28,7 +29,10 @@ function openElement(cx: BlockContext, raw: string) {
 }
 
 function parseElement(cx: BlockContext, line: Line, tag: string, offset = 0) {
-  const from = cx.lineStart + line.pos + offset, markers = [], prefix = line.markers.length
+  const from = cx.lineStart + line.pos + offset, markers = []
+  // A quoted opener may be followed by raw, unprefixed HTML lines.
+  // Keep the entire element literal until its closing tag.
+  const prefix = cx.parentType().name === "Blockquote" ? 0 : line.markers.length
   // Keep blank lines, embedded Markdown and quoted attribute values
   // literal. Only a matching outer closer resumes Markdown parsing.
   const tokens = /<\/?([a-z][\w-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi
@@ -62,7 +66,7 @@ function parseElement(cx: BlockContext, line: Line, tag: string, offset = 0) {
 // cannot change the interpretation of the rest of the document.
 function openComment(cx: BlockContext, line: Line) {
   const { text, pos } = line
-  if (!text.includes("%%", pos)) return -1
+  if (!text.includes("%%", pos) || text.startsWith("%%%", pos) && cx.parentType(0).prop(reading)) return -1
   const elements = cx.parser.parseInline(text.slice(pos), pos)
   const last = elements[elements.length - 1]
   return last && cx.parser.nodeSet.types[last.type].name === "InlineComment" &&
@@ -216,14 +220,17 @@ const syntax: MarkdownConfig = {
     // A paragraph may be followed directly by an explicitly numbered
     // item, including one whose first number isn't 1.
     name: "NumberedLine",
-    endLeaf(_cx, line) { return line.next >= 48 && line.next <= 57 && /^\d{1,9}[.)][ \t]/.test(line.text.slice(line.pos)) },
+    endLeaf(cx, line) {
+      return line.next >= 48 && line.next <= 57 && !cx.parentType(0).prop(reading) &&
+        /^\d{1,9}[.)][ \t]/.test(line.text.slice(line.pos))
+    },
   }, {
     // A closed block ends at its own closing tag. A following paragraph
     // remains Markdown, even when the separating line is just a quote
     // prefix. The optional HTML renderer still owns approval and cleanup.
     name: "ClosedHTML", before: "ATXHeading",
     endLeaf(cx, line) {
-      if (line.next !== 60 || !/^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name)) return false
+      if (line.next !== 60 || cx.parentType(0).prop(reading) || !/^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name)) return false
       const first = line.text.slice(line.pos), start = openingTag.exec(first)
       if (!start || start[0].endsWith("/>")) return false
       const name = start[1].toLowerCase()
@@ -251,7 +258,8 @@ const syntax: MarkdownConfig = {
     // paragraph in a callout or table has a single inline text flow.
     name: "PrefixedHTML", before: "ATXHeading",
     endLeaf(cx, line) {
-      return line.text.includes("<", line.pos + 1) && /^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name) &&
+      return line.text.includes("<", line.pos + 1) && !cx.parentType(0).prop(reading) &&
+        /^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name) &&
         !!openElement(cx, line.text.slice(line.pos))
     },
     parse(cx, line) {
@@ -273,7 +281,7 @@ const syntax: MarkdownConfig = {
     // Keep an incomplete definition editable as a definition even while
     // its destination is being typed. Complete links use Lezer's parser.
     name: "OpenReference", after: "LinkReference",
-    endLeaf(_cx, line) { return line.pos === 0 && definition.test(line.text) },
+    endLeaf(cx, line) { return line.pos === 0 && definition.test(line.text) && !cx.parentType(0).prop(reading) },
     leaf(_cx, block) {
       const match = definition.exec(block.content)
       if (!match) return null

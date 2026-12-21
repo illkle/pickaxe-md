@@ -15,14 +15,14 @@ From the repository root, run `npm ci`, then these commands. The tests use synth
 | `npm run test:parity` | Google Chrome on macOS | Reference key sequences, with Markdown, anchor and head checked after each key |
 | `npm pack` | Clean consumer | Install the local archive, compile a strict TypeScript consumer, and import the emitted ESM entry points |
 
-The [navigation runner](parity.mjs) uses 135 [navigation samples](fixtures/Navigation.json) and 40 [wrapped samples](fixtures/Wrapped.json). The reference comes from Obsidian 1.15.1 on macOS. Positions are UTF-16 offsets. Shift keeps the initial anchor. A Live Preview trace can inherit its Source trace. An ordinary horizontal trace can use one code unit per step when every recorded position followed that rule. A sample with `language: false` uses a plain code fence without a language provider.
+The [navigation runner](parity.mjs) uses 150 [navigation samples](fixtures/Navigation.json) and 40 [wrapped samples](fixtures/Wrapped.json). The reference comes from Obsidian 1.15.1 on macOS. Positions are UTF-16 offsets. Shift keeps the initial anchor. A Live Preview trace can inherit its Source trace. An ordinary horizontal trace can use one code unit per step when every recorded position followed that rule. A sample with `language: false` uses a plain code fence without a language provider.
 
 | Recorded checks | Live Preview | Source |
 | --- | ---: | ---: |
-| Navigation | 24,604 | 26,233 |
+| Navigation | 29,210 | 30,837 |
 | Wrapped, 320 px writing area | 1,576 | 1,548 |
 
-Eight additional Home, End and arrow checks cover soft wraps beside hidden markers. The runner checks **53,969 steps** in total. It skips these platform-specific fixtures on other operating systems.
+Eight additional Home, End and arrow checks cover soft wraps beside hidden markers. The runner checks **63,179 steps** in total. It skips these platform-specific fixtures on other operating systems.
 
 ## Manual comparison
 
@@ -44,6 +44,7 @@ The reference ran in a local, offline Chrome context using the editor and defaul
 | Folding | Compared 126 layouts, 440 command steps and 9,000 heading ranges in long notes. With immediate deletion enabled, 552 deletion checks and 2,000 additional macOS shortcut checks matched. Of 2,400 history steps, six differed around insertion beside a fold. |
 | Pointer selection | All 396 column and modifier gestures matched the ranges, main index and Escape. All 150 gestures across dividers, code, callouts and tables matched the ranges, active cell and selected browser text. Another 126 checks covered selection during and after a click or drag into a blurred editor. In a regular document and in a closed shadow root, 171 quick table drags and 171 drags after a held press matched the active cell, caret and selection area. |
 | Callouts | Matched 27,840 navigation steps and 161 drag cases with and without local footnotes. Generated 4,800 combinations of nested quotes, malformed tags, lists and references and verified that the Markdown survived moving the selection in and out. Compared title toggling, nested lists, body links, collapsed references and image loading. Title and body rendering were checked separately from Markdown selection. |
+| Quote continuations | Matched the disclosure boundary at 41,740 positions in 900 documents and the selection after 24,576 keys. Another 180 native drags crossed titles, dividers, code, nested callouts and notes. Checked code selections again after focus settled. Compared the whole editing group and its collapsed layout, including blocks outside the tinted callout. |
 | HTML | Matched 14,949 reveal checks with markup beside prose, lists, titles and quotes, 5,632 navigation checks around multi-line blocks, and 10,246 Ctrl-arrow checks. For callouts containing multi-line HTML, 4,918 positions matched the disclosure boundary and 23,904 key steps matched the selection. Compared visibility and layout independently. A separate set covered literal HTML in formatting commands. |
 | Clipboard | 152 copy checks matched plain text, Markdown, formats and source selections. A separate 65 round trips and 78 paste combinations matched. Rich HTML uses a restricted set of elements and destinations. |
 | Tables | In Obsidian formatting mode, 282 cell-menu and 188 grip-menu commands matched full Markdown, parent offsets, cell focus and selection. Also matched 114 forward and reverse deletions or cuts, 176 steps after formatting a rectangle, 756 multiline keys and 225 single, double and triple clicks. |

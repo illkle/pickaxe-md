@@ -1,44 +1,12 @@
-import { language } from "@codemirror/language"
-import { MarkdownParser } from "@lezer/markdown"
-import { Text, type EditorState, type Range } from "@codemirror/state"
+import type { Text, EditorState, Range } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, WidgetType } from "@codemirror/view"
-import { NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
+import type { SyntaxNode, Tree } from "@lezer/common"
 import { Checkbox } from "./checkbox.js"
 import { staticBlock } from "./static-block.js"
+import { bodyOf } from "./callout-parser.js"
 import { inlineHTML } from "./inline-editor.js"
 import { passage, type CalloutReferences } from "./callout-text.js"
 
-const reading = new WeakMap<MarkdownParser, MarkdownParser>()
-function readingParser(source: MarkdownParser) {
-  let parser = reading.get(source)
-  if (parser) return parser
-  // A rendered Setext heading consists of one title and an underline.
-  // An underline after multiple lines of prose can be a rule or plain text.
-  parser = source.configure({
-    remove: ["SingleLineHeadings", "LineLinks", "PrefixedHTML", "ClosedHTML", "SetextHeading"],
-    parseBlock: [{
-      name: "RenderedHeading",
-      parse(cx, line) {
-        if (cx.parentType().name !== "Document") return false
-        const underline = /^ {0,3}(=+|-+)[ \t]*$/.exec(cx.peekLine())
-        if (!underline) return false
-        const from = cx.lineStart + line.pos
-        const body = cx.parser.parseInline(line.text.slice(line.pos), from)
-        const type = underline[1][0] === "=" ? "SetextHeading1" : "SetextHeading2"
-        cx.nextLine()
-        const at = cx.lineStart + line.pos
-        body.push(cx.elt("HeaderMark", at, at + underline[1].length))
-        cx.addElement(cx.elt(type, from, cx.lineStart + line.text.length, body))
-        cx.nextLine()
-        return true
-      },
-    }],
-  })
-  reading.set(source, parser)
-  return parser
-}
-
-const parsed = new NodeWeakMap<{ text: Text, tree: Tree, depth: number, parser: unknown, dedented: Map<number, number> }>()
 const hide = Decoration.replace({})
 const blank = Decoration.line({ class: "cm-lp-callout-blank" })
 
@@ -54,51 +22,6 @@ class ParagraphEnd extends WidgetType {
 }
 const paragraphEnd = Decoration.widget({ widget: new ParagraphEnd(), side: -1 })
 
-// The title is separate from the body in a rendered callout. Parse that
-// body with the host's actual Markdown grammar, without quote prefixes.
-// Resolve positions back through line ends so missing '>' markers, tabs
-// and nested callouts never imply a fixed source offset.
-function bodyOf(node: SyntaxNode, state: EditorState, line: number, last: number, depth: number) {
-  const source = state.facet(language)?.parser
-  if (!source) return
-  const parser = source instanceof MarkdownParser ? readingParser(source) : source
-  const cached = parsed.get(node)
-  if (cached?.depth === depth && cached.parser === parser && cached.text.lines === last - line) return cached
-  const prefix = new RegExp("^(?:[ \\t]*> ?){1," + depth + "}")
-  const rows: string[] = []
-  for (let n = line + 1; n <= last; n++) rows.push(state.doc.line(n).text.replace(prefix, ""))
-  // A quote on the next line of a list item belongs to that item even
-  // without indentation. Handle both spellings through the same block
-  // renderer, including nested callouts, tables and code. Only dedent
-  // actual quote prefixes so apparent markers in code stay untouched.
-  const dedented = new Map<number, number>()
-  let text = Text.of(rows), tree = parser.parse(rows.join("\n"))
-  if (rows.some(s => /^[ \t]+>/.test(s))) {
-    tree.iterate({ enter(ref) {
-      if (ref.name === "FencedCode" || ref.name === "CodeBlock") return false
-      if (ref.name !== "Blockquote") return
-      if (ref.node.parent?.name !== "ListItem") return false
-      const first = text.lineAt(ref.from).number, final = text.lineAt(ref.to).number
-      if (first === 1 || !rows[first - 2].trim() || !/^[ \t]+>/.test(rows[first - 1])) return false
-      for (let i = first; i <= final; i++) {
-        const n = /^[ \t]+(?=>)/.exec(rows[i - 1])?.[0].length
-        if (n) dedented.set(i, n)
-      }
-      return false
-    } })
-    if (dedented.size) {
-      // Text.of can share the input array. Shortening a line while
-      // traversing the original tree would invalidate later positions.
-      const clean = rows.map((row, i) => row.slice(dedented.get(i + 1) ?? 0))
-      text = Text.of(clean)
-      tree = parser.parse(clean.join("\n"))
-    }
-  }
-  const value = { text, tree, depth, parser, dedented }
-  parsed.set(node, value)
-  return value
-}
-
 class Rule extends WidgetType {
   toDOM(view: EditorView) {
     const hr = view.dom.ownerDocument.createElement("hr")
@@ -107,6 +30,8 @@ class Rule extends WidgetType {
   }
   ignoreEvent(event: Event) { return event.type !== "contextmenu" }
 }
+
+const rule = new Rule()
 
 type RenderChild = (node: SyntaxNode, from: number, to: number, depth: number) => boolean
 
@@ -123,12 +48,17 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
   let hasContent = false, firstGap = false, lastGap = false, previousHeading = false
   const context: Body = { text, tree, state, title, ranges, position, merged: new Map() }
   let previous = 0, breakLine = 0
-  let inset: { offset: number, bottom: number, list: string } | undefined
+  let inset: { offset: number, bottom: number, list: string, empty: boolean } | undefined
   let continuing = ""
 
   for (let part = tree.topNode.firstChild; part; part = part.nextSibling) {
     const { name, from, to } = part
-    const first = text.lineAt(from).number, final = text.lineAt(to).number
+    // A lazy paragraph can follow an empty quote or a reference
+    // definition even when Lezer ended the enclosing quote.
+    const following = name === "Blockquote" && (part.lastChild?.name === "LinkReference" || part.lastChild?.name === "QuoteMark") &&
+      part.nextSibling?.name === "Paragraph" && text.lineAt(to).to + 1 === part.nextSibling.from
+      ? part.nextSibling : null
+    const first = text.lineAt(from).number, final = text.lineAt(following?.to ?? to).number
     const physical = state.doc.line(title + first), end = state.doc.line(title + final).to
     const list = inset
     inset = undefined
@@ -136,14 +66,21 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
     continuing = ""
     for (let n = previous + 1; n < first; n++) ranges.push(blank.range(state.doc.line(title + n).from))
     previous = final
-    if (name === "BlockComment" && text.line(first).from < from) {
+    if (name === "BlockComment" && text.sliceString(text.line(first).from, from).trim()) {
       // A delimiter after prose does not open a multi-line comment in
       // rendered Markdown. A later delimiter on its own still does.
       for (let i = first + 1; i <= final; i++)
         if (/^\s*%%/.test(text.line(i).text)) ranges.push(blank.range(state.doc.line(title + i).from))
       continue
     }
-    if (refs.definitions.has(title + first) || name === "LinkReference" || name === "BlockComment") {
+    if (refs.definitions.has(title + first) || name === "LinkReference" || name === "CommentBlock" || name === "BlockComment") {
+      // A quote containing only a footnote definition is empty. Its
+      // margins still collapse with the adjacent blocks.
+      if (name === "Blockquote") {
+        if (list) ranges.push(Decoration.line({ attributes: { style: "height:" + (1 + list.bottom) + "em" } }).range(physical.from))
+        else if (!hasContent) hasContent = firstGap = true
+        else if (!lastGap) lastGap = true
+      }
       for (let n = first; n <= final; n++) ranges.push(blank.range(state.doc.line(title + n).from))
       continue
     }
@@ -153,14 +90,16 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
     }
     const heading = /^(ATX|Setext)Heading/.test(name)
     const lineBreak = (name === "Paragraph" || name === "HTMLBlock") && /^<w?br\s*\/?>\s*$/i.test(text.line(first).text)
-    const html = name === "HTMLBlock" || part.firstChild?.from === from && part.firstChild.name.startsWith("HTML")
+    const html = name === "HTMLBlock" || !heading && part.firstChild?.from === from && part.firstChild.name.startsWith("HTML")
       ? state.facet(inlineHTML)[0]?.fragment(text.sliceString(from, to), name === "HTMLBlock") : undefined
     const continuation = !!breakLine && first === breakLine + 1
     if (lineBreak || continuation) breakLine = final
-    const tight = resume || continuation || name === "NoteDefinition" || from > text.line(first).from && name === "Paragraph"
+    const tight = resume || continuation || name === "NoteDefinition" || from > text.line(first).from && name === "Paragraph" && /^[ \t]*>/.test(physical.text)
     const titleBlock = heading || !!html?.heading
-    const gap = !hasContent || tight ? "0px" : titleBlock && !previousHeading ? "2.5em" : "1em"
     const spaced = !lineBreak && !continuation && name !== "HorizontalRule"
+    const gap = !depth ? (lastGap || spaced && (html?.before ?? true) ? "1em" : "0px")
+      : !hasContent || tight ? "0px" : titleBlock && !previousHeading ? "2.5em" : "1em"
+    const previousGap = lastGap
     if (html?.empty && !html.before && text.sliceString(from, from + 2) === "</") {
       ranges.push(blank.range(physical.from))
       continue
@@ -178,13 +117,19 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
     }
     if (name === "Blockquote" && list) {
       continuing = list.list
-      wrappers.push(BlockWrapper.create({ tagName: "div", rank: 100 - depth, attributes: {
-        class: "cm-lp-list-quote", style: "padding-inline-start:" + list.offset + "em;padding-block-end:" + (1 + list.bottom) + "em",
+      wrappers.push(BlockWrapper.create({ tagName: "div", rank: depth ? 100 - depth : 99.7, attributes: {
+        class: "cm-lp-list-quote" + (list.empty ? " cm-lp-empty-parent" : ""),
+        style: "padding-inline-start:" + list.offset + "em;--lp-bottom:" + list.bottom + "em",
       } }).range(physical.from, Math.min(end, refs.limit)))
     }
     if (name === "Blockquote" && depth < 32 && child(part, position(from), end, depth + 1)) {
+      if (following) part = following
       // The child callout gets its own wrapper, disclosure and layout.
-      if (!list && first > 1 && gap !== "0px") ranges.push(Decoration.line({ class: "cm-lp-before-callout" })
+      if (!depth) {
+        lastGap = false
+        if (previousGap && !list) wrappers.push(BlockWrapper.create({ tagName: "div", rank: 99.7,
+          attributes: { class: "cm-lp-before-callout" } }).range(physical.from, Math.min(end, refs.limit)))
+      } else if (!list && first > 1 && gap !== "0px") ranges.push(Decoration.line({ class: "cm-lp-before-callout" })
         .range(state.doc.line(title + first - 1).from))
       continue
     }
@@ -199,9 +144,10 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
         class: "cm-lp-quoted-body", style: "--lp-before:" + (list ? "0px" : gap),
       } }).range(physical.from, Math.min(end, refs.limit)))
       calloutBody(part, state, title + first - 1, title + final, depth + 1, ranges, wrappers, refs, outer, child)
+      if (following) part = following
       continue
     }
-    let widget: WidgetType | undefined = name === "HorizontalRule" ? new Rule() : html?.widget
+    let widget: WidgetType | undefined = name === "HorizontalRule" ? rule : html?.widget
     if (!widget) for (const render of state.facet(staticBlock)) {
       widget = render(part, text, state)
       if (widget) break
@@ -275,7 +221,7 @@ function renderRows(part: SyntaxNode, gap: string, context: Body) {
   const heading = /^(ATX|Setext)Heading/.test(name)
   const counters = new Map<number, number>()
   let priorQuote = 0, priorHeading = false, separate = false
-  let inset: { offset: number, bottom: number, list: string } | undefined
+  let inset: { offset: number, bottom: number, list: string, empty: boolean } | undefined
   const next = part.nextSibling
   const quoted = next?.name === "Blockquote" && text.lineAt(next.from).number === final + 1
   for (let i = first; i <= final; i++) {
@@ -285,7 +231,7 @@ function renderRows(part: SyntaxNode, gap: string, context: Body) {
     const attributes: Record<string, string> = {}
     let before = i === first ? gap : separate || priorHeading ? "1em" : "0px"
     separate = false
-    if (!line.text.trim() || name.startsWith("SetextHeading") && i === final ||
+    if (!line.text.trim() && !(name === "Paragraph" && line.text.includes("\t")) || name.startsWith("SetextHeading") && i === final ||
         name === "Blockquote" && /^(?:\s*>)+\s*$/.test(line.text)) {
       ranges.push(blank.range(row.from))
       separate = true
@@ -310,15 +256,19 @@ function renderRows(part: SyntaxNode, gap: string, context: Body) {
         }
       }
       let marker = item?.getChild("ListMark")
-      const delayed = marker && marker.to < line.from && item?.getChild("Task")?.from === at
+      const content = item?.getChild("Task") ?? item?.getChild("Paragraph")
+      const delayed = marker && marker.to < line.from && content?.from === at
       if (marker && !delayed && (marker.from < line.from || marker.to > line.to)) marker = null
-      if (marker && i > first && !priorHeading) before = "0px"
-      if (marker && at === line.to && item && item.to > line.to && item.getChild("Task")) {
+      if (marker && i > first && !priorHeading) before = delayed && i === first + 1 ? gap : "0px"
+      if (marker && at === line.to && content && content.from > line.to) {
         ranges.push(blank.range(row.from))
         continue
       }
       if (marker && lists > 1 && item?.parent?.from === marker.from &&
           item.parent.nextSibling?.name === "Paragraph") before = "1em"
+      let starts = 0
+      if (marker) for (let p = item; p; p = p.parent)
+        if (p.name === "ListItem" && p.from >= text.lineAt(marker.from).from) starts++
       let start = line.from + /^[ \t>]*/.exec(line.text)![0].length
       // A nested ordered list can interrupt a paragraph only at 1.
       if (item && marker && lists > 1 && item.parent?.name === "OrderedList" &&
@@ -334,7 +284,9 @@ function renderRows(part: SyntaxNode, gap: string, context: Body) {
       const offset = listInset + quoteInset
       let after = Math.max(0, ends) * .075
       if (item && last === final && quoted) {
-        inset = { offset: listInset, bottom: after, list: name }
+        const empty = !!marker && at === line.to
+        if (empty) classes.push("cm-lp-empty-item")
+        inset = { offset: listInset, bottom: after, list: name, empty }
         after = 0
       }
       if (quote) {
@@ -369,7 +321,7 @@ function renderRows(part: SyntaxNode, gap: string, context: Body) {
       if (item || quote) {
         classes.push("cm-lp-callout-item")
         attributes.style = (attributes.style ?? "") + "--lp-indent:" + offset + "em;--lp-marker:" +
-          (quoteInList ? listInset : offset) + "em;--lp-top:" + (marker ? .075 : 0) + "em;--lp-bottom:" + after + "em;"
+          (quoteInList ? listInset : offset) + "em;--lp-top:" + (marker ? starts * .075 : 0) + "em;--lp-bottom:" + after + "em;"
       }
     }
     attributes.style = (attributes.style ?? "") + "--lp-before:" + before
@@ -384,12 +336,16 @@ export const calloutBodyTheme = EditorView.baseTheme({
   ".cm-lp-callout-box.cm-lp-body > .cm-line.cm-lp-callout-title": { paddingBlockEnd: "0" },
   ".cm-lp-callout-box.cm-lp-body-end": { paddingBlockEnd: "1.75em" },
   ".cm-lp-callout-box.cm-lp-body-start > .cm-line.cm-lp-callout-title": { paddingBlockEnd: "1em" },
-  ".cm-lp-list-quote": { paddingBlockStart: "1em" },
+  ".cm-lp-callout-tail > .cm-lp-before-callout": { paddingBlockStart: "1em" },
+  ".cm-lp-callout-tail.cm-lp-body-end:has(+ .cm-lp-callout-notes)": { paddingBlockEnd: "1em" },
+  ".cm-lp-list-quote": { paddingBlock: "1em calc(1em + var(--lp-bottom))" },
+  ".cm-lp-reading .cm-line.cm-lp-empty-item": { height: "0", lineHeight: "0" },
+  ".cm-lp-list-quote.cm-lp-empty-parent:has(> .cm-lp-callout-box)": { paddingBlock: "0 var(--lp-bottom)" },
   ".cm-lp-list-quote > .cm-lp-callout-box.cm-lp-body": { paddingBlockEnd: ".75em" },
   ".cm-lp-list-quote > .cm-lp-callout-box > .cm-lp-quoted-body:last-child": { marginBlockEnd: "1em" },
   ".cm-lp-list-quote > .cm-lp-callout-box.cm-lp-body > .cm-line.cm-lp-callout-title": { paddingBlockEnd: "0" },
   ".cm-lp-callout-title .cm-lp-heading": { font: "inherit", letterSpacing: "inherit" },
-  ".cm-lp-callout-box .cm-line.cm-lp-callout-blank.cm-lp-before-callout": {
+  ".cm-lp-reading .cm-line.cm-lp-callout-blank.cm-lp-before-callout": {
     display: "block", overflow: "hidden", height: "1em", padding: "0",
   },
   ".cm-lp-quoted-body": { position: "relative", paddingBlockStart: "var(--lp-before)", paddingInlineStart: "1.625em" },
@@ -397,18 +353,18 @@ export const calloutBodyTheme = EditorView.baseTheme({
     content: '""', position: "absolute", insetBlock: "var(--lp-before) 0", insetInlineStart: "0",
     borderInlineStart: "2px solid var(--cm-lp-interactive,#8a5cf5)",
   },
-  ".cm-lp-callout-box .cm-line.cm-lp-callout-row": {
+  ".cm-lp-reading .cm-line.cm-lp-callout-row": {
     paddingBlockStart: "var(--lp-before)", paddingInline: "0", textIndent: "0", margin: "0",
   },
   // Keep the zero-height box at its real document coordinate. A line
   // with display:none reports a top of zero and distorts CM's height
   // map for every line below a hidden definition or Setext underline.
-  ".cm-lp-callout-box .cm-line.cm-lp-callout-blank": {
+  ".cm-lp-reading .cm-line.cm-lp-callout-blank": {
     visibility: "hidden", height: "0", lineHeight: "0", overflow: "hidden", padding: "0",
   },
   ".cm-lp-callout-box > .cm-line.cm-lp-before-callout": { paddingBlockEnd: "1em" },
-  ".cm-lp-callout-box .cm-line:is(.cm-lp-callout-heading,.cm-lp-callout-item:has(.cm-lp-h2))": { lineHeight: "1" },
-  ".cm-lp-callout-box .cm-line.cm-lp-callout-item": {
+  ".cm-lp-reading .cm-line:is(.cm-lp-callout-heading,.cm-lp-callout-item:has(.cm-lp-h2))": { lineHeight: "1" },
+  ".cm-lp-reading .cm-line.cm-lp-callout-item": {
     paddingBlockStart: "calc(var(--lp-before) + var(--lp-top))", paddingBlockEnd: "var(--lp-bottom)",
     paddingInlineStart: "var(--lp-indent) !important", position: "relative",
   },
@@ -422,7 +378,7 @@ export const calloutBodyTheme = EditorView.baseTheme({
   },
   ".cm-lp-callout-item input.cm-lp-task": { marginInline: "-1.5em .375em" },
   ".cm-lp-callout-item[data-lp-counter] input.cm-lp-task": { marginInlineStart: "0" },
-  ".cm-lp-callout-box .cm-lp-callout-quote::after": {
+  ".cm-lp-reading .cm-lp-callout-quote::after": {
     content: '""', display: "block", position: "absolute", insetBlock: "var(--lp-before) 0", insetInlineStart: "var(--lp-quote-x)",
     width: "var(--lp-quote)", pointerEvents: "none",
     background: "repeating-linear-gradient(to right, var(--cm-lp-interactive,#8a5cf5) 0 2px, transparent 2px 1.625em)",

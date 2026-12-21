@@ -337,7 +337,7 @@ class Picture extends WidgetType {
     }).catch(fail)
     box.onpointerenter = () => box.classList.toggle("cm-lp-image-small", box.clientWidth < 80)
     box.onclick = event => {
-      if (box.closest(".cm-lp-callout-box") || event.target !== box && (event.target as Element).tagName !== "IMG") return
+      if (box.closest(".cm-lp-reading") || event.target !== box && (event.target as Element).tagName !== "IMG") return
       const { data, selected } = current()
       if (selected) {
         tools.querySelector<HTMLButtonElement>('[aria-label="Zoom image"]')?.click()
@@ -589,11 +589,11 @@ export function images(resolve: ImageResolver): CoreFeature {
       ".cm-lp-cell-image": { maxWidth: "100%", verticalAlign: "middle", borderRadius: "4px" },
       ".cm-lp-image img": { display: "block", maxWidth: "100%", borderRadius: "4px" },
       ".cm-lp-image img:not([width],[height])": { width: "var(--cm-lp-natural,auto)" },
-      ".cm-lp-callout-box .cm-lp-image": { display: "inline" },
-      ".cm-lp-callout-box .cm-lp-image img": { display: "inline", verticalAlign: "baseline" },
-      ".cm-lp-callout-box .cm-lp-image img:not([width],[height])": { width: "auto" },
-      ".cm-lp-callout-box :is(.cm-lp-image-tools,.cm-lp-image-grip)": { display: "none" },
-      ".cm-lp-callout-box .cm-lp-missing": { display: "inline-block", boxSizing: "border-box", width: "100%", verticalAlign: "bottom" },
+      ".cm-lp-reading .cm-lp-image": { display: "inline" },
+      ".cm-lp-reading .cm-lp-image img": { display: "inline", verticalAlign: "baseline" },
+      ".cm-lp-reading .cm-lp-image img:not([width],[height])": { width: "auto" },
+      ".cm-lp-reading :is(.cm-lp-image-tools,.cm-lp-image-grip)": { display: "none" },
+      ".cm-lp-reading .cm-lp-missing": { display: "inline-block", boxSizing: "border-box", width: "100%", verticalAlign: "bottom" },
       ".cm-content.cm-lp-has-image": { caretColor: "transparent" },
       ".cm-lp-image-selected, .cm-lp-image-selected img": { cursor: "zoom-in", borderRadius: "8px" },
       ".cm-lp-image-selected::after": { content: '""', position: "absolute", inset: "0", pointerEvents: "none",

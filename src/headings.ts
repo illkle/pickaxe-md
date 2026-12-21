@@ -1,7 +1,9 @@
 import { Decoration, EditorView } from "@codemirror/view"
 import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
 import { headingStyles } from "./heading-styles.js"
+import { syntaxTree } from "@codemirror/language"
 import { headingStart } from "./line-context.js"
+import { quoteDepth } from "./quote-context.js"
 
 const hidden = Decoration.replace({ previewHeading: true })
 const trailing = Decoration.replace({ previewHeading: true, trailing: true })
@@ -22,6 +24,7 @@ export const headings: PreviewFeature = {
     const match = /^(ATX|Setext)Heading([1-6])$/.exec(ref.name)
     if (!match) return
     const line = state.doc.lineAt(ref.from)
+    if (match[1] === "Setext" && quoteDepth(state.doc, syntaxTree(state), line)) return
     const opening = ref.node.getChild("HeaderMark")
     if (!opening || !headingStart(state.doc, ref.node) ||
         (match[1] === "ATX" && state.sliceDoc(opening.to, opening.to + 1) === "\t")) return

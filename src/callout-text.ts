@@ -1,9 +1,11 @@
-import type { EditorState, Range } from "@codemirror/state"
+import { syntaxTree } from "@codemirror/language"
+import type { EditorState, Range, Text } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
 import { inlineHTML, inlineImage, type InlineImage } from "./inline-editor.js"
 import { activateLink, dragTargets } from "./markers.js"
 import { nativeSelection } from "./dom-selection.js"
+import { calloutDefinitions, lastBodyLine } from "./callout-parser.js"
 import { renderText, type TextReferences } from "./rendered-text.js"
 
 interface Note {
@@ -15,6 +17,7 @@ interface Note {
 
 export interface CalloutReferences {
   limit: number
+  lastBody: number
   end: number
   urls: Map<string, string>
   labels: Map<number, string>
@@ -24,7 +27,7 @@ export interface CalloutReferences {
 }
 
 const documents = new NodeWeakMap<{
-  from: number, line: number, html: unknown, draggable: unknown, refs: CalloutReferences
+  extended?: Text, from: number, line: number, html: unknown, draggable: unknown, refs: CalloutReferences
 }>()
 const prefix = /^(?:[ \t]*> ?)+/
 
@@ -36,47 +39,42 @@ export function references(state: EditorState, outer: SyntaxNode, end: number) {
   const start = doc.lineAt(outer.from).number, last = doc.lineAt(end).number
   const cached = documents.get(outer), html = state.facet(inlineHTML), draggable = state.facet(dragTargets)
   const image = state.facet(inlineImage)[0]
+  const extended = end > outer.to ? doc : undefined
   // Focus changes must not remount a pressed link. Reuse an unchanged
   // subtree only while both its source offsets and rendering policy agree.
-  if (cached?.from === outer.from && cached.line === start && cached.refs.end === end &&
+  if (cached?.from === outer.from && cached.line === start && cached.refs.end === end && cached.extended === extended &&
       cached.html === html && cached.draggable === draggable && cached.refs.image === image) return cached.refs
-  const result: CalloutReferences = { limit: end, end, urls: new Map(), labels: new Map(), notes: [], definitions: new Set(), image }
-  documents.set(outer, { from: outer.from, line: start, html, draggable, refs: result })
+  const lastBody = lastBodyLine(doc, start, last)
+  const { urls, footnotes, literal } = calloutDefinitions(state, outer, start, lastBody, last)
+  const result: CalloutReferences = { limit: end, end, lastBody, urls, labels: new Map(), notes: [], definitions: new Set(), image }
+  documents.set(outer, { extended, from: outer.from, line: start, html, draggable, refs: result })
   const named = new Map<string, Note>()
   const uses: { pos: number, name?: string, body?: string }[] = []
-  outer.cursor().iterate(({ name, node, from, to }) => {
+  for (const n of footnotes) {
+    const match = /^\s*\[\^([^\]\s]*)\]:[ \t]*(.*)/.exec(doc.line(n).text.replace(prefix, ""))
+    if (!match) continue
+    result.definitions.add(n)
+    let body = match[2]
+    for (let i = n + 1; i <= last; i++) {
+      const raw = doc.line(i).text
+      if (n > lastBody && !prefix.test(doc.line(n).text) && prefix.test(raw)) break
+      const continuation = raw.replace(prefix, "")
+      if (!continuation.trim() || /^(?:\[\S+\]:|#{1,6}\s|[-*+]\s|\d+[.)]\s|\[!)/.test(continuation)) break
+      result.definitions.add(i)
+      body += "\n" + continuation.replace(/^(?: {4}|\t)/, "")
+    }
+    named.set(match[1].toLowerCase(), { body, number: 0, uses: 0 })
+  }
+  syntaxTree(state).iterate({ from: outer.from, to: end, enter({ name, from, to }) {
     if (from >= end || /^(CodeBlock|FencedCode|InlineCode|InlineComment|BlockComment|HTMLBlock)$/.test(name)) return false
-    if (name === "LinkReference") {
-      const label = node.getChild("LinkLabel"), url = node.getChild("URL")
-      if (label && url) {
-        const id = doc.sliceString(label.from + 1, label.to - 1).trim().toLowerCase()
-        if (!result.urls.has(id)) result.urls.set(id, doc.sliceString(url.from, url.to))
-      }
-      return false
-    }
-    if (name === "InlineNote") {
-      uses.push({ pos: from, body: doc.sliceString(from + 2, to - 1) })
-      return false
-    }
-    if (name !== "NoteRef") return
-    const id = doc.sliceString(from + 2, to - 1).toLowerCase()
-    const row = doc.lineAt(from), n = row.number
-    const rest = doc.sliceString(to, row.to)
-    if (n > start && rest.startsWith(":") && !doc.sliceString(row.from, from).replace(prefix, "").trim() &&
-        (n === start + 1 || result.definitions.has(n - 1) ||
-          /^(?:\s*$|\[![^\]]+\])/.test(doc.line(n - 1).text.replace(prefix, "")))) {
-      result.definitions.add(n)
-      let body = rest.slice(1).trimStart()
-      for (let i = n + 1; i <= last; i++) {
-        const continuation = doc.line(i).text.replace(prefix, "")
-        if (!continuation.trim() || /^(?:\[\S+\]:|#{1,6}\s|[-*+]\s|\d+[.)]\s|\[!)/.test(continuation)) break
-        result.definitions.add(i)
-        body += "\n" + continuation.replace(/^(?: {4}|\t)/, "")
-      }
-      named.set(id, { body, number: 0, uses: 0 })
-    } else if (!result.definitions.has(n)) uses.push({ pos: from, name: id })
+    if (name === "LinkReference") return false
+    if (name !== "InlineNote" && name !== "NoteRef") return
+    const line = doc.lineAt(from).number
+    if (literal.has(line) || result.definitions.has(line)) return false
+    if (name === "InlineNote") uses.push({ pos: from, body: doc.sliceString(from + 2, to - 1) })
+    else uses.push({ pos: from, name: doc.sliceString(from + 2, to - 1).toLowerCase() })
     return false
-  })
+  } })
   for (const use of uses) {
     const note = use.name ? named.get(use.name) : { body: use.body!, number: 0, uses: 0, inline: true }
     if (!note) continue
@@ -215,7 +213,7 @@ export function passage(ranges: Range<Decoration>[], refs: CalloutReferences, ou
   from: number, to: number, raw: string, style = "") {
   // Plain text remains a native selectable CM line. Keep image markup
   // in the editing grammar when the host has no image provider.
-  if (!raw || !/[*_~=`\\&<\[\]#^%@:]|\S[ \t]{2}/.test(raw) || !refs.image && raw.includes("![")) return false
+  if (!raw || !/\n[ \t]*\d{1,9}[.)]\s|[*_~=`\\&<\[\]#^%@:]|\S[ \t]{2}/.test(raw) || !refs.image && raw.includes("![")) return false
   raw = raw.replace(/\n[ \t]*\^[\w-]+[ \t]*$/, "")
   ranges.push(Decoration.replace({ widget: new Passage(from, raw, outer, refs, style),
     previewSource: { from: outer, to: refs.end } }).range(from, to))

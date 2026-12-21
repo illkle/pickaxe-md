@@ -91,10 +91,14 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
   if (!match) return
   const prefix = match[0], blank = prefix.length === line.length && !prefix.includes(">")
   const pos = blank ? previousPosition(doc, line) : line.from + prefix.length
-  let quote = false, item = false, nestedMarker = false
+  let quote = false, item = false, nestedMarker = false, quotedCode = false
   const leading = /^[ \t]*/.exec(prefix)![0]
   for (let n: SyntaxNode | null = tree.resolve(pos, blank || pos === line.to ? -1 : 1); n; n = n.parent) {
-    if (n.name === "FencedCode" || n.name === "CodeBlock" || n.name === "HTMLBlock" || n.name === "NoteDefinition") return
+    if (n.name === "FencedCode") {
+      if (n.parent?.name !== "Blockquote") return
+      quotedCode = true
+    }
+    if (n.name === "CodeBlock" || n.name === "HTMLBlock" || n.name === "NoteDefinition") return
     if (n.name === "Blockquote" && quoteStart(doc, n)) {
       quote = true
       if (n.from < line.from) item = false
@@ -129,6 +133,7 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
     // A deeply indented list marker continuing a paragraph contributes
     // to the wrap offset, even when it is ordinary, unstyled text.
     let em = bars * .61 + (prefix.length - leading.length - bars) * .262
+    if (quotedCode) em += .2625
     if (marker) {
       const number = /^\d+/.exec(rest)?.[0]
       if (number) em += (rest[number.length] === ")" ? .65 : .53) + number.length * .585 - (number.match(/[17]/g)?.length ?? 0) * .14

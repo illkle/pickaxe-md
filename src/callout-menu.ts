@@ -85,7 +85,7 @@ export function calloutMenu(kinds: Record<string, [string, string]>) {
   const names = [...new Set([...common, ...Object.keys(kinds)])]
   return [blockMenus.of((view, target) => {
     // The top-level block is the editing unit even over a nested title.
-    const box = target.closest<HTMLElement>(".cm-lp-callout-box[data-from], .cm-lp-callout-notes")
+    const box = target.closest<HTMLElement>(".cm-lp-callout-box[data-from], .cm-lp-callout-group")
     if (!box) return
     const doc = view.state.doc
     const from = Number(box.dataset.from), to = Number(box.dataset.to)

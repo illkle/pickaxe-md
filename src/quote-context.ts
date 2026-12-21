@@ -2,48 +2,83 @@ import type { Line, Text } from "@codemirror/state"
 import type { SyntaxNode, Tree } from "@lezer/common"
 import { quoteStart } from "./line-context.js"
 
-const depths = new WeakMap<Tree, Map<number, number>>()
+interface QuoteLine {
+  /** Markdown offset of the first marker of the outer quote. */
+  start: number
+  /** Number of rails shown on this line and inherited by the next. */
+  depth: number
+  next: number
+}
 
-// Lezer may keep a deeper blockquote open for lazy continuation lines,
-// even after the writer typed fewer '>' markers. Follow the last explicit
-// prefix. An indented block immediately after the quote keeps the rail on
-// its first line, while a block starting in column zero ends it at once.
-export function quoteDepth(doc: Text, tree: Tree, line: Line) {
-  if (!line.text.trim()) return 0
-  let cache = depths.get(tree)
-  if (!cache) depths.set(tree, cache = new Map())
-  const known = cache.get(line.number)
-  if (known != null) return known
-  let row = line, depth = 0
-  for (;;) {
-    let bound: SyntaxNode | undefined
-    for (let n: SyntaxNode | null = tree.resolve(row.to, -1); n; n = n.parent) {
-      // The HTML tokenizer owns continuation lines, including a literal
-      // '>' that the enclosing Markdown parser recorded as a quote mark.
-      if (n.name === "HTMLBlock" && n.from < row.from) {
-        cache.set(line.number, 0)
-        return 0
-      }
-      if (n.name === "Blockquote") bound = n
+const none: QuoteLine = { start: -1, depth: 0, next: 0 }
+const contexts = new WeakMap<Tree, Map<number, QuoteLine>>()
+
+function advance(doc: Text, tree: Tree, row: Line, previous: QuoteLine): QuoteLine {
+  const { text } = row
+  if (!text.trim()) return none
+  const prefix = /^[ \t>]+/.exec(text)?.[0]
+  if (prefix?.includes(">")) {
+    const pos = row.from + text.indexOf(">")
+    const marker = tree.resolve(pos, 1)
+    if (marker.name === "QuoteMark" && marker.parent?.name !== "HTMLBlock" && quoteStart(doc, marker)) {
+      // Only explicit markers change nesting. Lezer may keep a deeper
+      // block open when the next line has fewer markers.
+      const depth = prefix.split(">").length - 1
+      // After an indented list or heading, an explicit quote resumes
+      // the block. A new callout marker starts a separate editing unit.
+      const resume = previous.next || previous.depth && !/^> ?\[![^\]]+\][+-]?(?:[ \t]|$)/.test(text.slice(pos - row.from))
+      return { start: resume ? previous.start : pos, depth, next: depth }
     }
-    const prefix = /^[ \t>]+/.exec(row.text)?.[0]
-    if (!bound) {
-      if (row !== line) { cache.set(line.number, 0); return 0 }
-      if (!prefix || row.number === 1) break
-    } else {
-      if (!quoteStart(doc, bound)) break
-      if (prefix?.includes(">") &&
-          tree.resolve(row.from + row.text.indexOf(">"), 1).name === "QuoteMark") {
-        depth = prefix.split(">").length - 1
-        break
-      }
-      if (row.from <= bound.from) break
-    }
-    const previous = !bound ? undefined : cache.get(row.number - 1)
-    if (previous != null) { depth = previous; break }
-    row = doc.line(row.number - 1)
-    if (!row.text.trim()) break
   }
-  for (let i = row.number; i <= line.number; i++) cache.set(i, depth)
-  return depth
+  if (!previous.next) return none
+  // A line entirely owned by an HTML element has no rail. The quote
+  // resumes when the HTML ends, unless a blank line interrupted it.
+  for (let n: SyntaxNode | null = tree.resolve(row.to, -1); n; n = n.parent) {
+    const block = n.name === "HTMLBlock" && n.from <= row.from && doc.sliceString(n.from, n.from + 2) !== "</"
+    const tag = n.name === "HTMLTag" && text.startsWith("<") && !text.startsWith("</") &&
+      tree.resolve(row.from, 1).name === "HTMLTag" && !/<\/[\w-]+>[^<]+</.test(text)
+    if (block || tag)
+      return { start: previous.start, depth: 0, next: previous.next }
+    if (n.name === "FencedCode" && n.from <= row.from + 3 && n.from >= row.from) return none
+  }
+  // An unindented heading or item interrupts lazy prose. When its
+  // marker is indented, the previous rail survives on the first line.
+  if (/^ {0,3}(?:`{3,}|~{3,})/.test(text)) return none
+  if (/^ {0,3}(?:(?:[-+*]|\d+[.)])[ \t]|#{1,6}(?:[ \t]|$))/.test(text) &&
+      !/^ {0,3}([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(text))
+    return text.startsWith(" ") ? { start: previous.start, depth: previous.next, next: 0 } : none
+  return previous.depth === previous.next ? previous : { ...previous, depth: previous.next }
+}
+
+// Cache neighboring lines for a single parse. A quote may continue
+// past Lezer's Blockquote after a heading, fence, or HTML block.
+export function quoteLine(doc: Text, tree: Tree, line: Line): QuoteLine {
+  let index = contexts.get(tree)
+  if (!index) contexts.set(tree, index = new Map())
+  const known = index.get(line.number)
+  if (known) return known
+  let first = line.number
+  while (first > 1 && !index.has(first - 1) && doc.line(first - 1).text.trim()) first--
+  let current = index.get(first - 1) ?? none
+  for (let i = first; i <= line.number; i++) {
+    current = advance(doc, tree, i === line.number ? line : doc.line(i), current)
+    index.set(i, current)
+  }
+  return current
+}
+
+export function quoteDepth(doc: Text, tree: Tree, line: Line) {
+  return quoteLine(doc, tree, line).depth
+}
+
+// The first quote marker may introduce a callout, as can an additional
+// level on the same line. A second label at the outer level is prose.
+export function calloutLabel(doc: Text, tree: Tree, row: Line, pos: number) {
+  const offset = pos - row.from
+  if (row.text[offset] !== "[" || row.text[offset + 1] !== "!") return
+  const prefix = row.text.slice(0, offset)
+  if (!/^[ \t>]*>[ \t]*$/.test(prefix)) return
+  const quote = quoteLine(doc, tree, row)
+  if (quote.depth <= 1 && quote.start !== row.from + prefix.indexOf(">")) return
+  return /^\[![^\]]+\][+-]?(?:[ \t]|$)/.exec(row.text.slice(offset))?.[0]
 }

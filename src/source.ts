@@ -6,6 +6,8 @@ import { formattingSpans } from "./inline-runs.js"
 import { listRule } from "./blocks.js"
 import { literalInline, markStyled } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
+import { syntaxTree } from "@codemirror/language"
+import { calloutLabel } from "./quote-context.js"
 import { listStart, quoteStart } from "./line-context.js"
 
 const styles: Record<string, string> = {
@@ -48,10 +50,9 @@ export const sourceText: PreviewFeature = {
     if (name === "Escape") ranges.push(punctuation.range(from, from + 1))
     if (name === "Link" || name === "Image") {
       const row = state.doc.lineAt(from)
-      const marker = name === "Link" && /^(?:[ \t]*> ?)+$/.test(row.text.slice(0, from - row.from)) &&
-        /^\[![^\]]+\][+-]?(?:[ \t]+|$)/.exec(row.text.slice(from - row.from))
+      const marker = name === "Link" && calloutLabel(state.doc, syntaxTree(state), row, from)
       if (marker) {
-        ranges.push(punctuation.range(from, from + marker[0].length))
+        ranges.push(punctuation.range(from, from + marker.length))
         return
       }
       revealLink(node, ranges)
