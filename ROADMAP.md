@@ -44,7 +44,7 @@ The target is the experience of writing Markdown in Obsidian’s [Live Preview a
 | 3 | [Properties display][properties] | ⚪ Not planned | Distinguish frontmatter from ordinary Markdown and support visible, hidden, and raw YAML modes. |
 | 4 | [Nested and foldable callouts][callouts] | ✅ Done | Click the title to toggle. Keep the parent background and padding around nested blocks. Click the body to select the outer Markdown or drag inside to select rendered text. Drags from outside snap to the block boundaries. Keep independent fold states with initial + and - markers and preserve them when text moves. |
 | 4 | [Internal link suggestions][links] | ✅ Done | Query the host for files, headings, blocks and aliases. Use Tab to continue a wiki path or select an alias, Enter to accept a suggestion, and Shift+Enter to keep the typed target. Support Markdown links and suggestions inside table cells. |
-| 4 | [Linked file previews][links] | ✅ Done | Show plain text from the host on hover. Abort stale requests when the tooltip closes. |
+| 4 | [Linked file previews][links] | ✅ Done | Hold Cmd or Ctrl before or after entering a link in Live Preview, Source and tables. Show host text or elements, keep the card open while crossing into it, and cancel stale requests. Footnotes use local definitions. |
 | 4 | [HTML paste and drop][settings] | ✅ Done | Convert inline formatting, nested lists, tasks, code and simple HTML tables to Markdown. Allow plain paste. Preserve ordinary text when HTML is unavailable. |
 | 4 | [HTML in notes][html] | ✅ Done | Render approved blocks and paired inline elements through a restricted DOMPurify allowlist. Leave incomplete markup editable and treat Markdown inside approved tags as literal text. |
 | 4 | [Math][advanced] | ⚪ Not planned | Render inline and display math through an optional renderer. Reveal source and handle incomplete expressions. |
@@ -114,6 +114,8 @@ In 26 callout menu cases, the resulting Markdown and selection matched 24 times.
 Formatting checks used 63,676 commands on synthetic text, including partial delimiters, nested styles and fenced code. Markdown and both selection endpoints matched in 62,826 cases. All 12,386 highlight commands matched, including splits at spaces and changes between colors. Remaining differences include ambiguous adjacent comments, overlapping emphasis and unfinished multiline code. The library keeps selections inside the document and avoids deleting delimiters in a neighboring comment.
 
 Suggestion tests supplied the same ordered options from a synthetic index. All 99 tag steps and 361 of 362 wiki and Markdown link steps matched, including the active item, document and caret or selection. The reference threw an exception on an unresolved nested heading in Markdown mode. The library keeps the entered path. The default theme was compared on a five-item list with filenames, folders and aliases.
+
+Hover checks used the installed page preview handler with a synthetic card. In 45 checks, visibility matched for wiki links, relative Markdown links, table cells, footnote references and Source links. These compare appearance and dismissal timing, including moving the pointer into a card. The host supplies the contents of linked notes.
 
 For rectangular selections and modifier clicks, 396 gestures matched every selection range, main index and the result of Escape. Left-button drags hold the pre-drag layout. A middle-button drag reveals markup as the pointer moves.
 

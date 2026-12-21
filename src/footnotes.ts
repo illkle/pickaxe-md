@@ -4,6 +4,7 @@ import { Text } from "@codemirror/state"
 import { Decoration, EditorView, type Command } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
 import { owner } from "./inline-editor.js"
+import { linkPreview } from "./link-preview.js"
 import { conceal } from "./markers.js"
 
 const definition = /^\[\^([^\]\s]+)\]:[ \t]*/
@@ -45,6 +46,23 @@ export const footnotes: CoreFeature = {
   },
   reveal: "never",
   theme: [
+    linkPreview((view, target) => {
+      const id = target.dataset.lpNote?.toLowerCase()
+      if (!id || target.dataset.definition) return
+      return { requireModifier: true, load() {
+        const { state } = owner(view)
+        let text: string | undefined
+        syntaxTree(state).iterate({ enter(n) {
+          if (text != null) return false
+          if (n.name !== "NoteDefinition") return
+          const label = n.node.getChild("NoteLabel")
+          if (label && state.sliceDoc(label.from + 2, label.to).split("]")[0].toLowerCase() === id)
+            text = state.doc.sliceString(label.to, n.to).replace(/\n(?:\t| {4})/g, "\n")
+          return false
+        } })
+        return text
+      } }
+    }),
     EditorView.baseTheme({
       ".cm-lp-note": { verticalAlign: "text-top", fontSize: ".8em", cursor: "pointer" },
       ".cm-lp-note[data-lp-note]": { color: "var(--cm-lp-muted,#888)" },

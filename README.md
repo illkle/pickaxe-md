@@ -167,6 +167,12 @@ Pass `suggest(query, signal)` to `internalLinks`. Return an ordered array of `{ 
 
 The demo indexes headings, block IDs and tags in the local drafts. Type `[[co`, then `#`, then Enter on a heading. Use `[[##` or `[[^^` to search across the three sample notes. Ctrl/Cmd-click a completed link to jump to the target.
 
+### Previews on hover
+
+Hold Cmd on macOS or Ctrl elsewhere and hover over an internal link. Pressing the modifier after moving the pointer onto a link works too. Move the pointer into the card to keep it open. Escape closes it. This works in Source, Live Preview and rendered table cells.
+
+Pass `preview(ref, signal)` to `internalLinks`. Return plain text, a trusted element built by your application, or `undefined` for no card. Promises are supported. Strings are rendered as text. Use the abort signal to stop loading or release resources. Set `previewRequiresModifier: false` for plain hover. The separate `footnotes` feature shows a local definition without a file provider.
+
 ### Image selection and editing
 
 The editor keeps each image intact when selecting surrounding text. Another arrow moves past the selected image. Shift with an arrow selects its complete Markdown. Copy, cut and delete work on that Markdown. Reset dimensions with `0` or double-click the resize handle. Dragging commits the new width on release.

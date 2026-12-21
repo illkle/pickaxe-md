@@ -30,6 +30,7 @@ test("Extended Live Preview in Chrome", async t => {
         window.events = []
         const host = {
           format: opts.format,
+          previewRequiresModifier: opts.previewRequiresModifier,
           dropText: opts.drop ? (ref, owner) => {
             events.push([ref, owner === view])
             return "[[" + ref.path + "]]"
@@ -44,6 +45,15 @@ test("Extended Live Preview in Chrome", async t => {
             : [{target: "Compare"}],
           preview(target, signal) {
             signal.addEventListener("abort", () => events.push("cancelled"))
+            if (opts.slow && target.path === "Slow") return new Promise(resolve => {
+              events.push("pending")
+              window.resolveSlow = resolve
+            })
+            if (opts.element) {
+              const label = document.createElement("b")
+              label.textContent = target.path
+              return label
+            }
             return "Preview of " + target.path
           },
           image(path, signal) {
@@ -817,7 +827,7 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await head(), doc.indexOf("^x"))
     await links.last().click(modifier)
     assert.deepEqual(await page.evaluate(() => events[0]), { path: "My Note.md", headings: [], block: "id" })
-    await links.last().hover()
+    await links.last().hover(modifier)
     await page.waitForFunction(() => document.querySelector(".cm-lp-preview")?.textContent.includes("My Note.md"))
     await page.mouse.move(1,1)
     await page.waitForFunction(() => events.includes("cancelled"))
@@ -827,6 +837,57 @@ test("Extended Live Preview in Chrome", async t => {
       await get(".cm-tooltip-autocomplete li").first().click()
       assert.equal(await read(), format === "wiki" ? "[[My Note#Title|Alias]]" : "[Alias](My%20Note#Title)")
     }
+  })
+
+  await t.test("hover previews support either modifier order, crossing the gap and switching modes", async () => {
+    const doc = "Top\n\n[[Compare|hello]] and [label](Local.md)\n\nx [^id]\n\n[^id]: one\n    two"
+    await mount(doc)
+    const link = get('[data-lp-target="Compare"]')
+    const card = get(".cm-lp-preview")
+    await link.hover()
+    await page.waitForTimeout(360)
+    assert.equal(await card.count(), 0)
+    await key.down("ControlOrMeta")
+    await card.waitFor()
+    await key.up("ControlOrMeta")
+    assert.equal(await card.textContent(), "Preview of Compare")
+    const box = await card.boundingBox(), label = await link.boundingBox()
+    assert.ok(Math.abs(box.x - label.x) < 1)
+    assert.ok(Math.abs(box.y - label.y - label.height - 10) < 1)
+    await card.hover()
+    await page.waitForTimeout(340)
+    assert.equal(await card.count(), 1)
+    await mode("source")
+    await card.waitFor({ state: "detached" })
+    await get('[data-lp-preview="Compare"]').first().hover(modifier)
+    await card.waitFor()
+    await page.mouse.move(1,1)
+    await card.waitFor({ state: "detached" })
+    await get('[data-lp-note="id"]').first().hover(modifier)
+    await card.waitFor()
+    assert.equal(await card.textContent(), "one\ntwo")
+    await key.press("Escape")
+    await card.waitFor({ state: "detached" })
+    assert.equal(await read(), doc)
+    assert.equal(await head(), 0)
+  })
+
+  await t.test("hover cancels stale providers and supports plain hover and host elements in static cells", async () => {
+    await mount("x\n\n[[Slow]] and [[Ready]]", { slow: true, previewRequiresModifier: false })
+    const card = get(".cm-lp-preview")
+    await get('[data-lp-target="Slow"]').hover()
+    await page.waitForFunction(() => events.includes("pending"))
+    await get('[data-lp-target="Ready"]').hover()
+    await page.waitForFunction(() => events.includes("cancelled"))
+    await card.waitFor()
+    await page.evaluate(() => resolveSlow("Old content"))
+    assert.deepEqual(await card.allTextContents(), ["Preview of Ready"])
+    await mount("top\n\n| A | B |\n| --- | --- |\n| [[Compare\\|cell]] | keep |", { element: true })
+    await get(".cm-lp-table [data-lp-target]").hover(modifier)
+    await card.waitFor()
+    assert.equal(await card.locator("b").textContent(), "Compare")
+    assert.equal(await get(".cm-lp-cell-editor").count(), 0)
+    assert.equal(await head(), 0)
   })
 
   await t.test("Tab keeps a wiki target open and Enter commits a heading without an alias", async () => {

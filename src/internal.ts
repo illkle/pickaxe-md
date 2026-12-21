@@ -1,7 +1,8 @@
 import { linkCompletion } from "./link-completion.js"
+import { linkPreview, type PreviewContent } from "./link-preview.js"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
-import { Decoration, EditorView, hoverTooltip } from "@codemirror/view"
+import { Decoration, EditorView } from "@codemirror/view"
 import type { SyntaxNode } from "@lezer/common"
 import { owner } from "./inline-editor.js"
 import { previewMode } from "./index.js"
@@ -55,7 +56,10 @@ export interface InternalOptions {
   /** Return ordered tag names, without the leading #. */
   suggestTags?: (query: string, signal: AbortSignal) => readonly string[] | Promise<readonly string[]>
   format?: "wiki" | "markdown"
-  preview?: (ref: Reference, signal: AbortSignal) => string | undefined | Promise<string | undefined>
+  /** Return plain text or a trusted element built by the host. */
+  preview?: (ref: Reference, signal: AbortSignal) => PreviewContent | undefined | Promise<PreviewContent | undefined>
+  /** Require Cmd on macOS and Ctrl on other platforms. Defaults to true. */
+  previewRequiresModifier?: boolean
 }
 
 function destination(node: SyntaxNode, state: EditorState) {
@@ -94,7 +98,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
     }
   }
   return {
-    inline: true,
+    inline: true, source: true,
     syntax: {
       defineNodes: ["WikiLink", "BlockId"],
       parseInline: [{
@@ -116,7 +120,6 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
         ".cm-lp-internal": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", cursor: "pointer" },
         ".cm-lp-internal[data-lp-editing]": { cursor: "text", textDecoration: "none" },
         ".cm-lp-id": { fontSize: ".8em", verticalAlign: "text-top", color: "var(--cm-lp-muted,#888)" },
-        ".cm-lp-preview": { maxWidth: "28em", padding: "1em", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
       }),
       EditorView.domEventHandlers({
         drop(event, view) {
@@ -149,31 +152,25 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
         if (open) return { activate: () => open(event) }
       }),
       options.suggest || options.suggestTags ? linkCompletion(options) : [],
-      options.preview ? hoverTooltip((view, pos) => {
-        if (previewMode(view.state) !== "live") return null
-        let n: SyntaxNode | null = syntaxTree(view.state).resolve(pos, 1)
-        while (n && !["WikiLink", "Link"].includes(n.name)) n = n.parent
-        if (!n) return null
-        const link = destination(n, view.state)
-        if (!link) return null
-        return { pos: n.from, end: n.to, create() {
-          const controller = new AbortController()
-          const dom = view.dom.ownerDocument.createElement("div")
-          dom.className = "cm-lp-preview"
-          dom.textContent = link.target
-          Promise.resolve().then(() => options.preview!(parseReference(link.target), controller.signal)).then(text => {
-            if (text && !controller.signal.aborted) dom.textContent = text
-          }).catch(() => {})
-          return { dom, destroy: () => controller.abort() }
-        } }
-      }, { hideOnChange: true }) : [],
+      options.preview ? linkPreview((_view, element) => {
+        const path = element.dataset.lpTarget ?? element.dataset.lpPreview
+        if (!path) return
+        return { requireModifier: options.previewRequiresModifier !== false,
+          load: signal => options.preview!(parseReference(path), signal) }
+      }) : [],
     ],
     decorate(ref, state, ranges) {
-      if (ref.name === "BlockId") ranges.push(Decoration.mark({ class: "cm-lp-id" }).range(ref.from, ref.to))
+      const source = previewMode(state) === "source"
+      if (!source && ref.name === "BlockId") ranges.push(Decoration.mark({ class: "cm-lp-id" }).range(ref.from, ref.to))
       if (ref.name !== "WikiLink" && ref.name !== "Link") return
       const link = destination(ref.node, state)
       if (!link) return
-      const active = touchesInline(ref, state)
+      const active = source || touchesInline(ref, state)
+      if (active && link.target && options.preview) {
+        const from = ref.name === "WikiLink" ? ref.from + 2 : link.from
+        if (from < link.to) ranges.push(Decoration.mark({ attributes: { "data-lp-preview": link.target } }).range(from, link.to))
+      }
+      if (source) return
       if (active) revealLink(ref, ranges)
       else {
         conceal(ranges, ref.from, link.from, link.to, ref.to)
