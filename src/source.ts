@@ -64,7 +64,8 @@ export const sourceText: PreviewFeature = {
     const style = styles[name]
     if (style && !literalInline(node.node)) {
       const mark = Decoration.mark({ class: "cm-lp-" + style })
-      if (style === "strong" || style === "em" || style === "strike") markStyled(state, ranges, mark, from, to)
+      if (style === "strong" || style === "em" || style === "strike" || name === "InlineCode" || name === "OpenCode")
+        markStyled(state, ranges, mark, from, to)
       else ranges.push(mark.range(from, to))
     }
     if (name === "ListMark") {

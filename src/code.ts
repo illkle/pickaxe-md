@@ -1,8 +1,10 @@
-import { countColumn } from "@codemirror/state"
+import { countColumn, type EditorState, type Line, type Range } from "@codemirror/state"
 import type { MarkdownConfig } from "@lezer/markdown"
 import { classHighlighter, highlightTree, tagHighlighter, tags, type Highlighter } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { SyntaxNode, Tree } from "@lezer/common"
+import { codePrefix } from "./inline-tokens.js"
+import { externalDestination } from "./markers.js"
 import { staticBlock } from "./static-block.js"
 import { previewMode, previewSelection } from "./index.js"
 import type { CoreFeature } from "./core.js"
@@ -158,12 +160,45 @@ const fenceSyntax: MarkdownConfig = {
   }],
 }
 
+// The first token can carry its own style and padding. The whitespace
+// before it and the following lines are ordinary, literal code.
+function indentedCode(state: EditorState, line: Line, start: number, first: boolean, ranges: Range<Decoration>[]) {
+  function part(from: number, to: number, style = "", attributes?: Record<string, string>) {
+    if (from < to) ranges.push(Decoration.mark({ class: "cm-lp-code" + style, attributes }).range(from, to))
+  }
+  const text = line.text.slice(start - line.from)
+  const token = first && codePrefix(text)
+  if (!token) return part(start, line.to)
+
+  const { marker, length } = token, end = start + length
+  const source = previewMode(state) === "source"
+  if (marker === "url") {
+    const url = externalDestination(text.slice(0, length), "auto")
+    part(start, end, " cm-lp-destination", url ? { "data-lp-url": url, ...(source ? { "data-lp-editing": "" } : {}) } : undefined)
+    return part(end, line.to)
+  }
+
+  const canHide = marker === "[[" && !text.startsWith("[[]]") || marker === "%%" || marker === "\\"
+  const note = marker === "[^" || marker === "^[" ? " cm-lp-code-note" : ""
+  const joined = marker === "%%" || marker === "[^"
+  const from = marker === "\\" ? line.from : start
+  if (canHide && !source && !previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= from)) {
+    const hidden = Decoration.replace(end === line.to ? { previewEmptyMark: true } : { previewPrefix: true })
+    ranges.push(hidden.range(start, end))
+  } else part(start, end, note + (joined ? " cm-lp-code-token" : "") + (marker === "%%" ? "" : " cm-lp-mark"))
+  part(end, line.to, note + (joined ? " cm-lp-code-rest" : "") + (marker === "[^" ? " cm-lp-code-ref" : ""))
+}
+
 /** Inject the optional parser via core({codeLanguages}). */
 export const codeBlocks: CoreFeature = {
   syntax: fenceSyntax,
   source: true,
   reveal: "never",
   theme: [nestedCode, EditorView.baseTheme({
+    ".cm-lp-code.cm-lp-code-note": { fontSize: ".8em", verticalAlign: "text-top" },
+    ".cm-lp-code.cm-lp-code-ref": { color: "var(--cm-lp-muted,#888)" },
+    ".cm-lp-code.cm-lp-code-token": { paddingInline: "0", borderRadius: "4px 0 0 4px" },
+    ".cm-lp-code.cm-lp-code-rest": { paddingInline: "0", borderRadius: "0" },
     ".cm-line.cm-lp-code-line": {
       direction: "ltr",
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: ".875em",
@@ -205,9 +240,7 @@ export const codeBlocks: CoreFeature = {
     const start = line.from + prefix.length
     for (let n: SyntaxNode | null = tree.resolve(start, 1); n; n = n.parent) {
       if (n.name === "CodeBlock") {
-        // Indented code uses an inline code background. The original
-        // whitespace and all the caret stops before it remain plain text.
-        if (start < line.to) ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start, line.to))
+        indentedCode(state, line, start, n.from >= line.from, ranges)
         break
       }
       if (n.name !== "FencedCode") continue

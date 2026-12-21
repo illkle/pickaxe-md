@@ -3,6 +3,7 @@ import { EditorSelection, type EditorState } from "@codemirror/state"
 import { Direction, type Command, type KeyBinding } from "@codemirror/view"
 import type { Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
+import { codePrefix } from "./inline-tokens.js"
 import { definitionTarget } from "./link-reference.js"
 import { literalInline } from "./inline-literals.js"
 
@@ -47,19 +48,29 @@ function stops(state: EditorState) {
       else add(from, to)
     } else if (/^(ATX|Setext)Heading\d$/.test(name)) {
       if (!name.startsWith("ATX") || !/^#+\t/.test(text(from, Math.min(to, from + 7)))) lines(from, to)
-    } else if (name === "FencedCode" || name === "CodeBlock") {
+    } else if (name === "FencedCode") {
       lines(from, to)
-      if (name === "CodeBlock") {
-        // A reference at the start of indented code has a distinct
-        // opening marker. The remainder is a single code token.
-        const row = state.doc.lineAt(from)
-        const start = /^(?:!?\[\[(?=.*?\]\])|\[\^(?=[^\]\s]*\])|\^\[)/.exec(row.text.slice(from - row.from))
-        if (start) edge(from + start[0].length)
-        for (let i = state.doc.lineAt(from).number + 1; i <= state.doc.lines; i++) {
+      return false
+    } else if (name === "CodeBlock") {
+      const first = state.doc.lineAt(from)
+      const content = Math.max(from, first.from + /^[ \t]*/.exec(first.text)![0].length)
+      const prefix = codePrefix(first.text.slice(content - first.from))
+      if (prefix) edge(content + prefix.length)
+      const last = state.doc.lineAt(to).number
+      for (let i = first.number; i <= last; i++) {
+        const row = state.doc.line(i)
+        if (i !== first.number) edge(row.from + /^[ \t]*/.exec(row.text)![0].length)
+        add(Math.max(content, row.from), Math.min(to, row.to))
+      }
+      // A leading wiki or comment opener also gives the first text
+      // after the block separator its own syntax stop. Don't make that
+      // unrelated text a link or change its appearance.
+      if (prefix?.marker === "[[" || prefix?.marker === "![[" || prefix?.marker === "%%") {
+        for (let i = last + 2; i <= state.doc.lines; i++) {
           const row = state.doc.line(i)
-          const indent = /^[ \t]+/.exec(row.text)
-          if (indent) add(row.from, row.from + indent[0].length)
-          if (row.to >= to) break
+          if (!row.text.trim()) continue
+          add(row.from, row.to)
+          break
         }
       }
       return false

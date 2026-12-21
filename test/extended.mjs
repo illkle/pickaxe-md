@@ -1228,6 +1228,11 @@ test("Extended Live Preview in Chrome", async t => {
       assert.deepEqual(range, [anchor, expected], JSON.stringify([doc, start, shortcut]))
       assert.equal(await read(), doc)
     }
+    await mount("x ***one\n two*** end")
+    await cursor(5)
+    await key.press("Shift+ArrowDown")
+    assert.equal(await page.evaluate(() => view.state.selection.main.anchor), 5)
+    assert.equal(await read(), "x ***one\n two*** end")
     await mount("*a word\n next*")
     await cursor(8)
     assert.deepEqual(await get(".cm-line").allTextContents(), ["a word", " next"])
@@ -1365,6 +1370,48 @@ test("Extended Live Preview in Chrome", async t => {
     await mount("Start\n\n![Logo|50x60](logo.png)\n\n```\n[[ignore]] [^x] ==text==\n```")
     assert.equal(await get(".cm-lp-image img").getAttribute("height"), "60")
     assert.equal(await get(".cm-lp-internal,.cm-lp-note,.cm-lp-highlight").count(), 0)
+  })
+
+  await t.test("indented code recognizes only the first opener and leaves later lines literal", async () => {
+    const doc = "    [[target]]\n    [[body]]\n\n    %%word%%\n\n    [^x] label\n    [^y] next"
+    await mount(doc)
+    assert.deepEqual(await get(".cm-line").allTextContents(),
+      ["    target]]", "    [[body]]", "", "    %%word%%", "", "    [^x] label", "    [^y] next"])
+    assert.equal(await get(".cm-lp-internal").count(), 0)
+    await key.press("Alt+ArrowRight")
+    assert.equal(await head(), 4)
+    assert.equal(await get(".cm-line").first().textContent(), "    [[target]]")
+    await mode("source")
+    assert.deepEqual(await get(".cm-line").allTextContents(), doc.split("\n"))
+    await mode("live")
+    assert.equal(await read(), doc)
+
+    await mount("    %%word%%")
+    assert.equal(await get(".cm-line").textContent(), "    word%%")
+    await cursor(4)
+    assert.equal(await get(".cm-line").textContent(), "    %%word%%")
+
+    const url = "https://example.test/a"
+    await mount("    " + url + " text\n    " + url)
+    await cursor(10)
+    const link = get(".cm-lp-code[data-lp-url]")
+    assert.equal(await link.count(), 1)
+    await link.click()
+    assert.equal(await head(), 10)
+    assert.deepEqual(await page.evaluate(() => events.splice(0)), [url])
+    await mode("source")
+    await link.click()
+    assert.deepEqual(await page.evaluate(() => events.splice(0)), [])
+    await link.click(modifier)
+    assert.deepEqual(await page.evaluate(() => events.splice(0)), [url])
+
+    await mount("x **a\n b** y")
+    await cursor(7)
+    assert.equal(await get(".cm-line").last().locator(".cm-lp-strong").first().textContent(), "b**")
+    if (await page.evaluate(() => /Mac/.test(navigator.platform))) {
+      await key.press("ArrowUp")
+      assert.equal(await head(), 1)
+    }
   })
 
   await t.test("fenced code colors, raw HTML and literal text in light and dark editors", async () => {

@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
 import type { SyntaxNode, Tree } from "@lezer/common"
+import { addressEnd } from "./inline-tokens.js"
 import { parentEditor } from "./inline-editor.js"
 
 const definitions = new WeakMap<Tree, Map<string, string>>()
@@ -33,7 +34,7 @@ export function definitionTarget(state: EditorState, definition: SyntaxNode) {
   const standalone = state.doc.lineAt(definition.from).from === definition.from &&
     state.sliceDoc(definition.from, definition.from + 2) !== "[^"
   const raw = state.sliceDoc(from, url.to)
-  const address = /^(?:www\.|(?:https?|ftp|mailto|file|ssh|sftp|tel|sms|wss?|webcal|magnet|telnet|ircs?|news):)/i.test(raw)
+  const address = addressEnd(raw, 0, false) > 0
   const title = definition.getChild("LinkTitle")
   const to = !standalone && !address && title && title.to <= line.to ? title.to : url.to
   return { from, to, standalone, address, raw }

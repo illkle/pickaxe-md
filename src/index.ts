@@ -186,9 +186,9 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
       if (spec.trailing && !range.empty && range.to === right) return
       // A dangling backtick and a hidden definition target have no
       // visible width. Extending within the line still selects the text.
-      if ((spec.previewEmptyCode || spec.previewSuffix && (!spec.definition || range.anchor <= left)) &&
+      if ((spec.previewEmptyMark || spec.previewSuffix && (!spec.definition || range.anchor <= left)) &&
           !range.empty && range.to <= line.to) return
-      if (spec.previewPrefix || spec.previewSuffix || spec.previewEmptyCode || spec.previewHeading || spec.previewLabel) {
+      if (spec.previewPrefix || spec.previewSuffix || spec.previewEmptyMark || spec.previewHeading || spec.previewLabel) {
         // A selection starting beside a hidden label excludes that
         // punctuation unless it extends to the end of the line.
         const afterLabel = spec.previewLabel && !whole && range.to < line.to && range.from >= left && range.from <= right
@@ -213,7 +213,7 @@ function visualRange(state: EditorState, marks: DecorationSet, range: SelectionR
           point === pair.end && pair.to < state.doc.lineAt(point).to)) return
       const includesText = whole || (from <= pair.start && to >= pair.end &&
         (pair.end !== pair.to || to !== pair.end || to === line.to)) ||
-        ((pair.from === pair.start || pair.from < line.from) && to === line.to)
+        (pair.from === pair.start && to === line.to) || (pair.from < line.from && to === pair.to)
       if (from >= pair.from && from <= pair.start) from = includesText ? pair.from : pair.start
       else if (from >= pair.end && from <= pair.to &&
           (whole || pair.from >= line.from || from !== pair.end)) from = pair.to

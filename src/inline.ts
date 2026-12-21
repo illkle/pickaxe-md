@@ -6,7 +6,7 @@ import { formattingSpans } from "./inline-runs.js"
 import { literalInline, markStyled } from "./inline-literals.js"
 
 const hidden = Decoration.replace({ previewPrefix: true })
-const emptyCode = Decoration.replace({ previewEmptyCode: true })
+const emptyCode = Decoration.replace({ previewEmptyMark: true })
 const shown = Decoration.mark({ class: "cm-lp-mark cm-lp-inline-mark" })
 const escape = Decoration.mark({ class: "cm-lp-mark" })
 const runStyles = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }
@@ -53,11 +53,16 @@ export const inline: PreviewFeature = {
       const seen = new Set<number>()
       for (const part of spans) {
         const { from, start, end, to } = part
+        // A shared marker can be visible on one line while its mate
+        // stays hidden on the next. Only hidden edges can move a selection.
+        const open = touchesInline(ref, state, from)
+        const close = end < to && touchesInline(ref, state, end)
+        const pair = { from, start: open ? from : start, end: close ? to : end, to }
         for (const [left, right] of [[from, start], [end, to]]) {
           if (left === right || seen.has(left)) continue
           seen.add(left)
-          const decoration = touchesInline(ref, state, left) ? shown : Decoration.replace({ previewPair: part })
-          ranges.push(decoration.range(left, right))
+          const active = left === from ? open : close
+          ranges.push((active ? shown : Decoration.replace({ previewPair: pair })).range(left, right))
         }
       }
       return
@@ -79,7 +84,7 @@ export const inline: PreviewFeature = {
     const active = touchesInline(ref, state)
     const closing = end < node.to && touchesInline(ref, state, end)
     if (style === "code" && active)
-      ranges.push(Decoration.mark({ class: "cm-lp-code cm-lp-raw-code" }).range(ref.from, ref.to))
+      markStyled(state, ranges, Decoration.mark({ class: "cm-lp-code cm-lp-raw-code" }), ref.from, ref.to)
     else {
       const from = active ? ref.from : start, to = closing ? ref.to : end
       markStyled(state, ranges, mark, from, to)

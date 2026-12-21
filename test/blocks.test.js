@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { ensureSyntaxTree } from "@codemirror/language"
+import { ensureSyntaxTree, syntaxTreeAvailable } from "@codemirror/language"
 import { core } from "pickaxe-md/core"
 import { callouts } from "pickaxe-md/callouts"
 import { htmlBlocks } from "pickaxe-md/html"
@@ -11,6 +11,14 @@ import { tables } from "pickaxe-md/tables"
 
 function setup(allow = () => true) {
   return [core({ features: [tables, images(() => undefined)] }), callouts, htmlBlocks(allow)]
+}
+
+// CodeMirror can yield after the initial parsing budget even for a short
+// fixture on a busy machine. Compare states at the same parse frontier.
+function complete(state) {
+  if (syntaxTreeAvailable(state, state.doc.length)) return state
+  assert.ok(ensureSyntaxTree(state, state.doc.length, 2000))
+  return state.update({}).state
 }
 
 // Take a snapshot of the direct decorations, without requiring the blocks
@@ -53,8 +61,8 @@ test("incremental block ranges match a fresh parse across edits, nested blocks a
   const doc = "before\n\n" + block.repeat(3) + "after"
   let state = EditorState.create({ doc, extensions })
   const check = spec => {
-    state = state.update(spec).state
-    const fresh = EditorState.create({ doc: state.sliceDoc(), selection: state.selection, extensions })
+    state = complete(state.update(spec).state)
+    const fresh = complete(EditorState.create({ doc: state.sliceDoc(), selection: state.selection, extensions }))
     assert.deepEqual(snapshot(state), snapshot(fresh))
   }
   const at = token => state.sliceDoc().indexOf(token)
@@ -81,10 +89,6 @@ test("reused Markdown subtrees follow feature changes and edits far from the vie
   const doc = prose + raw + prose + raw + prose
   const optional = new Compartment(), base = core({ features: [tables, images(() => undefined)] })
   const blocks = [callouts, htmlBlocks(() => true)]
-  function complete(state) {
-    assert.ok(ensureSyntaxTree(state, state.doc.length, 2000))
-    return state.update({}).state
-  }
   let state = complete(EditorState.create({ doc, extensions: [base, optional.of([])] }))
   function check(spec, enabled = true) {
     state = complete(state.update(spec).state)
