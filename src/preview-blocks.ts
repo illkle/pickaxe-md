@@ -100,3 +100,33 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
     ],
   })
 }
+
+export function revealOnClick(view: EditorView, box: HTMLElement, length: number, afterSource = false) {
+  const doc = box.ownerDocument, win = doc.defaultView!
+  // A second click or a drag selects rendered text. Give that gesture
+  // priority over switching the whole element back to its Markdown.
+  box.onclick = event => {
+    if (event.detail > 1 || event.shiftKey || event.defaultPrevented || (event.target as Element).closest("summary")) return
+    const selection = doc.getSelection()
+    if (selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode))) return
+    // A click near an edge can put the native caret directly before or
+    // after the widget, revealing the source and unmounting it first.
+    const from = view.posAtDOM(box) - (afterSource ? length : 0), to = from + length
+    const { doc: source, selection: before } = view.state
+    const controller = new win.AbortController()
+    const timer = win.setTimeout(() => {
+      controller.abort()
+      const { state } = view
+      if (!view.dom.isConnected || state.doc !== source || previewMode(state) !== "live") return
+      const cursor = state.selection.main
+      const edge = cursor.empty && (cursor.head === from || cursor.head === to)
+      if (!edge && (!box.isConnected || before !== state.selection)) return
+      view.focus()
+      view.dispatch({ selection: { anchor: to, head: from }, scrollIntoView: true })
+    }, 150)
+    const cancel = () => { win.clearTimeout(timer); controller.abort() }
+    for (const type of ["mousedown", "keydown", "beforeinput", "dragstart"])
+      doc.addEventListener(type, cancel, { capture: true, signal: controller.signal })
+    win.addEventListener("blur", cancel, { signal: controller.signal })
+  }
+}

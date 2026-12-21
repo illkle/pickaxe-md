@@ -177,9 +177,11 @@ Pass `preview(ref, signal)` to `internalLinks`. Return plain text, a trusted ele
 
 ### Image selection and editing
 
-The editor keeps each image intact when selecting surrounding text. Another arrow moves past the selected image. Shift with an arrow selects its complete Markdown. Copy, cut and delete work on that Markdown. Reset dimensions with `0` or double-click the resize handle. Dragging commits the new width on release.
+The editor keeps each image intact when selecting surrounding text. Another arrow moves past the selected image. Shift with an arrow selects its complete Markdown. Copy, cut and delete work on that Markdown. Enter selects the wiki target or the full destination inside Markdown parentheses, including any title. Tab selects the label. A thumbnail stays visible while you edit. If the host cannot resolve a file, move the cursor onto its notice to reveal the link or click to select its source.
 
-Click a selected image or press Space to zoom. Left and Right cycle through loaded images in the current editor viewport. Use `+` and `-` to zoom, drag a zoomed image to pan and Escape or Space to close. The resolver receives an `AbortSignal` when a request becomes obsolete. The host chooses which URLs to allow.
+Drag the corner at least five pixels and release to commit a width. Escape cancels a drag. Reset dimensions with `0` or double-click the resize handle.
+
+Click a selected image or press Space to open the gallery. Left and Right cycle through loaded images in the current editor viewport. Double-click to zoom at the pointer or return to the original size. Use `+`, `-`, or Cmd/Ctrl with the wheel to zoom. Drag or scroll to pan. Escape or Space closes the gallery. The resolver receives an `AbortSignal` when a request becomes obsolete. The host chooses which URLs to allow.
 
 With `editorMenu()`, right-click a rendered picture or use Shift+F10 on a selected picture. The menu exposes `copyImage`, `removeImage` and `resetImageSize`. The latter two edit only the Markdown. The underlying file always remains with the host. A raw image link in Source mode supports **Edit link**.
 

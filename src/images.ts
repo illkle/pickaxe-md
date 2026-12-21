@@ -1,19 +1,21 @@
 import { Prec, StateEffect, StateField } from "@codemirror/state"
-import { Decoration, EditorView, WidgetType, keymap, type Command } from "@codemirror/view"
+import { Decoration, EditorView, WidgetType, keymap, showTooltip, type Command } from "@codemirror/view"
 import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
-import { literalRanges, setPreviewMode } from "./index.js"
+import { literalRanges, previewSelection, setPreviewMode } from "./index.js"
+import { viewerTheme, zoom } from "./image-viewer.js"
+import { outlineIcon } from "./icon.js"
 import type { CoreFeature } from "./core.js"
 import { blockMenus, imageLabels } from "./block-menu.js"
 import { linkText, revealLink } from "./markers.js"
-import { previewBlocks } from "./preview-blocks.js"
-import { inlineImage, inlineKeys, owner, type InlineImage } from "./inline-editor.js"
+import { previewBlocks, revealOnClick } from "./preview-blocks.js"
+import { inlineImage, inlineKeys, owner, parentEditor } from "./inline-editor.js"
 
 export type ImageResolver = (path: string, signal: AbortSignal) => string | undefined | Promise<string | undefined>
 
 interface ImageFocus {
   from: number
   to: number
-  editHeight?: number
+  edit?: { height: number, width: number, gap: number, data: ImageData }
 }
 
 const focusImage = StateEffect.define<ImageFocus | null>()
@@ -21,17 +23,17 @@ const focus = StateField.define<ImageFocus | null>({
   create: () => null,
   update(value, tr) {
     for (const effect of tr.effects) {
-      if (effect.is(setPreviewMode)) return null
+      if (effect.is(setPreviewMode) || effect.is(missingAt) && effect.value.from === value?.from) return null
       if (effect.is(focusImage)) return effect.value
     }
     if (!value) return null
     const from = tr.changes.mapPos(value.from, -1), to = tr.changes.mapPos(value.to, 1)
     if (to <= from) return null
     const { main, ranges } = tr.newSelection
-    if (value.editHeight != null) {
+    if (value.edit != null) {
       if (tr.selection && !tr.isUserEvent("select.pointer") && ranges.every(r => r.to < from || r.from > to)) return null
     } else if (ranges.length !== 1 || !main.empty || (main.head !== from && main.head !== to)) return null
-    return { ...value, from, to }
+    return from === value.from && to === value.to ? value : { ...value, from, to }
   },
 })
 
@@ -66,34 +68,98 @@ function readImage(node: SyntaxNode, raw: string) {
 }
 type ImageData = NonNullable<ReturnType<typeof readImage>>
 
-// Static cells have no CodeMirror document of their own until activation.
-// Render only the asset. The inline editor supplies selection and controls.
-function staticImage(resolve: ImageResolver): InlineImage {
-  return (view, node, raw, signal) => {
-    const data = readImage(node, raw)
-    if (!data) return
-    const img = view.dom.ownerDocument.createElement("img")
+// A failed resolution changes the editing model. The link becomes ordinary
+// editable text on contact and stays editable until the cursor leaves it.
+const missingAt = StateEffect.define<{ from: number, data: ImageData }>()
+const missing = StateField.define<ReadonlyMap<number, ImageData>>({
+  create: () => new Map(),
+  update(value, tr) {
+    if (tr.reconfigured || tr.effects.some(e => e.is(setPreviewMode))) return new Map()
+    if (!(tr.docChanged && value.size) && !tr.effects.some(e => e.is(missingAt))) return value
+    const next = new Map<number, ImageData>()
+    for (const [pos, data] of value) {
+      const from = tr.changes.mapPos(pos, 1)
+      if (tr.newDoc.sliceString(from, from + data.raw.length) === data.raw) next.set(from, data)
+    }
+    for (const e of tr.effects) if (e.is(missingAt)) next.set(e.value.from, e.value.data)
+    return next
+  },
+})
+
+function missingLabel(doc: Document, path: string) {
+  const box = doc.createElement("span")
+  box.className = "cm-lp-missing"
+  box.textContent = "“" + path + "” could not be found."
+  return box
+}
+
+class MissingPicture extends WidgetType {
+  constructor(readonly data: ImageData, readonly block: boolean, readonly revealed: boolean) { super() }
+  eq(other: MissingPicture) {
+    return this.data.raw === other.data.raw && this.block === other.block && this.revealed === other.revealed
+  }
+  toDOM(view: EditorView) {
+    const box = missingLabel(view.dom.ownerDocument, this.data.path)
+    box.tabIndex = -1
+    if (this.block) box.style.marginInline = "6px 2px"
+    revealOnClick(view, box, this.data.raw.length, this.revealed)
+    return box
+  }
+}
+
+// Preserve the height of the picture while its source is editable. An
+// inline picture shares the text baseline. A standalone one leaves room
+// below its line so vertical movement still measures a single text row.
+class ImageGap extends WidgetType {
+  constructor(readonly data: ImageData, readonly block: boolean, readonly height: number) { super() }
+  eq(other: ImageGap) { return this.block === other.block && this.height === other.height }
+  get estimatedHeight() { return this.height }
+  toDOM(view: EditorView) {
+    const gap = view.dom.ownerDocument.createElement(this.block ? "div" : "span")
+    gap.className = "cm-lp-image-gap"
+    gap.style.height = this.height + "px"
+    gap.setAttribute("aria-hidden", "true")
+    return gap
+  }
+}
+
+function caption(img: HTMLImageElement, data: ImageData) {
+  img.alt = data.alt || (data.wiki && !data.raw.includes("|") ? data.path : "")
+  if (img.alt) img.removeAttribute("aria-label")
+  else img.setAttribute("aria-label", data.path)
+}
+
+// Static cells and the preview below an edited link have no selection
+// or resize controls of their own. Both use the host's abortable resolver.
+function asset(view: EditorView, data: ImageData, resolve: ImageResolver, signal: AbortSignal, preview = false) {
+  const img = view.dom.ownerDocument.createElement("img")
+  if (preview) caption(img, data)
+  else {
     img.className = "cm-lp-cell-image"
     img.alt = data.alt || data.path
-    img.referrerPolicy = "no-referrer"
-    img.draggable = false
-    if (data.width) img.width = data.width
-    if (data.height) img.height = data.height
-    const missing = () => {
-      if (!signal.aborted) {
-        img.replaceWith(img.alt)
-        view.requestMeasure()
-      }
-    }
-    img.onload = () => { if (!signal.aborted) view.requestMeasure() }
-    img.onerror = missing
-    Promise.resolve().then(() => !signal.aborted && resolve(data.path, signal)).then(src => {
-      if (signal.aborted) return
-      if (src) img.src = src
-      else missing()
-    }).catch(missing)
-    return img
   }
+  img.referrerPolicy = "no-referrer"
+  img.draggable = false
+  if (data.width) img.width = data.width
+  if (data.height) img.height = data.height
+  const unavailable = () => {
+    if (signal.aborted) return
+    if (preview) img.remove()
+    else img.replaceWith(missingLabel(img.ownerDocument, data.path))
+    view.requestMeasure()
+  }
+  img.onload = () => {
+    if (signal.aborted) return
+    if (preview && !data.width && !data.height && img.naturalWidth) img.style.width = img.naturalWidth + "px"
+    view.requestMeasure()
+  }
+  img.onerror = unavailable
+  Promise.resolve().then(() => !signal.aborted && resolve(data.path, signal)).then(src => {
+    if (signal.aborted) return
+    if (src) img.src = src
+    else unavailable()
+  }).catch(unavailable)
+  return img
 }
 
 function resize(view: EditorView, from: number, data: ImageData, width?: number) {
@@ -110,17 +176,21 @@ function clampWidth(view: EditorView, width: number) {
 }
 
 function edit(view: EditorView, from: number, data: ImageData, box: HTMLElement, label: boolean) {
-  const anchor = from + (label ? data.labelAt : data.pathAt)
-  const head = label ? from + data.labelEnd : anchor + data.path.length
-  const editHeight = box.offsetHeight
+  // A Markdown destination includes its optional angle brackets and
+  // title. A wiki target ends before the alias separator.
+  const anchor = from + (label ? data.labelAt : data.wiki ? data.pathAt : data.labelEnd + 2)
+  const head = from + (label ? data.labelEnd : data.wiki ? data.pathAt + data.path.length : data.raw.length - 1)
+  const rect = box.getBoundingClientRect()
+  const height = rect.height / view.scaleY, width = rect.width / view.scaleX
+  const gap = Math.max(0, height - view.defaultLineHeight)
   view.focus()
   view.dispatch({ selection: { anchor, head }, scrollIntoView: true,
-    effects: focusImage.of({ from, to: from + data.raw.length, editHeight }) })
+    effects: focusImage.of({ from, to: from + data.raw.length, edit: { height, width, gap, data } }) })
 }
 
 function exitEdit(view: EditorView) {
   const current = view.state.field(focus)
-  if (current?.editHeight == null) return false
+  if (current?.edit == null) return false
   const { from, to } = current
   view.dispatch({ selection: { anchor: from }, effects: focusImage.of({ from, to }) })
   return true
@@ -148,26 +218,42 @@ function resizeHandle(view: EditorView, box: HTMLElement, img: HTMLImageElement,
     const { pointerId } = event, rect = img.getBoundingClientRect()
     const rtl = box.ownerDocument.defaultView!.getComputedStyle(box).direction === "rtl"
     const startX = rtl ? rect.right : rect.left
-    const ratio = rect.width / (rect.height || 1)
+    const ratio = img.clientWidth / (img.clientHeight || 1)
     const original = img.getAttribute("width"), data = pictures.get(box)!.data
     let width: number | undefined
-    corner.setPointerCapture(pointerId)
-    corner.onpointermove = move => {
-      if (move.pointerId !== pointerId || move.buttons !== 1) return
-      const x = Math.abs(move.clientX - startX), y = Math.abs(move.clientY - rect.top)
-      width = clampWidth(view, Math.max(x, y * ratio))
-      img.width = width
-      box.classList.add("cm-lp-resizing")
-      view.requestMeasure()
+    const win = box.ownerDocument.defaultView!, drag = new win.AbortController()
+    const cancel = () => {
+      if (corner.hasPointerCapture(pointerId)) corner.releasePointerCapture(pointerId)
+      finish()
     }
-    const finish = (up: PointerEvent) => {
-      if (up.pointerId !== pointerId) return
+    const finish = (up?: PointerEvent) => {
+      if (drag.signal.aborted || up && up.pointerId !== pointerId) return
+      drag.abort()
+      signal.removeEventListener("abort", cancel)
       corner.onpointermove = corner.onpointerup = corner.onlostpointercapture = null
       box.classList.remove("cm-lp-resizing")
       if (signal.aborted) return
       if (original == null) img.removeAttribute("width")
       else img.setAttribute("width", original)
-      if (width != null && up.type === "pointerup") resize(view, view.posAtDOM(box), data, width)
+      if (width != null && up?.type === "pointerup") resize(view, view.posAtDOM(box), data, width)
+      view.requestMeasure()
+    }
+    signal.addEventListener("abort", cancel, { once: true })
+    win.addEventListener("blur", cancel, { signal: drag.signal })
+    win.addEventListener("keydown", key => {
+      if (key.key !== "Escape") return
+      key.preventDefault()
+      key.stopPropagation()
+      cancel()
+    }, { capture: true, signal: drag.signal })
+    corner.setPointerCapture(pointerId)
+    corner.onpointermove = move => {
+      if (move.pointerId !== pointerId || move.buttons !== 1) return
+      if (width == null && Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY) < 5) return
+      const x = Math.abs(move.clientX - startX) / view.scaleX, y = Math.abs(move.clientY - rect.top) / view.scaleY
+      width = clampWidth(view, Math.max(x, y * ratio))
+      img.width = width
+      box.classList.add("cm-lp-resizing")
       view.requestMeasure()
     }
     corner.onpointerup = corner.onlostpointercapture = finish
@@ -195,7 +281,7 @@ class Picture extends WidgetType {
     box.classList.toggle("cm-lp-image-selected", this.selected)
     const img = box.querySelector("img")
     if (!img) return
-    img.alt = this.data.alt || this.data.path
+    caption(img, this.data)
     for (const attr of ["width", "height"] as const) {
       if (this.data[attr]) img[attr] = this.data[attr]
       else img.removeAttribute(attr)
@@ -213,41 +299,45 @@ class Picture extends WidgetType {
     const request = new AbortController()
     requests.set(box, request)
     const current = () => pictures.get(box)!
-    function action(text: string, label: string, run: () => void) {
+    function action(shape: string, label: string, run: () => void) {
       const button = doc.createElement("button")
       button.type = "button"
       button.title = label
       button.setAttribute("aria-label", label)
-      button.textContent = text
+      button.append(outlineIcon(doc, shape))
       button.onclick = event => { event.stopPropagation(); if (!request.signal.aborted) run() }
       return button
     }
-    const editButton = action("</>", "Edit image", () => edit(view, view.posAtDOM(box), current().data, box, false))
+    const editButton = action("M5 4L1 8L5 12 M11 4L15 8L11 12 M9 2L7 14", "Edit image", () => edit(view, view.posAtDOM(box), current().data, box, false))
     const tools = doc.createElement("span")
     tools.className = "cm-lp-image-tools"
     tools.append(editButton)
     const fail = () => {
       if (request.signal.aborted) return
-      box.classList.add("cm-lp-missing")
-      tools.replaceChildren(editButton)
-      box.replaceChildren("“" + this.data.path + "” could not be found.", tools)
-      view.requestMeasure()
+      view.dispatch({ effects: missingAt.of({ from: view.posAtDOM(box), data: current().data }) })
     }
     Promise.resolve().then(() => !request.signal.aborted && this.resolve(this.data.path, request.signal)).then(src => {
       if (request.signal.aborted) return
       if (!src) return fail()
       const img = doc.createElement("img")
       img.referrerPolicy = "no-referrer"
-      img.onload = () => { if (!request.signal.aborted) view.requestMeasure() }
+      img.onload = () => {
+        if (request.signal.aborted) return
+        // An SVG with only a viewBox can have a zero intrinsic flex basis.
+        // Keep the browser's default size unless Markdown supplies dimensions.
+        if (img.naturalWidth) img.style.setProperty("--cm-lp-natural", img.naturalWidth + "px")
+        view.requestMeasure()
+      }
       img.onerror = fail
-      tools.prepend(action("⤢", "Zoom image", () => zoom(view, img, this.data.path, request.signal)))
+      tools.prepend(action("M12 7A5 5 0 1 1 2 7A5 5 0 1 1 12 7 M11 11L15 15 M5 7H9 M7 5V9", "Zoom image", () => zoom(view, img, this.data.path, request.signal)))
       box.replaceChildren(img, tools)
       if (!this.readOnly) box.append(resizeHandle(view, box, img, request.signal))
       current().sync(box)
       img.src = src
     }).catch(fail)
+    box.onpointerenter = () => box.classList.toggle("cm-lp-image-small", box.clientWidth < 80)
     box.onclick = event => {
-      if (event.target !== box && (event.target as Element).tagName !== "IMG") return
+      if (box.closest(".cm-lp-callout-box") || event.target !== box && (event.target as Element).tagName !== "IMG") return
       const { data, selected } = current()
       if (selected) {
         tools.querySelector<HTMLButtonElement>('[aria-label="Zoom image"]')?.click()
@@ -265,92 +355,10 @@ class Picture extends WidgetType {
   }
 }
 
-function zoom(view: EditorView, img: HTMLImageElement, path: string, signal: AbortSignal) {
-  const doc = view.dom.ownerDocument
-  const dialog = doc.createElement("dialog")
-  dialog.className = "cm-lp-zoom"
-  dialog.setAttribute("aria-label", path)
-  const title = doc.createElement("div")
-  const close = doc.createElement("button")
-  close.type = "button"
-  close.setAttribute("aria-label", "Close image")
-  close.textContent = "×"
-  close.onclick = () => dialog.close()
-  const full = doc.createElement("img")
-  full.draggable = false
-  full.referrerPolicy = "no-referrer"
-  const gallery = Array.from(owner(view).contentDOM.querySelectorAll<HTMLImageElement>(".cm-lp-image img, img.cm-lp-cell-image[src]"))
-  if (!gallery.includes(img)) return
-  let index = gallery.indexOf(img), level = 0, x = 0, y = 0
-  const steps = [1, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 4, 4.8, 5.8, 7, 8.4, 10]
-  function paint() {
-    full.style.transform = "translate(" + x + "px," + y + "px) scale(" + steps[level] + ")"
-    full.style.cursor = level ? "grab" : "zoom-in"
-  }
-  function changeZoom(delta: number) {
-    level = Math.max(0, Math.min(steps.length - 1, level + delta))
-    if (!level) x = y = 0
-    paint()
-  }
-  function display(next: number) {
-    index = (next + gallery.length) % gallery.length
-    const picture = gallery[index]
-    title.textContent = full.alt = picture.alt || path.split("/").pop()!
-    full.src = picture.src
-    x = y = level = 0
-    paint()
-  }
-  display(index)
-  dialog.append(title, close, full)
-  dialog.onclick = event => { if (event.target === dialog) dialog.close() }
-  dialog.onkeydown = event => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return
-    switch (event.key) {
-      case "ArrowRight": display(index + 1); break
-      case "ArrowLeft": display(index - 1); break
-      case "=": case "+": changeZoom(1); break
-      case "-": changeZoom(-1); break
-      case " ": dialog.close(); break
-      default: return
-    }
-    event.preventDefault()
-  }
-  dialog.onwheel = event => {
-    if (event.ctrlKey || event.metaKey) return
-    event.preventDefault()
-    changeZoom(-Math.sign(event.deltaY))
-  }
-  full.onpointerdown = event => {
-    if (event.button || !event.isPrimary) return
-    const { pointerId, clientX, clientY } = event, startX = x, startY = y
-    full.setPointerCapture(pointerId)
-    full.onpointermove = move => {
-      if (!level || move.pointerId !== pointerId) return
-      x = startX + move.clientX - clientX
-      y = startY + move.clientY - clientY
-      paint()
-    }
-    full.onpointerup = up => {
-      if (up.pointerId !== pointerId) return
-      if (Math.hypot(up.clientX - clientX, up.clientY - clientY) < 3) changeZoom(level ? -level : 3)
-    }
-    full.onlostpointercapture = () => { full.onpointermove = full.onpointerup = null }
-  }
-  const remove = () => dialog.remove()
-  signal.addEventListener("abort", remove, { once: true })
-  dialog.onclose = () => {
-    signal.removeEventListener("abort", remove)
-    remove()
-    if (!signal.aborted) view.focus()
-  }
-  view.dom.append(dialog)
-  dialog.showModal()
-}
-
 function selected(view: EditorView) {
   const range = view.state.field(focus)
   const box = view.contentDOM.querySelector<HTMLElement>(".cm-lp-image-selected")
-  if (!range || !box || range.editHeight != null) return
+  if (!range || !box || range.edit != null) return
   const info = pictures.get(box)
   if (info && view.state.doc.sliceString(range.from, range.to) === info.data.raw)
     return { box, range, data: info.data }
@@ -446,28 +454,39 @@ function imageRendering(resolve: ImageResolver) {
     }
     const current = state.field(focus)
     const active = current?.from === from && current.to === to
-    if (active && current.editHeight != null) {
-      const row = state.doc.lineAt(from)
-      if (row.from === from && row.to === to)
-        ranges.push(Decoration.line({ attributes: { style: "min-height:" + current.editHeight + "px" } }).range(from))
-      return
-    }
     let data = parsed.get(node)
     if (data === undefined) {
       data = readImage(node, state.doc.sliceString(from, to)) ?? null
       parsed.set(node, data)
     }
-    if (data) {
+    if (!data) return
+    if (active && current.edit) {
+      const { edit } = current, row = state.doc.lineAt(from)
+      const block = !state.facet(parentEditor).length && row.from === from && row.to === to
+      const widget = new ImageGap(edit.data.path === data.path ? edit.data : data, block, block ? edit.gap : edit.height)
+      ranges.push(Decoration.widget({ widget, block, side: block ? 1 : -1 }).range(block ? to : from))
+    } else if (state.field(missing).get(from)?.raw === data.raw) {
+      const row = state.doc.lineAt(from)
+      const block = !state.facet(parentEditor).length && row.from === from && row.to === to
+      const revealed = previewSelection(state).ranges.some(r => r.from <= to && r.to >= from)
+      const widget = new MissingPicture(data, block, revealed)
+      if (revealed) {
+        revealLink(node, ranges)
+        ranges.push(Decoration.widget({ widget, block, side: 1 }).range(to))
+      } else {
+        ranges.push(Decoration.replace({ widget, block, renderedLine: block }).range(from, to))
+      }
+    } else {
       const widget = new Picture(data, resolve, active, state.readOnly)
       ranges.push(Decoration.replace({ widget }).range(from, to))
     }
-  }, { selection: false, changed: tr => tr.startState.field(focus) !== tr.state.field(focus) })
+  }, { changed: tr => tr.startState.field(focus) !== tr.state.field(focus) || tr.startState.field(missing) !== tr.state.field(missing) })
 
   function horizontal(right: boolean): Command {
     return view => {
       const { state } = view, { main, ranges } = state.selection
       const current = state.field(focus)
-      if (view.composing || current?.editHeight != null || ranges.length > 1 || !main.empty) return false
+      if (view.composing || current?.edit != null || ranges.length > 1 || !main.empty) return false
       if (current) {
         view.dispatch({ selection: { anchor: right ? current.to : current.from }, effects: focusImage.of(null),
           scrollIntoView: true, userEvent: "select" })
@@ -486,20 +505,45 @@ function imageRendering(resolve: ImageResolver) {
   const editPath = onImage((view, { box, data, range }) => edit(view, range.from, data, box, false))
   const erase = onImage((view, { range }) => remove(view, range))
   return [
-    inlineImage.of(staticImage(resolve)), imageMenu,
+    inlineImage.of((view, node, raw, signal) => {
+      const data = readImage(node, raw)
+      return data && asset(view, data, resolve, signal)
+    }), imageMenu,
     inlineKeys.of((view, key) => {
       const current = view.state.field(focus)
-      return !!current && (key === "Enter" || (current.editHeight == null ? key === "Tab" : key === "Escape"))
+      return !!current && (key === "Enter" || (current.edit == null ? key === "Tab" : key === "Escape"))
     }),
-    focus, rendered, EditorView.atomicRanges.of(view => view.state.field(rendered).decorations),
-    EditorView.contentAttributes.from(focus, value => ({ class: value && value.editHeight == null ? "cm-lp-has-image" : "" })),
+    focus, missing, rendered,
+    showTooltip.compute([focus, rendered], state => {
+      const current = state.field(focus)
+      if (!current?.edit) return null
+      let gap: ImageGap | undefined
+      state.field(rendered).decorations.between(current.from, current.to, (a, _b, d) => {
+        if (d.spec.widget instanceof ImageGap && a === (d.spec.block ? current.to : current.from)) gap = d.spec.widget
+      })
+      if (!gap) return null
+      const { data } = gap, { edit } = current
+      return { pos: current.from, create(view) {
+        const dom = view.dom.ownerDocument.createElement("div")
+        dom.className = "cm-lp-image-preview"
+        dom.style.maxWidth = (edit.data === data && edit.width || view.contentDOM.clientWidth) + "px"
+        const request = new AbortController()
+        dom.append(asset(view, data, resolve, request.signal, true))
+        return { dom, destroy: () => request.abort() }
+      } }
+    }),
+    EditorView.atomicRanges.compute([rendered], state => {
+      const pictures = state.field(rendered).decorations.update({ filter: (_from, _to, d) => d.spec.widget instanceof Picture })
+      return () => pictures
+    }),
+    EditorView.contentAttributes.from(focus, value => ({ class: value && value.edit == null ? "cm-lp-has-image" : "" })),
     Prec.highest(keymap.of([
       { key: "ArrowRight", run: horizontal(true) },
       { key: "ArrowLeft", run: horizontal(false) },
       { key: "Enter", run: view => {
         const current = view.state.field(focus), { main } = view.state.selection
         if (view.composing) return false
-        if (current?.editHeight == null) return editPath(view)
+        if (current?.edit == null) return editPath(view)
         return (!main.empty || (main.head > current.from && main.head < current.to)) && exitEdit(view)
       } },
       { key: "Tab", run: onImage((view, { box, data, range }) => edit(view, range.from, data, box, true)) },
@@ -514,7 +558,7 @@ function imageRendering(resolve: ImageResolver) {
       cut: (event, view) => copy(event, view, true),
       mousedown(event, view) {
         const current = view.state.field(focus)
-        if (current && current.editHeight == null && !(event.target as Element).closest(".cm-lp-image-selected"))
+        if (current && current.edit == null && !(event.target as Element).closest(".cm-lp-image-selected"))
           view.dispatch({ effects: focusImage.of(null) })
         return false
       },
@@ -534,38 +578,50 @@ export function images(resolve: ImageResolver): CoreFeature {
       },
     }] },
     reveal: "never",
-    theme: [linkText, imageRendering(resolve), EditorView.baseTheme({
+    theme: [linkText, viewerTheme, imageRendering(resolve), EditorView.baseTheme({
+      "span.cm-lp-image-gap": { display: "inline-block", verticalAlign: "bottom", width: "0" },
+      ".cm-tooltip.cm-lp-image-preview": { border: "none", background: "transparent", pointerEvents: "none",
+        fontFamily: "-apple-system, BlinkMacSystemFont, system-ui, sans-serif", fontSize: "16px", lineHeight: "1.5" },
+      ".cm-lp-image-preview img": { maxWidth: "100%", borderRadius: "4px" },
       ".cm-lp-image": { display: "inline-flex", verticalAlign: "bottom", position: "relative",
-        maxWidth: "100%", overflowWrap: "anywhere", borderRadius: "8px", textAlign: "center", cursor: "default" },
-      ".cm-lp-missing:only-of-type": { width: "100%", paddingBlock: ".5em", background: "#8881" },
+        maxWidth: "100%", overflowWrap: "anywhere", cursor: "default" },
+      ".cm-lp-missing": { display: "block", background: "light-dark(#fafafa,#232323)", padding: "8px",
+        borderRadius: "8px", textAlign: "center", fontSize: "14px", lineHeight: "1.5",
+        color: "var(--cm-lp-muted,#888)", overflowWrap: "anywhere", textIndent: "0" },
       ".cm-lp-cell-image": { maxWidth: "100%", verticalAlign: "middle", borderRadius: "4px" },
-      ".cm-lp-image img": { display: "block", maxWidth: "100%", borderRadius: "inherit" },
+      ".cm-lp-image img": { display: "block", maxWidth: "100%", borderRadius: "4px" },
+      ".cm-lp-image img:not([width],[height])": { width: "var(--cm-lp-natural,auto)" },
+      ".cm-lp-callout-box .cm-lp-image": { display: "inline" },
+      ".cm-lp-callout-box .cm-lp-image img": { display: "inline", verticalAlign: "baseline" },
+      ".cm-lp-callout-box .cm-lp-image img:not([width],[height])": { width: "auto" },
+      ".cm-lp-callout-box :is(.cm-lp-image-tools,.cm-lp-image-grip)": { display: "none" },
+      ".cm-lp-callout-box .cm-lp-missing": { display: "inline-block", boxSizing: "border-box", width: "100%", verticalAlign: "bottom" },
       ".cm-content.cm-lp-has-image": { caretColor: "transparent" },
-      ".cm-lp-image-selected": { cursor: "zoom-in" },
+      ".cm-lp-image-selected, .cm-lp-image-selected img": { cursor: "zoom-in", borderRadius: "8px" },
       ".cm-lp-image-selected::after": { content: '""', position: "absolute", inset: "0", pointerEvents: "none",
-        borderRadius: "inherit", boxShadow: "inset 0 0 0 2px var(--cm-lp-muted,#b3b3b3), inset 0 0 0 4px light-dark(white,#1c1c1c)" },
+        borderRadius: "8px", boxShadow: "inset 0 0 0 2px var(--cm-lp-muted,#b3b3b3), inset 0 0 0 4px light-dark(white,#1c1c1c)" },
       ".cm-lp-image-grip": { position: "absolute", bottom: 0, insetInlineEnd: 0, width: "30px", height: "30px",
         maxHeight: "40%", maxWidth: "40%", touchAction: "none", cursor: "nwse-resize" },
       ".cm-lp-image-grip:dir(rtl)": { cursor: "nesw-resize" },
       ".cm-lp-image-grip::after": { content: '""', position: "absolute", bottom: "4px", insetInlineEnd: "4px",
         width: "9px", height: "9px", borderBottom: "3px solid white", borderInlineEnd: "3px solid white",
         borderEndEndRadius: "4px", filter: "drop-shadow(0 1px 2px #000)" },
-      ".cm-lp-image-tools": { position: "absolute", insetInlineEnd: ".25em", top: ".25em", display: "flex", gap: ".2em" },
-      ".cm-lp-image:not(:hover):not(:focus-within):not(.cm-lp-image-selected) :is(.cm-lp-image-tools, .cm-lp-image-grip)": { opacity: "0" },
+      ".cm-lp-image-tools": { position: "absolute", insetInlineEnd: "8px", top: "8px", display: "flex", padding: "2px",
+        borderRadius: "10px", gap: "2px", background: "light-dark(#fffc,#1c1c1ccc)", transition: "opacity 80ms",
+        boxShadow: "0 1px 2px #0001, 0 0 6px #0001", zIndex: "1" },
+      ".cm-lp-image:not(:hover):not(:focus-within):not(.cm-lp-image-selected) .cm-lp-image-tools, .cm-lp-image-small:not(.cm-lp-image-selected):not(:focus-within) .cm-lp-image-tools":
+        { opacity: "0", pointerEvents: "none" },
+      ".cm-lp-image:not(:hover) .cm-lp-image-grip:not(:hover)::after": { opacity: "0" },
       ".cm-lp-resizing .cm-lp-image-tools": { visibility: "hidden" },
-      ".cm-lp-image button, .cm-lp-zoom button": { color: "white", background: "#111b", border: 0,
-        borderRadius: "4px", padding: ".25em .45em", cursor: "pointer", fontSize: "16px" },
-      ".cm-lp-zoom[open]": { display: "grid", placeItems: "center", margin: "0", padding: "0",
-        overflow: "hidden", width: "100vw", height: "100dvh", maxWidth: "none", maxHeight: "none",
-        border: 0, background: "#000e", color: "white" },
-      ".cm-lp-zoom button": { position: "absolute", zIndex: "1", top: ".3em", right: ".3em", fontSize: "24px" },
-      ".cm-lp-zoom div": { position: "absolute", zIndex: "1", top: ".7em" },
-      ".cm-lp-zoom img": { maxWidth: "95vw", maxHeight: "calc(95dvh - 3rem)", objectFit: "contain", touchAction: "none" },
+      ".cm-lp-image button": { color: "var(--cm-lp-text,inherit)", width: "28px", height: "24px", border: 0, borderRadius: "8px",
+        display: "flex", padding: "4px 6px", cursor: "default", background: "transparent" },
+      ".cm-lp-image button:hover": { background: "light-dark(#0001,#fff2)" },
+      ".cm-lp-image button svg": { width: "16px", height: "16px" },
     })],
     decorate(node, state, ranges) {
       if (node.name !== "Image" && node.name !== "ImageEmbed") return
       const current = state.field(focus)
-      if (current?.editHeight != null && current.from === node.from && current.to === node.to)
+      if (current?.edit != null && current.from === node.from && current.to === node.to)
         revealLink(node, ranges)
     },
   }

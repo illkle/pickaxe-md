@@ -1,5 +1,5 @@
-// Compact outline icons for the editor and table menus. They are built in the
-// host document so they also work inside an iframe or shadow root.
+import { outlineIcon } from "./icon.js"
+
 const grid = "M2 3H14V13H2Z M2 6.5H14 M2 10H14 M6 3V13"
 const copy = "M6 6H14V14H6Z M10 3V2H2V10H3"
 const trash = "M2 4H14 M6 4V2H10V4 M4 4L5 14H11L12 4 M7 7V11 M9 7V11"
@@ -61,18 +61,5 @@ const paths: Record<string, string> = {
 export function menuIcon(id: string) {
   const shape = paths[id]
   if (!shape) return
-  return (doc: Document) => {
-    const ns = "http://www.w3.org/2000/svg"
-    const svg = doc.createElementNS(ns, "svg")
-    svg.setAttribute("viewBox", "0 0 16 16")
-    svg.setAttribute("fill", "none")
-    svg.setAttribute("stroke", "currentColor")
-    svg.setAttribute("stroke-width", "1.25")
-    svg.setAttribute("stroke-linecap", "round")
-    svg.setAttribute("stroke-linejoin", "round")
-    const path = doc.createElementNS(ns, "path")
-    path.setAttribute("d", shape)
-    svg.append(path)
-    return svg
-  }
+  return (doc: Document) => outlineIcon(doc, shape)
 }

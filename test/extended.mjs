@@ -60,6 +60,8 @@ test("Extended Live Preview in Chrome", async t => {
           image(path, signal) {
             signal.addEventListener("abort", () => events.push("aborted"))
             if (path === "missing.png") return
+            if (opts.svg && path.endsWith(".svg")) return opts.svg
+            if (opts.slow && path === "pending.png") return new Promise(resolve => { window.completeImage = resolve })
             return Promise.resolve("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
           },
         }
@@ -845,13 +847,92 @@ test("Extended Live Preview in Chrome", async t => {
     const corners = [[21,"4px","0px","4px","0px"], [21,"0px","0px","0px","0px"], [21,"0px","4px","0px","4px"]]
     assert.deepEqual(await edges(), corners)
     await copy.click()
-    assert.equal(await page.evaluate(() => events[0]), "const answer = 42")
+    assert.equal(await page.evaluate(() => events.at(-1)), "const answer = 42")
     await cursor(example.indexOf("answer"))
     assert.deepEqual(await edges(), corners)
     assert.deepEqual(await get(".cm-lp-fence").allTextContents(), ["```js", "```"])
     await cursor(0)
     assert.equal(await copy.innerText(), "JavaScript")
     assert.equal(await read(), example)
+  })
+
+  await t.test("a viewBox-only SVG keeps its dimensions and vertical cursor targets while editing", async () => {
+    const svg = "data:image/svg+xml;base64," + (await readFile(new URL("./fixtures/sample.svg", import.meta.url))).toString("base64")
+    for (const raw of ["![[sample.svg]]", "![x](sample.svg)", "before ![[sample.svg|125]] after"]) {
+      const doc = "previous\n" + raw + "\nnext line"
+      await mount(doc, { svg })
+      const image = get(".cm-lp-image img")
+      await image.waitFor()
+      const box = await image.boundingBox()
+      const width = raw.includes("125") ? 125 : 300
+      assert.deepEqual([box.width, box.height], [width, width / 2])
+      const next = get(".cm-line").last()
+      const before = (await next.boundingBox()).y
+      if (width === 300) {
+        await cursor(8)
+        await key.press("Shift+ArrowDown")
+        assert.equal(await selected(), "\n")
+        await cursor(doc.length)
+        await key.press("ArrowUp")
+        assert.equal(await head(), 9)
+      }
+      await cursor(doc.indexOf("!"))
+      await key.press("ArrowRight")
+      await key.press("Enter")
+      assert.equal(await selected(), "sample.svg")
+      await get(".cm-lp-image-preview img").waitFor()
+      const preview = await get(".cm-lp-image-preview img").boundingBox()
+      assert.deepEqual([preview.width, preview.height], [box.width, box.height])
+      assert.equal((await next.boundingBox()).y, before)
+      await key.press("Escape")
+      assert.equal(await get(".cm-lp-image-preview").count(), 0)
+      assert.equal(await read(), doc)
+    }
+    await page.setViewportSize({ width: 240, height: 900 })
+    try {
+      await mount("x\n![[sample.svg]]", { svg })
+      await get(".cm-lp-image img").waitFor()
+      const box = await get(".cm-lp-image img").boundingBox()
+      assert.ok(box.width > 100 && box.x + box.width <= 240)
+      assert.equal(box.width, box.height * 2)
+    } finally { await page.setViewportSize({ width: 720, height: 1500 }) }
+  })
+
+  await t.test("an unresolved image exposes editable Markdown instead of swallowing a character", async () => {
+    for (const raw of ["![[missing.png]]", "![alt](missing.png)", "before ![[missing.png]] after"]) {
+      const doc = "previous\n" + raw + "\nnext line"
+      await mount(doc)
+      const notice = get(".cm-lp-missing")
+      assert.equal(await notice.innerText(), "“missing.png” could not be found.")
+      assert.equal((await notice.boundingBox()).height, 37)
+      await notice.click()
+      await page.waitForFunction(() => !view.state.selection.main.empty)
+      assert.equal(await selected(), raw.replace(/^before | after$/g, ""))
+      const from = doc.indexOf("!")
+      assert.equal(await head(), from)
+      await cursor(from)
+      await key.press("ArrowRight")
+      assert.equal(await head(), from + 1)
+      await key.press("Backspace")
+      assert.equal(await read(), doc.replace("!", ""))
+      assert.ok(await run("undo"))
+      assert.equal(await read(), doc)
+      await cursor(0)
+      await notice.waitFor()
+      if (from === 9) {
+        await cursor(5)
+        await key.press("Shift+ArrowDown")
+        assert.equal(await head(), 14)
+      }
+      await mode("source")
+      assert.equal(await get(".cm-lp-missing,.cm-lp-image").count(), 0)
+      assert.equal(await read(), doc)
+    }
+    await mount("x\n![[pending.png]]", { slow: true })
+    await mode("source")
+    await page.evaluate(() => completeImage(undefined))
+    assert.equal(await get(".cm-lp-missing").count(), 0)
+    assert.equal(await read(), "x\n![[pending.png]]")
   })
 
   await t.test("image selection, zoom, path reveal and cleanup", async () => {
@@ -863,7 +944,8 @@ test("Extended Live Preview in Chrome", async t => {
       assert.equal(await get(".cm-lp-image-selected").count(), 1)
       assert.equal(await head(), 7)
       await get('[aria-label="Zoom image"]').click()
-      assert.equal(await get("dialog[open] div").textContent(), "sample.svg")
+      assert.equal(await get("dialog[open] div").textContent(), raw.startsWith("![[") ? "" : "sample.svg")
+      assert.equal(await get("dialog[open]").getAttribute("aria-label"), "sample.svg")
       await key.press("Escape")
       await get("dialog").waitFor({ state: "detached" })
       await get('[aria-label="Edit image"]').click()
@@ -902,9 +984,12 @@ test("Extended Live Preview in Chrome", async t => {
       await key.press("ArrowLeft")
       assert.equal(await head(), 3 + raw.length)
       await key.press("Enter")
-      assert.equal(await selected(), "sample.svg")
+      assert.equal(await selected(), raw.startsWith("![[") ? "sample.svg" : '<sample.svg> "title"')
       assert.equal(await get(".cm-lp-image").count(), 0)
-      assert.ok((await get(".cm-line").nth(2).boundingBox()).height >= 100)
+      const row = await get(".cm-line").nth(2).boundingBox()
+      const gap = await get(".cm-lp-image-gap").boundingBox()
+      assert.equal(row.height + gap.height, 100)
+      assert.equal((await get(".cm-lp-image-preview img").boundingBox()).height, 100)
       await key.press("Enter")
       await key.press("Tab")
       assert.equal(await selected(), "Caption|200x100")
@@ -936,6 +1021,65 @@ test("Extended Live Preview in Chrome", async t => {
       assert.equal(await read(), doc)
       assert.equal(await get(".cm-lp-image-grip").count(), 0)
     }
+  })
+
+  await t.test("small movements and Escape cancel resize, committed widths use the displayed ratio", async () => {
+    const svg = "data:image/svg+xml;base64," + (await readFile(new URL("./fixtures/sample.svg", import.meta.url))).toString("base64")
+    const doc = "x\n\n![[sample.svg|125]]"
+    await mount(doc, { svg })
+    const image = get(".cm-lp-image img")
+    await image.waitFor()
+    const { x, y, width, height } = await image.boundingBox()
+    for (const [dx, dy, cancel, expected] of [[121, 57, false, 125], [180, 90, true, 125], [80, 70, false, 139]]) {
+      await page.mouse.move(x + width - 5, y + height - 5)
+      await page.mouse.down()
+      await page.mouse.move(x + dx, y + dy, { steps: 4 })
+      assert.equal(await read(), doc)
+      if (cancel) await key.press("Escape")
+      await page.mouse.up()
+      assert.equal(await read(), doc.replace("125", String(expected)))
+      assert.equal((await image.boundingBox()).width, expected)
+    }
+    await run("undo")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("the image viewer zooms at the pointer, clamps scrolling and restores the editor", async () => {
+    const svg = "data:image/svg+xml;base64," + (await readFile(new URL("./fixtures/sample.svg", import.meta.url))).toString("base64")
+    const doc = "x\n\n![[sample.svg|100]]\n\n![Other|160](sample.svg)"
+    await mount(doc, { svg })
+    await get(".cm-lp-image img").first().click({ position: { x: 8, y: 8 } })
+    await key.press("Space")
+    const picture = get("dialog img")
+    await picture.waitFor()
+    const transform = () => picture.evaluate(el => el.style.transform)
+    assert.equal((await picture.boundingBox()).width, 720)
+    await page.mouse.click(360,750)
+    assert.match(await transform(), /scale\(1\)/)
+    await page.mouse.dblclick(500,700)
+    assert.equal(await transform(), "translate(-350px, 0px) scale(2.5)")
+    const wheel = (deltaX, deltaY, ctrlKey = false) => picture.evaluate((img, args) =>
+      img.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: 440, clientY: 750, ...args })),
+    { deltaX, deltaY, ctrlKey })
+    assert.equal(await wheel(80,30), false)
+    assert.equal(await transform(), "translate(-470px, 0px) scale(2.5)")
+    await wheel(300,0)
+    assert.equal(await transform(), "translate(-540px, 0px) scale(2.5)")
+    await page.mouse.dblclick(430,750)
+    assert.match(await transform(), /scale\(1\)/)
+    await wheel(0,-150,true)
+    assert.equal(await transform(), "translate(-80px, 0px) scale(2)")
+    await key.press("ArrowRight")
+    assert.equal(await get("dialog div").textContent(), "Other")
+    assert.equal(await transform(), "translate(0px, 0px) scale(1)")
+    for (let i = 0; i < 13; i++) await key.press("=")
+    assert.match(await transform(), /scale\(10\)/)
+    await key.press("-")
+    assert.match(await transform(), /scale\(8\.3\)/)
+    await key.press("Escape")
+    await get("dialog").waitFor({ state: "detached" })
+    assert.equal(await page.evaluate(() => view.hasFocus), true)
+    assert.equal(await read(), doc)
   })
 
   await t.test("drag and reset image width and cycle a zoomed gallery without editing", async () => {

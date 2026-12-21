@@ -7,7 +7,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
 import { containersChanged, insideContainer, staticBlock } from "./static-block.js"
-import { previewBlocks, previewNodes } from "./preview-blocks.js"
+import { previewBlocks, previewNodes, revealOnClick } from "./preview-blocks.js"
 import { measuringInline } from "./markers.js"
 import { inlineEditor, inlineHTML } from "./inline-editor.js"
 
@@ -37,7 +37,7 @@ class HTMLPreview extends WidgetType {
     return !box || !point || box.contains(point.offsetNode)
   }
   toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument, win = doc.defaultView!
+    const doc = view.dom.ownerDocument
     const box = doc.createElement(this.block ? "div" : "span")
     box.className = this.block ? "cm-lp-html" : "cm-lp-html-inline"
     box.tabIndex = -1
@@ -47,32 +47,7 @@ class HTMLPreview extends WidgetType {
     else box.textContent = this.raw
     if (this.nested) return box
 
-    // A second click or a drag selects rendered text. Give that gesture
-    // priority over switching the whole element back to its Markdown.
-    box.onclick = event => {
-      if (event.detail > 1 || event.shiftKey || event.defaultPrevented || (event.target as Element).closest("summary")) return
-      const selection = doc.getSelection()
-      if (selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode))) return
-      // A click near an edge can put the native caret directly before or
-      // after the widget, revealing the source and unmounting it first.
-      const from = view.posAtDOM(box), to = from + this.raw.length
-      const { doc: source, selection: before } = view.state
-      const controller = new win.AbortController()
-      const timer = win.setTimeout(() => {
-        controller.abort()
-        const { state } = view
-        if (!view.dom.isConnected || state.doc !== source || previewMode(state) !== "live") return
-        const cursor = state.selection.main
-        const edge = cursor.empty && (cursor.head === from || cursor.head === to)
-        if (!edge && (!box.isConnected || before !== state.selection)) return
-        view.focus()
-        view.dispatch({ selection: { anchor: to, head: from }, scrollIntoView: true })
-      }, 150)
-      const cancel = () => { win.clearTimeout(timer); controller.abort() }
-      for (const type of ["mousedown", "keydown", "beforeinput", "dragstart"])
-        doc.addEventListener(type, cancel, { capture: true, signal: controller.signal })
-      win.addEventListener("blur", cancel, { signal: controller.signal })
-    }
+    revealOnClick(view, box, this.raw.length)
     return box
   }
 }
