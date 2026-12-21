@@ -8,6 +8,7 @@ test("Extended Live Preview in Chrome", async t => {
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), contents: `
       import { EditorView } from "@codemirror/view"
+      import { foldedRanges, foldable, syntaxTree } from "@codemirror/language"
       import { EditorSelection, EditorState } from "@codemirror/state"
       import { extensions } from "./demo/extensions.js"
       import { setPreviewMode } from "pickaxe-md/core"
@@ -24,6 +25,13 @@ test("Extended Live Preview in Chrome", async t => {
       window.selectRanges = (...ranges) => view.dispatch({
         selection: EditorSelection.create(ranges.map(([a, b = a]) => EditorSelection.range(a, b)))
       })
+      window.folded = () => {
+        const ranges = []
+        foldedRanges(view.state).between(0, view.state.doc.length, (from,to) => { ranges.push([from,to]) })
+        return ranges.sort(([a],[b]) => a - b)
+      }
+      window.foldable = foldable
+      window.parsed = () => syntaxTree(view.state).length
       window.commands = { foldAll, foldLess, foldMore, toggleFold, unfoldAll, insertCallout, insertTable, undo, redo }
       window.mount = (doc, opts) => {
         window.view?.destroy()
@@ -449,6 +457,42 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await get("table").count(), 0)
     assert.equal(await get(".cm-lp-h2").first().textContent(), "|---|---|")
     assert.ok((await get(".cm-content").textContent()).includes("| A | B |"))
+  })
+
+  await t.test("fold commands use the whole note before background parsing catches up", async () => {
+    const doc = "# Intro\n" + "long paragraph\n\n".repeat(350) + "~~~\n# literal\n~~~\n\n" +
+      "Second\n======\n\ntext\n\n## Sub\n\n- outer\n  - inner\n\n# Last\nend"
+    const second = doc.indexOf("Second"), sub = doc.indexOf("## Sub"), last = doc.indexOf("# Last")
+    const first = [7,second - 1]
+    const all = [first,[second + 6,last - 1],[sub + 6,last - 1],
+      [doc.indexOf("- outer") + 7,doc.indexOf("- inner") + 7],[last + 6,doc.length]]
+    // Mount and invoke the command in one task, before the idle parser runs.
+    for (const [command, pos, expected] of [
+      ["toggleFold",0,[first]], ["toggleFold",sub,[all[2]]],
+      ["foldMore",doc.indexOf("text"),[all[1]]], ["foldAll",0,all],
+    ]) {
+      const [initial, ranges, same] = await page.evaluate(([doc, command, pos]) => {
+        mount(doc,{})
+        const initial = parsed()
+        selectRanges([pos])
+        commands[command](view)
+        return [initial,folded(),view.state.sliceDoc() === doc]
+      }, [doc, command, pos])
+      assert.ok(initial < second)
+      assert.deepEqual(ranges, expected, command)
+      assert.ok(same)
+      await run("unfoldAll")
+      assert.equal(await read(), doc)
+    }
+    const service = await page.evaluate(doc => {
+      mount(doc,{})
+      const {from,to} = foldable(view.state, 0, view.state.doc.line(1).to)
+      return [from,to]
+    }, doc)
+    assert.deepEqual(service, first)
+    await get(".cm-lp-fold").first().click()
+    assert.deepEqual(await page.evaluate(() => folded()), [first])
+    assert.equal(await read(), doc)
   })
 
   await t.test("folding nested lists and headings, including switching to Source", async () => {

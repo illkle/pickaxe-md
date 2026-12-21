@@ -1,5 +1,5 @@
 import { countColumn, EditorState, Facet, Prec, type Extension, type Line, type Range, type StateEffect } from "@codemirror/state"
-import { codeFolding, foldedRanges, foldEffect, foldService, syntaxTree, unfoldAll, unfoldCode, unfoldEffect } from "@codemirror/language"
+import { codeFolding, ensureSyntaxTree, foldedRanges, foldEffect, foldService, syntaxTree, unfoldAll, unfoldCode, unfoldEffect } from "@codemirror/language"
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
 import { indentWidth } from "./indent.js"
 import type { Tree } from "@lezer/common"
@@ -31,8 +31,8 @@ const cache = new WeakMap<Tree, {
 
 // Heading folds include trailing blank lines. Indentation folds stop at the
 // last indented non-blank line, even outside lists (e.g. footnotes and code).
-function sections(state: EditorState) {
-  const { doc, tabSize } = state, tree = syntaxTree(state)
+function sections(state: EditorState, tree = syntaxTree(state)) {
+  const { doc, tabSize } = state
   const config = state.facet(settings)
   const cached = cache.get(tree)
   if (cached?.doc === doc && cached.tabSize === tabSize && cached.config === config) return cached.sections
@@ -86,6 +86,26 @@ function sections(state: EditorState) {
   return result
 }
 
+// CodeMirror initially parses only the first part of a long note. An
+// unfinished heading stack cannot tell us where a section ends. Finish
+// that parse for explicit fold commands, never on every viewport update.
+// Reuse the editor's parser so fenced code and custom blocks stay opaque.
+function allSections(state: EditorState) {
+  const tree = syntaxTree(state)
+  if (tree.length >= state.doc.length || state.facet(settings).headings === false) return sections(state, tree)
+  return sections(state, ensureSyntaxTree(state, state.doc.length, Infinity) ?? tree)
+}
+
+function sectionAt(state: EditorState, from: number) {
+  const tree = syntaxTree(state)
+  const section = sections(state, tree).get(from)
+  // An indentation fold or a heading closed by a parsed sibling already
+  // has an exact endpoint. Neither needs to parse the rest of the note.
+  if (tree.length < state.doc.length && (from >= tree.length || section?.level && section.to >= tree.length))
+    return allSections(state).get(from)
+  return section
+}
+
 // After an edit, a mapped fold can remain attached to a line whose
 // original heading or list prefix has changed. Always allow reopening it.
 function foldAt(state: EditorState, line: Line) {
@@ -117,9 +137,8 @@ function change(view: EditorView, targets: Section[], open: boolean) {
  * of an open section can use foldMore to collapse an enclosing level. */
 export const toggleFold: Command = view => {
   if (unfoldCode(view)) return true
-  const index = sections(view.state)
   for (const range of view.state.selection.ranges) {
-    const section = index.get(view.lineBlockAt(range.head).from)
+    const section = sectionAt(view.state, view.lineBlockAt(range.head).from)
     if (section) return change(view, [section], false)
   }
   return false
@@ -127,7 +146,7 @@ export const toggleFold: Command = view => {
 
 function step(view: EditorView, open: boolean) {
   const { state } = view
-  const index = sections(state)
+  const index = allSections(state)
   const targets = new Set<Section>()
   for (const range of state.selection.ranges) {
     const end = state.doc.lineAt(range.to).to
@@ -146,7 +165,7 @@ function step(view: EditorView, open: boolean) {
 export const foldMore: Command = view => step(view, false)
 export const foldLess: Command = view => step(view, true)
 export const foldAll: Command = view =>
-  change(view, [...sections(view.state).values()].filter(section => !closed(view.state, section)), false)
+  change(view, [...allSections(view.state).values()].filter(section => !closed(view.state, section)), false)
 
 class Arrow extends WidgetType {
   constructor(readonly folded: boolean, readonly kind: string, readonly indent: string) { super() }
@@ -167,7 +186,7 @@ class Arrow extends WidgetType {
       event.preventDefault()
       const focused = view.root.activeElement === button
       const line = view.state.doc.lineAt(view.posAtDOM(button))
-      const section = this.folded ? foldAt(view.state, line) : sections(view.state).get(line.from)
+      const section = this.folded ? foldAt(view.state, line) : sectionAt(view.state, line.from)
       if (section) change(view, [section], this.folded)
       if (focused) view.focus()
     }
@@ -236,7 +255,7 @@ const baseFolding = [
     }
     return button
   } }),
-  Prec.high(foldService.of((state, from) => sections(state).get(from) ?? null)),
+  Prec.high(foldService.of((state, from) => sectionAt(state, from) ?? null)),
   EditorState.transactionExtender.of(tr => {
     if (!tr.docChanged || !foldedRanges(tr.startState).size) return null
     const effects: StateEffect<unknown>[] = []
