@@ -84,7 +84,8 @@ interface Watch {
   changed?: (tr: Transaction) => boolean
 }
 
-type Render = (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[]) => void
+type Render = (node: SyntaxNode, state: EditorState, ranges: Range<Decoration>[], wrappers: Range<BlockWrapper>[],
+  addBoundary: (pos: number) => void) => void
 
 // Multi-line replacements must be direct decorations so CM can compute its viewport.
 export function previewBlocks(type: string | readonly string[], render: Render, watch: Watch = {}) {
@@ -92,6 +93,7 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
   const select = watch.selection === "document" ? (state: EditorState) => state.selection.ranges : previewRanges
   function build(state: EditorState, previous?: number[]) {
     const edges = previous ?? []
+    const addBoundary = (pos: number) => { if (!previous) edges.push(pos) }
     const wrappers: Range<BlockWrapper>[] = []
     const ranges: Range<Decoration>[] = []
     if (watch.source || previewMode(state) === "live") {
@@ -100,7 +102,7 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
           edges.push(watch.selection === "lineStart" ? state.doc.lineAt(node.from).from : node.from, node.to)
           if (watch.selection === "line") edges.push(state.doc.lineAt(node.from).from, state.doc.lineAt(node.to).to)
         }
-        render(node, state, ranges, wrappers)
+        render(node, state, ranges, wrappers, addBoundary)
       }
       if (!previous) edges.sort((a, b) => a - b)
     }

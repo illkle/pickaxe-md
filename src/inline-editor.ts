@@ -1,5 +1,5 @@
 import { Facet, type Extension } from "@codemirror/state"
-import type { EditorView } from "@codemirror/view"
+import type { EditorView, WidgetType } from "@codemirror/view"
 import type { SyntaxNode, Tree } from "@lezer/common"
 
 // A nested editor can reuse the host's parser, inline features and editing
@@ -17,10 +17,18 @@ export const inlineKeys = Facet.define<(view: EditorView, key: string) => boolea
 export type InlineImage = (view: EditorView, node: SyntaxNode, raw: string, signal: AbortSignal) => HTMLElement | undefined
 export const inlineImage = Facet.define<InlineImage>()
 
-/** Only the optional HTML provider can approve a pair of safe tag names.
- * Attributes are never passed to the static cell renderer. */
+/** Only the installed HTML provider can approve tags, construct a block
+ * or restore an approved link or disclosure in a passive fragment. */
 export interface InlineHTML {
-  tags(tree: Tree, text: string): Map<number, string>
+  tags(tree: Tree, text: string, callout?: boolean): Map<number, string>
+  fragment(raw: string, block: boolean): {
+    widget?: WidgetType
+    heading: boolean
+    empty: boolean
+    before: boolean
+    after: boolean
+  } | undefined
+  decorate(element: HTMLElement, token: string): void
   block(view: EditorView, raw: string): DocumentFragment | undefined
   extension: Extension
 }

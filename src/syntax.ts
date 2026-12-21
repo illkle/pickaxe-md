@@ -223,7 +223,7 @@ const syntax: MarkdownConfig = {
     // prefix. The optional HTML renderer still owns approval and cleanup.
     name: "ClosedHTML", before: "ATXHeading",
     endLeaf(cx, line) {
-      if (line.next !== 60 || cx.parentType().name !== "Document") return false
+      if (line.next !== 60 || !/^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name)) return false
       const first = line.text.slice(line.pos), start = openingTag.exec(first)
       if (!start || start[0].endsWith("/>")) return false
       const name = start[1].toLowerCase()
@@ -250,6 +250,10 @@ const syntax: MarkdownConfig = {
     // Only the source grammar splits a physical line here. A rendered
     // paragraph in a callout or table has a single inline text flow.
     name: "PrefixedHTML", before: "ATXHeading",
+    endLeaf(cx, line) {
+      return line.text.includes("<", line.pos + 1) && /^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name) &&
+        !!openElement(cx, line.text.slice(line.pos))
+    },
     parse(cx, line) {
       if (!line.text.includes("<", line.pos + 1) || !/^(?:Blockquote|Document|ListItem)$/.test(cx.parentType().name)) return false
       const first = line.text.slice(line.pos)

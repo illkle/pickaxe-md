@@ -31,21 +31,21 @@ const prefix = /^(?:[ \t]*> ?)+/
 // One rendered block owns all its references, even when the title or a
 // nested callout is collapsed. Number by source order, independent of when
 // CodeMirror happens to mount each inline widget.
-export function references(state: EditorState, outer: SyntaxNode) {
+export function references(state: EditorState, outer: SyntaxNode, end: number) {
   const { doc } = state
-  const start = doc.lineAt(outer.from).number, last = doc.lineAt(outer.to).number
+  const start = doc.lineAt(outer.from).number, last = doc.lineAt(end).number
   const cached = documents.get(outer), html = state.facet(inlineHTML), draggable = state.facet(dragTargets)
   const image = state.facet(inlineImage)[0]
   // Focus changes must not remount a pressed link. Reuse an unchanged
   // subtree only while both its source offsets and rendering policy agree.
-  if (cached?.from === outer.from && cached.line === start &&
+  if (cached?.from === outer.from && cached.line === start && cached.refs.end === end &&
       cached.html === html && cached.draggable === draggable && cached.refs.image === image) return cached.refs
-  const result: CalloutReferences = { limit: outer.to, end: outer.to, urls: new Map(), labels: new Map(), notes: [], definitions: new Set(), image }
+  const result: CalloutReferences = { limit: end, end, urls: new Map(), labels: new Map(), notes: [], definitions: new Set(), image }
   documents.set(outer, { from: outer.from, line: start, html, draggable, refs: result })
   const named = new Map<string, Note>()
   const uses: { pos: number, name?: string, body?: string }[] = []
   outer.cursor().iterate(({ name, node, from, to }) => {
-    if (/^(CodeBlock|FencedCode|InlineCode|InlineComment|BlockComment)$/.test(name)) return false
+    if (from >= end || /^(CodeBlock|FencedCode|InlineCode|InlineComment|BlockComment|HTMLBlock)$/.test(name)) return false
     if (name === "LinkReference") {
       const label = node.getChild("LinkLabel"), url = node.getChild("URL")
       if (label && url) {

@@ -5,6 +5,7 @@ import { BlockWrapper, Decoration, EditorView, WidgetType } from "@codemirror/vi
 import { NodeWeakMap, type SyntaxNode, type Tree } from "@lezer/common"
 import { Checkbox } from "./checkbox.js"
 import { staticBlock } from "./static-block.js"
+import { inlineHTML } from "./inline-editor.js"
 import { passage, type CalloutReferences } from "./callout-text.js"
 
 const reading = new WeakMap<MarkdownParser, MarkdownParser>()
@@ -14,7 +15,7 @@ function readingParser(source: MarkdownParser) {
   // A rendered Setext heading consists of one title and an underline.
   // An underline after multiple lines of prose can be a rule or plain text.
   parser = source.configure({
-    remove: ["SingleLineHeadings", "LineLinks", "PrefixedHTML", "SetextHeading"],
+    remove: ["SingleLineHeadings", "LineLinks", "PrefixedHTML", "ClosedHTML", "SetextHeading"],
     parseBlock: [{
       name: "RenderedHeading",
       parse(cx, line) {
@@ -62,7 +63,7 @@ function bodyOf(node: SyntaxNode, state: EditorState, line: number, last: number
   if (!source) return
   const parser = source instanceof MarkdownParser ? readingParser(source) : source
   const cached = parsed.get(node)
-  if (cached?.depth === depth && cached.parser === parser) return cached
+  if (cached?.depth === depth && cached.parser === parser && cached.text.lines === last - line) return cached
   const prefix = new RegExp("^(?:[ \\t]*> ?){1," + depth + "}")
   const rows: string[] = []
   for (let n = line + 1; n <= last; n++) rows.push(state.doc.line(n).text.replace(prefix, ""))
@@ -151,20 +152,26 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
       continue
     }
     const heading = /^(ATX|Setext)Heading/.test(name)
-    const lineBreak = name === "Paragraph" && /^<br\s*\/?>\s*$/i.test(text.line(first).text)
+    const lineBreak = (name === "Paragraph" || name === "HTMLBlock") && /^<w?br\s*\/?>\s*$/i.test(text.line(first).text)
+    const html = name === "HTMLBlock" || part.firstChild?.from === from && part.firstChild.name.startsWith("HTML")
+      ? state.facet(inlineHTML)[0]?.fragment(text.sliceString(from, to), name === "HTMLBlock") : undefined
     const continuation = !!breakLine && first === breakLine + 1
     if (lineBreak || continuation) breakLine = final
     const tight = resume || continuation || name === "NoteDefinition" || from > text.line(first).from && name === "Paragraph"
-    const gap = !hasContent || tight ? "0px" : heading && !previousHeading ? "2.5em" : "1em"
-    const spaced = !lineBreak && !continuation && name !== "HorizontalRule" &&
-      (name !== "HTMLBlock" || /^<(p|ul|ol|pre|h[1-6])\b/i.test(text.line(first).text))
-    if (!hasContent) firstGap = spaced
-    previousHeading = heading
-    lastGap = spaced
+    const titleBlock = heading || !!html?.heading
+    const gap = !hasContent || tight ? "0px" : titleBlock && !previousHeading ? "2.5em" : "1em"
+    const spaced = !lineBreak && !continuation && name !== "HorizontalRule"
+    if (html?.empty && !html.before && text.sliceString(from, from + 2) === "</") {
+      ranges.push(blank.range(physical.from))
+      continue
+    }
+    if (!hasContent) firstGap = spaced && (html?.before ?? true)
+    previousHeading = titleBlock
+    lastGap = spaced && (html?.after ?? true)
     hasContent = true
     const empty = name === "Paragraph" && part.firstChild?.name === "InlineComment" &&
       part.firstChild.from === from && part.firstChild.to === to
-    if (first === final && (empty || heading && /^#+(?:\s+#+)?\s*$/.test(text.sliceString(from, to)))) {
+    if (first === final && (empty || html?.empty || heading && /^#+(?:\s+#+)?\s*$/.test(text.sliceString(from, to)))) {
       lastGap = false
       ranges.push(blank.range(physical.from))
       continue
@@ -194,7 +201,7 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
       calloutBody(part, state, title + first - 1, title + final, depth + 1, ranges, wrappers, refs, outer, child)
       continue
     }
-    let widget: WidgetType | undefined = name === "HorizontalRule" ? new Rule() : undefined
+    let widget: WidgetType | undefined = name === "HorizontalRule" ? new Rule() : html?.widget
     if (!widget) for (const render of state.facet(staticBlock)) {
       widget = render(part, text, state)
       if (widget) break
@@ -431,6 +438,7 @@ export const calloutBodyTheme = EditorView.baseTheme({
   ".cm-lp-callout-text .cm-lp-image:has(.cm-lp-missing)": { display: "contents" },
   ".cm-lp-callout-text .cm-lp-image .cm-lp-missing": { display: "block", width: "auto", lineHeight: "inherit" },
   ".cm-lp-callout-text :is(b,strong)": { fontWeight: "var(--cm-lp-strong-weight,600)" },
+  ".cm-lp-callout-text.cm-lp-heading .cm-lp-code": { fontSize: ".875em" },
   ".cm-lp-callout-text u": { color: "var(--cm-lp-accent,#9870ea)", fontWeight: "400" },
   ".cm-lp-callout-text mark u": { color: "inherit" },
   ".cm-lp-callout-text :is(code,kbd)": { color: "var(--cm-lp-text,inherit)" },

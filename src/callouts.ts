@@ -4,7 +4,7 @@ import { outlineIcon } from "./icon.js"
 import { CalloutNotes, passage, references } from "./callout-text.js"
 import { EditorSelection, EditorState, Text, StateEffect, StateField, type ChangeSpec } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
-import type { SyntaxNode } from "@lezer/common"
+import { NodeWeakMap, type SyntaxNode } from "@lezer/common"
 import { extendNestedSelection, previewBlocks } from "./preview-blocks.js"
 import { containers, containerSource } from "./static-block.js"
 import { calloutBody, calloutBodyTheme } from "./callout-body.js"
@@ -149,15 +149,39 @@ function header(from: number, state: EditorState) {
   return { line, start, end, icon, color, label, open, type, metadata: meta.join("|") }
 }
 
-const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers) => {
+// A line entirely owned by an HTML element is no longer a quote line.
+// The preceding opener still belongs to the callout. Keep the remaining
+// source outside the disclosure, its edit command and its local notes.
+const extents = new NodeWeakMap<number>()
+function calloutEnd(state: EditorState, outer: SyntaxNode) {
+  const known = extents.get(outer)
+  if (known != null) return outer.from + known
+  const cursor = outer.cursor()
+  let end = outer.to
+  while (cursor.next(cursor.name !== "FencedCode" && cursor.name !== "CodeBlock") && cursor.from < outer.to) {
+    if (cursor.name !== "HTMLBlock" || state.doc.sliceString(cursor.from, cursor.from + 2) === "</") continue
+    const row = state.doc.lineAt(cursor.from)
+    if (cursor.to > row.to && state.doc.line(row.number + 1).to <= cursor.to) {
+      end = row.to
+      break
+    }
+  }
+  extents.set(outer, end - outer.from)
+  return end
+}
+
+const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers, addBoundary) => {
   // A marker inside a plain quote or on the same line as a bullet stays
   // literal. The outer box owns the entire indentation and all children.
   const from = state.doc.lineAt(outer.from).from
   if (state.doc.sliceString(from, outer.from).trim()) return
   const title = header(outer.from, state)
   if (!title) return
-  if (previewRanges(state).some(r => r.from <= outer.to && r.to >= from)) {
+  const end = calloutEnd(state, outer)
+  if (end < outer.to) addBoundary(end)
+  if (previewRanges(state).some(r => r.from <= end && r.to >= from)) {
     outer.cursor().iterate(ref => {
+      if (ref.from > end) return false
       if (ref.name !== "Blockquote") return
       const info = header(ref.from, state)
       if (info) ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(info.start, info.end))
@@ -165,7 +189,7 @@ const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers) => 
     return
   }
 
-  const refs = references(state, outer)
+  const refs = references(state, outer, end)
   // Descend through the parsed body of the rendered quote. The editor's
   // original tree can split a child in two when a list indent changes.
   function render(node: SyntaxNode, pos: number, to: number, depth: number, info = header(pos, state)): boolean {
@@ -197,24 +221,24 @@ const display = previewBlocks("Blockquote", (outer, state, ranges, wrappers) => 
       class: "cm-lp-callout-box" + body, style: "--lp-tint:" + color,
       "data-callout": info.type, "data-callout-metadata": info.metadata,
       ...(depth === 1 ? { contenteditable: "false", ...(!refs.notes.length && { tabindex: "-1" }),
-        "data-from": String(from), "data-to": String(outer.to) } : {}),
+        "data-from": String(from), "data-to": String(refs.end) } : {}),
     } }).range(line.from, Math.min(hidden ? line.to : to, refs.limit)))
     ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
     ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
-      Decoration.widget({ widget: new TitleEnd(from, outer.to, depth === 1, open), side: -1 }).range(line.to))
+      Decoration.widget({ widget: new TitleEnd(from, refs.end, depth === 1, open), side: -1 }).range(line.to))
     if (hidden && line.to < to) ranges.push(Decoration.replace({ renderedLine: true,
       previewSource: { from, to: refs.end } }).range(line.to, to))
     return true
   }
-  render(outer, outer.from, outer.to, 1, title)
+  render(outer, outer.from, end, 1, title)
   if (refs.notes.length) {
     // Both siblings share a single focusable, non-editable ancestor.
     // Otherwise Chrome can drop a native selection between them.
     wrappers.push(BlockWrapper.create({ tagName: "div", rank: 100, attributes: {
       class: "cm-lp-callout-group", contenteditable: "false", tabindex: "-1",
-      "data-from": String(from), "data-to": String(outer.to),
-    } }).range(from, outer.to))
-    ranges.push(Decoration.widget({ widget: new CalloutNotes(from, outer.to, refs), block: true, side: 1 }).range(outer.to))
+      "data-from": String(from), "data-to": String(end),
+    } }).range(from, end))
+    ranges.push(Decoration.widget({ widget: new CalloutNotes(from, end, refs), block: true, side: 1 }).range(end))
   }
 }, { selection: "lineStart", changed: tr => tr.startState.field(expanded) !== tr.state.field(expanded) })
 
@@ -265,10 +289,10 @@ const gestures = ViewPlugin.fromClass(class {
       if (!box) return
       if (target.closest(interactive)) {
         if (event.shiftKey) {
-          const link = target.closest<HTMLElement>('[role="link"]')
-          if (link) {
+          const control = target.closest<HTMLElement>('[role="link"],.cm-lp-callout-text button,.cm-lp-html button,summary')
+          if (control) {
             event.preventDefault()
-            link.focus({ preventScroll: true })
+            control.focus({ preventScroll: true })
           }
           event.stopPropagation()
         }
@@ -319,7 +343,7 @@ export const callouts = [expanded, display, containers.from(display, value => va
   containerSource.of((state, node) => {
     for (let p = node.parent; p; p = p.parent) {
       if (p.name === "Blockquote" && !state.doc.sliceString(state.doc.lineAt(p.from).from, p.from).trim())
-        return !!header(p.from, state)
+        return !!header(p.from, state) && node.from <= calloutEnd(state, p)
     }
     return false
   }),

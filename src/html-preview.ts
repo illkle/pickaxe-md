@@ -9,14 +9,17 @@ import { extendNestedSelection, revealOnClick } from "./preview-blocks.js"
 export const inlineTags = new Set([...textTags, "br", "wbr"])
 export const tags = [...inlineTags, ...flowTags, "button", "thead", "tbody", "tfoot", "tr", "td", "th", "caption"]
 
-export function clean(doc: Document, html: string, view?: EditorView) {
-  const paste = !view
+function sanitize(doc: Document, html: string, paste: boolean) {
   const purifier = createDOMPurify(doc.defaultView!)
-  const fragment = purifier.sanitize(html, {
+  return purifier.sanitize(html, {
     RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: paste ? [...tags, "img", "input"] : tags,
     ALLOWED_ATTR: paste ? ["href", "src", "alt", "title", "class", "start", "align", "type", "checked"] : ["open", "href"],
     ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
   })
+}
+
+export function clean(doc: Document, html: string, view?: EditorView) {
+  const fragment = sanitize(doc, html, !view)
   if (view && fragment) {
     // All user-provided attributes are removed before attachment. Rebuild
     // the disclosure state and delegate safe destinations to the host.
@@ -38,7 +41,21 @@ export function clean(doc: Document, html: string, view?: EditorView) {
   return fragment
 }
 
-function link(view: EditorView, anchor: HTMLElement, href: string) {
+// Inline text is built by the Markdown renderer so emphasis and escaped
+// punctuation still work. Read only the attributes used by a preview,
+// through the same filter as a full block. Never attach the parsed tag.
+export function decorateHTML(element: HTMLElement, token: string) {
+  const name = element.localName
+  if (name === "button") element.setAttribute("type", "button")
+  if (name !== "a" && name !== "details") return
+  const tag = sanitize(element.ownerDocument, token, false)?.firstElementChild
+  if (tag?.localName !== name) return
+  if (name === "details" && tag.hasAttribute("open")) element.setAttribute("open", "")
+  const href = tag.getAttribute("href")
+  if (name === "a" && href) link(undefined, element, href)
+}
+
+function link(view: EditorView | undefined, anchor: HTMLElement, href: string) {
   const url = externalDestination(href, "link")
   if (url) anchor.dataset.lpUrl = url
   else {
@@ -47,6 +64,8 @@ function link(view: EditorView, anchor: HTMLElement, href: string) {
     if (!path || /^(?:[\w+.-]+:|[/\\])|[\x00-\x1f]/.test(path)) return
     anchor.dataset.lpTarget = path
   }
+  // In a table or callout the surrounding widget routes pointer events.
+  if (!view) return
   anchor.setAttribute("role", "link")
   anchor.tabIndex = 0
   anchor.onclick = anchor.onauxclick = event => {
@@ -120,7 +139,7 @@ export const htmlTheme = EditorView.baseTheme({
   ".cm-lp-html-edit": { position: "absolute", insetInlineEnd: "4px", insetBlockStart: "4px",
     display: "flex", padding: "4px 6px", border: "none", background: "transparent", color: "inherit",
     userSelect: "none", opacity: "0", borderRadius: "4px", cursor: "pointer", pointerEvents: "none" },
-  ":is(.cm-lp-html,.cm-lp-html-inline) button:not(.cm-lp-html-edit)": { font: "inherit", fontSize: "13px",
+  ":is(.cm-lp-html,.cm-lp-html-inline,.cm-lp-callout-text) button:not(.cm-lp-html-edit)": { font: "inherit", fontSize: "13px",
     lineHeight: "normal", padding: "4px 12px", border: "none", background: "light-dark(#fff,#333)",
     borderRadius: "8px", color: "inherit", height: "30px", boxShadow: "0 1px 2px #0002" },
   ":is(.cm-lp-html,.cm-lp-html-inline) a[role=link]": { cursor: "pointer" },
@@ -128,7 +147,7 @@ export const htmlTheme = EditorView.baseTheme({
   ".cm-lp-html:hover > .cm-lp-html-edit, .cm-lp-html-edit:focus": { opacity: "1", pointerEvents: "auto" },
   ".cm-lp-html-edit:hover": { backgroundColor: "light-dark(#0001,#fff1)" },
   ".cm-lp-html :is(ul,ol) > li": { paddingBlock: ".075em" },
-  ".cm-lp-html hr, .cm-lp-cell-text hr": { margin: "0", border: "none", borderBlockStart: "2px solid var(--cm-lp-border,#8885)" },
+  ":is(.cm-lp-html,.cm-lp-cell-text,.cm-lp-callout-text) hr": { margin: "0", border: "none", borderBlockStart: "2px solid var(--cm-lp-border,#8885)" },
   ".cm-lp-html table": { borderCollapse: "collapse", lineHeight: "1.3", color: "inherit" },
   ".cm-lp-html :is(td,th)": { padding: "4px 8px", border: "1px solid var(--cm-lp-border,#8885)", minWidth: "4em",
     textAlign: "start", verticalAlign: "top", boxSizing: "border-box" },
@@ -136,9 +155,25 @@ export const htmlTheme = EditorView.baseTheme({
   ".cm-lp-html th": { fontWeight: "600" },
   ":is(.cm-lp-html,.cm-lp-html-inline,.cm-lp-cell-text) kbd": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
     fontSize: ".875em", padding: ".1em .25em", borderRadius: "4px", backgroundColor: "light-dark(#fafafa,#232323)" },
-  ...headingStyles(n => ".cm-lp-html h" + n, true),
+  ...headingStyles(n => ":is(.cm-lp-html,.cm-lp-callout-text) h" + n, true),
+  // An approved block after ordinary prose stays in one selectable CM
+  // widget. Contain its last line so the trailing buffer adds no height.
+  [".cm-lp-callout-row .cm-lp-callout-text:has(" + [...flowTags].join(",") + ")"]: {
+    display: "inline-block", width: "100%", verticalAlign: "bottom",
+  },
+  ":is(.cm-lp-callout-block,.cm-lp-callout-text) pre": {
+    padding: ".75em 1em", marginBlock: "0", background: "light-dark(#fafafa,#232323)", borderRadius: "4px",
+  },
+  ".cm-lp-callout-text :is(div,p,blockquote,ul,ol,h1,h2,h3,h4,h5,h6)": { marginBlock: "0" },
+  ".cm-lp-callout-row:not(.cm-lp-callout-heading,.cm-lp-callout-item) .cm-lp-callout-text :is(div,p,center,article,details.cm-lp-html-closed,blockquote,ul,ol,pre):not(:empty)": {
+    marginBlockStart: "1em",
+  },
+  ".cm-lp-callout-row:not(.cm-lp-callout-heading,.cm-lp-callout-item) .cm-lp-callout-text hr": { marginBlockStart: "1em" },
+  ".cm-lp-callout-text :is(h1,h2,h3,h4,h5,h6)": { marginBlockStart: "2.5rem" },
+  ".cm-lp-callout-heading .cm-lp-callout-text p:not(:empty)": { marginBlockStart: "1rem" },
+  ".cm-lp-callout-row:not(.cm-lp-callout-item) .cm-lp-callout-text .cm-lp-html-followed": { marginBlockEnd: "1rem" },
   ".cm-lp-callout-block .cm-lp-html > :first-child": { marginBlockStart: "0" },
   ".cm-lp-callout-block .cm-lp-html > :last-child": { marginBlockEnd: "0" },
   ":is(.cm-lp-html,.cm-lp-html-inline) :is(b,strong)": { fontWeight: "600" },
-  ":is(.cm-lp-html,.cm-lp-html-inline) a": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline" },
+  ":is(.cm-lp-html,.cm-lp-html-inline,.cm-lp-callout-text,.cm-lp-cell-text) a:is([data-lp-target],[data-lp-url]), :is(.cm-lp-html,.cm-lp-html-inline) a": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline" },
 })

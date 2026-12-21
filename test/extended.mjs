@@ -43,6 +43,7 @@ test("Extended Live Preview in Chrome", async t => {
         window.events = []
         const host = {
           format: opts.format,
+          allowHTML: opts.denyHTML ? raw => !raw.includes("denied") : undefined,
           expandBrackets: opts.expandBrackets,
           previewRequiresModifier: opts.previewRequiresModifier,
           dropText: opts.drop ? (ref, owner) => {
@@ -1191,6 +1192,85 @@ test("Extended Live Preview in Chrome", async t => {
     await box.locator("pre code").click()
     await box.waitFor({ state: "detached" })
     assert.equal(await selected(), body)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("HTML continuation lines stay outside a callout's disclosure, edit range and notes", async () => {
+    const body = "> [!info]+ Heading ^[one]\n> **word** <div onclick='bad()'>start"
+    const doc = "x\n\n" + body + "\n> Hello ^[literal]\n> </div>\n\ny"
+    const end = 3 + body.length
+    await mount(doc)
+    const group = get(".cm-lp-callout-group")
+    const box = get(".cm-lp-callout-box")
+    const after = get(".cm-line").filter({ hasText: "Hello" })
+    assert.equal(await group.getAttribute("data-to"), String(end))
+    assert.equal(await box.getAttribute("data-to"), String(end))
+    assert.equal(await box.locator(".cm-lp-callout-text div").innerText(), "start")
+    assert.equal(await box.locator("[onclick]").count(), 0)
+    assert.equal(await group.locator(".cm-lp-callout-notes li").count(), 1)
+    assert.equal(await after.innerText(), "> Hello ^[literal]")
+    await box.locator(".cm-lp-callout-title").click()
+    assert.equal(await box.getByText("start").count(), 0)
+    assert.equal(await after.innerText(), "> Hello ^[literal]")
+    await cursor(end + 1)
+    assert.equal(await group.count(), 1)
+    await cursor(end)
+    assert.equal(await group.count(), 0)
+    await cursor(end + 1)
+    await box.locator(".cm-lp-callout-edit").click()
+    assert.equal(await selected(), body)
+    assert.equal(await head(), 3)
+    assert.equal(await read(), doc)
+    await mode("source")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("a callout stops at its own boundary and applies block HTML rules locally", async () => {
+    for (const [body, expected] of [
+      ["<div>**first**</div>\n> **next**", "**first** **next**"],
+      ["<br>\n> **next**", "**next**"],
+      ["</p>\n> **next**", "**next**"],
+      ["<span>one\n> two</span> **next**", "one two next"],
+      ["<hr>", ""],
+    ]) {
+      const quote = "> [!info] T\n> " + body
+      const doc = "x\n\n" + quote + "\n\n<div>\nOutside\n</div>\n**after**"
+      await mount(doc)
+      const box = get(".cm-lp-callout-box")
+      assert.equal(await box.getAttribute("data-to"), String(3 + quote.length))
+      assert.equal((await box.innerText()).replace(/\s+/g, " ").trim(), ("T " + expected).trim())
+      assert.equal(await get(".cm-lp-html").last().innerText(), "Outside")
+      assert.equal(await get(".cm-lp-strong").last().innerText(), "after")
+      if (body === "<hr>") assert.equal(Math.round((await box.boundingBox()).height), 47)
+      await box.locator(".cm-lp-callout-edit").click()
+      assert.equal(await selected(), quote)
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("inline HTML controls in rendered prose keep only approved state and host link targets", async () => {
+    const elements = "<a href='Note%20A' onclick='bad()'>local</a> " +
+      "<a href='https://example.com' target='_blank'>web</a> " +
+      "<a href='javascript:bad()'>unsafe</a> <button type='submit' autofocus>press</button>"
+    const doc = "x\n\n> [!info] Test\n> " + elements +
+      "\n>\n> before <details open ontoggle='bad()'><summary>show</summary>body</details>" +
+      "\n>\n> <b>denied</b>\n>\n> <div>denied</div>\n\ny"
+    await mount(doc, { denyHTML: true })
+    const box = get(".cm-lp-callout-box")
+    assert.equal(await box.locator("[href],[onclick],[ontoggle],[autofocus],[target]").count(), 0)
+    assert.equal(await box.getByText("unsafe").getAttribute("data-lp-url"), null)
+    assert.equal(await box.getByText("unsafe").getAttribute("data-lp-target"), null)
+    assert.equal(await box.getByText("press").getAttribute("type"), "button")
+    assert.match(await box.innerText(), /<b>denied<\/b>/)
+    assert.match(await box.innerText(), /<div>denied<\/div>/)
+    await box.getByText("local").click()
+    await box.getByText("web").press("Enter")
+    assert.deepEqual(await page.evaluate(() => events.map(e => e.path ?? e)), ["Note A", "https://example.com"])
+    assert.equal(await box.locator("details").evaluate(el => el.open), true)
+    await box.locator("summary").click()
+    assert.equal(await box.locator("details").evaluate(el => el.open), false)
+    await box.getByText("press").click({ modifiers: ["Shift"] })
+    assert.equal(await head(), 0)
     assert.equal(await read(), doc)
   })
 

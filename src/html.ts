@@ -5,10 +5,10 @@ import { literalRanges, previewMode, previewRanges } from "./index.js"
 import { Prec, type EditorState, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import TurndownService from "turndown"
-import { containersChanged, containerSource, insideContainer, staticBlock } from "./static-block.js"
+import { containersChanged, containerSource, insideContainer } from "./static-block.js"
 import { previewBlocks, previewNodes } from "./preview-blocks.js"
-import { flowTags, htmlTag } from "./html-tags.js"
-import { clean, HTMLPreview, htmlTheme, inlineTags, tags } from "./html-preview.js"
+import { flowTags, htmlTag, textTags } from "./html-tags.js"
+import { clean, decorateHTML, HTMLPreview, htmlTheme, inlineTags, tags } from "./html-preview.js"
 import { measuringInline } from "./markers.js"
 import { inlineEditor, inlineHTML } from "./inline-editor.js"
 
@@ -17,7 +17,7 @@ const tokens = new NodeWeakMap<ReturnType<typeof htmlTag>>()
 // Pair Lezer tag tokens within one Markdown container. Nested tags belong
 // to the outer fragment. Incomplete and mismatched pairs remain editable.
 function inlineSpans(nodes: readonly SyntaxNode[], read: (a: number, b: number) => string,
-  pair?: (start: number, close: number, end: number, tag: string) => void, raw?: Map<number, number>) {
+  pair?: (start: number, close: number, end: number, tag: string) => void, raw?: Map<number, number>, callout = false) {
   const result = new Map<number, number>()
   const opens: { start: number, tag: string }[] = []
   let parent: SyntaxNode | null = null
@@ -47,7 +47,7 @@ function inlineSpans(nodes: readonly SyntaxNode[], read: (a: number, b: number) 
         raw?.set(opens[0]?.start ?? match?.start ?? n.from, n.to)
         opens.length = 0
       } else {
-        const supported = inlineTags.has(tag)
+        const supported = inlineTags.has(tag) || callout && tags.includes(tag)
         if (supported) pair?.(match.start, n.from, n.to, tag)
         if (!opens.length) (supported || tag === "button" || flowTags.has(tag) ? result : raw)?.set(match.start, n.to)
       }
@@ -107,15 +107,35 @@ function extent(state: EditorState, from: number, to: number) {
 
 /** Render complete host-approved blocks and inline elements with no active attributes. */
 export function htmlBlocks(allow: (raw: string) => boolean) {
+  // An HTML fragment at the end of a rendered quote can stop after its
+  // opening tag. Approval applies to exactly the text inside the quote.
+  function approvedTag(raw: string) {
+    const tag = /^<\/?([a-z][\w-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/i.exec(raw)?.[1].toLowerCase()
+    return tag && tags.includes(tag) && allow(raw) ? tag : undefined
+  }
   function block(raw: string, nested: boolean, length = raw.length) {
     const start = /^<([a-z][\w-]*)\b/i.exec(raw)
     if (!start || !tags.includes(start[1].toLowerCase()) ||
         !new RegExp("</" + start[1] + ">\\s*$", "i").test(raw) || !allow(raw)) return
     return new HTMLPreview(raw, flowTags.has(start[1].toLowerCase()), nested, length)
   }
-  const staticHTML = staticBlock.of((node, text) => {
-    if (node.name === "HTMLBlock") return block(text.sliceString(node.from, node.to), true)
-  })
+  // A rendered quote uses Markdown's HTML block boundaries. Its own
+  // leading and trailing space depends on whether the first element is
+  // a paragraph, a heading, or a block with no default margins.
+  function fragment(raw: string, block: boolean) {
+    const tag = approvedTag(raw)
+    if (!tag) return
+    const closing = raw.startsWith("</"), flow = flowTags.has(tag)
+    const heading = /^h[1-6]$/.test(tag)
+    const empty = closing ? /^<\/[\w-]+\s*>[ \t]*$/.test(raw)
+      : (textTags.has(tag) && tag !== "kbd" || /^(div|p)$/.test(tag)) &&
+        /^<([\w-]+)(?:[^<>"']|"[^"]*"|'[^']*')*>(?:<\/\1>)?[ \t]*$/i.test(raw)
+    const spaced = !(tag === "kbd" && block) && (!flow || heading || /^(p|ul|ol|pre|blockquote)$/.test(tag))
+    const before = closing || empty ? tag === "p" || !closing && textTags.has(tag) && raw.includes("></") : spaced
+    const widget = !empty && (flow || block || /^<w?br\s*\/?>[ \t]*(?:\n|$)/i.test(raw)) ?
+      new HTMLPreview(raw, true, true) : undefined
+    return { widget, heading, empty, before, after: spaced && !closing && !empty }
+  }
   const blocks = previewBlocks("HTMLBlock", (node, state, ranges) => {
     const { from, to } = extent(state, node.from, node.to)
     if (insideContainer(state, node) || state.facet(containerSource).some(f => f(state, node)) ||
@@ -123,57 +143,47 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
     const widget = block(state.doc.sliceString(node.from, node.to), false, to - from)
     if (widget) ranges.push(Decoration.replace({ widget, renderedLine: widget.block, block: widget.block }).range(from, to))
   }, { selection: "line", changed: containersChanged })
-  interface Pair { close: number, end: number, tag: string }
-  const cache = new WeakMap<Tree, { spans: Map<number, number>, pairs: Map<number, Pair>, raw: Map<number, number> }>()
+  const cache = new WeakMap<Tree, { spans: Map<number, number>, raw: Map<number, number> }>()
   const htmlComment = Decoration.mark({ class: "cm-lp-mark", htmlComment: true })
   const inline = previewBlocks(["HTMLTag", "Comment", "CommentBlock"], (node, state, ranges) => {
     if (node.name !== "HTMLTag") {
       ranges.push(htmlComment.range(node.from, node.to))
       return
     }
+    // The passive callout renderer already owns these elements. A second
+    // block replacement here would add a blank line and a second hit area.
+    if (insideContainer(state, node)) return
     const tree = syntaxTree(state)
     let index = cache.get(tree)
     if (!index) {
-      const pairs = new Map<number, Pair>(), raw = new Map<number, number>()
-      const spans = inlineSpans(previewNodes(state, "HTMLTag"), (a, b) => state.doc.sliceString(a, b),
-        (start, close, end, tag) => pairs.set(start, { close, end, tag }), raw)
-      cache.set(tree, index = { spans, pairs, raw })
+      const raw = new Map<number, number>()
+      const spans = inlineSpans(previewNodes(state, "HTMLTag"), (a, b) => state.doc.sliceString(a, b), undefined, raw)
+      cache.set(tree, index = { spans, raw })
     }
     const { from } = node, to = index.spans.get(from)
-    const nested = insideContainer(state, node)
-    // Rendered callouts parse Markdown between inline HTML tags. Use only
-    // approved names with no attributes, just like static table cells.
-    const pair = nested && index.pairs.get(from)
-    if (pair && pair.close !== from && allow(state.doc.sliceString(from, pair.end))) {
-      const hidden = Decoration.replace({})
-      ranges.push(hidden.range(from, node.to), hidden.range(pair.close, pair.end))
-      if (node.to < pair.close)
-        ranges.push(Decoration.mark({ tagName: pair.tag, transparentHTML: true }).range(node.to, pair.close))
-      return
-    }
     if (to == null) {
       const end = index.raw.get(from)
-      if (!nested && end != null && end > from)
+      if (end != null && end > from)
         ranges.push(Decoration.mark({ class: "cm-lp-html-raw" }).range(from, end))
       return
     }
     const raw = state.doc.sliceString(from, to)
     const span = extent(state, from, to)
-    const editing = previewMode(state) === "source" || !nested && state.facet(containerSource).some(f => f(state, node)) ||
+    const editing = previewMode(state) === "source" || state.facet(containerSource).some(f => f(state, node)) ||
       !state.field(measuringInline, false) && previewRanges(state).some(r => r.from <= span.to && r.to >= span.from)
     const block = flowTags.has(tokens.get(node)?.name ?? "")
     if (editing || !allow(raw)) ranges.push(Decoration.mark({ class: "cm-lp-html-source" }).range(from, to))
-    else ranges.push(Decoration.replace({ widget: new HTMLPreview(raw, block, nested, span.to - span.from),
+    else ranges.push(Decoration.replace({ widget: new HTMLPreview(raw, block, false, span.to - span.from),
       block, renderedLine: block }).range(span.from, span.to))
   }, { source: true, selection: "line", changed: tr => containersChanged(tr) ||
     tr.startState.field(measuringInline, false) !== tr.state.field(measuringInline, false) })
-  const extension = [inline, literalRanges.from(inline, value =>
-    value.decorations.update({ filter: (_from, _to, mark) => !mark.spec.transparentHTML })), Prec.high(htmlSyntax), htmlTheme]
-  return [blocks, staticHTML, extension, inlineHTML.of({
-    extension,
+  const extension = [inline, literalRanges.from(inline, value => value.decorations), Prec.high(htmlSyntax), htmlTheme]
+  return [blocks, extension, inlineHTML.of({
+    extension, fragment, decorate: decorateHTML,
     block: (view, raw) => block(raw, true) ? clean(view.dom.ownerDocument, raw, view) ?? undefined : undefined,
-    tags(tree, text) {
+    tags(tree, text, callout) {
       const tags = new Map<number, string>()
+      const partial = callout ? new Map<number, number>() : undefined
       const nodes: SyntaxNode[] = []
       tree.iterate({ enter(n) {
         if (n.name === "FencedCode" || n.name === "CodeBlock") return false
@@ -184,7 +194,11 @@ export function htmlBlocks(allow: (raw: string) => boolean) {
           tags.set(start, name)
           if (start !== close) tags.set(close, "/" + name)
         }
-      })
+      }, partial, callout)
+      if (partial) for (const [from, to] of partial) {
+        const raw = text.slice(from, to), tag = approvedTag(raw)
+        if (tag) tags.set(from, raw[1] === "/" ? "/" : tag)
+      }
       return tags
     },
   })]

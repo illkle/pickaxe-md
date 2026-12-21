@@ -71,7 +71,7 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
     ? proseParser ??= inlineParser.configure({ remove: ["SingleLineHeadings", "SetextHeading"] })
     : inlineParser
   const tree = grammar.parse(text)
-  const approved = html && text.includes("<") ? html.tags(tree, text) : undefined
+  const approved = html && text.includes("<") ? html.tags(tree, text, callout) : undefined
   // Anchors are visited in document order, including across hidden spans.
   let next = 0
   function offset(position: number) {
@@ -166,10 +166,17 @@ export function renderText(content: HTMLElement, raw: string, html?: InlineHTML,
         "u" : bare(child) ? null : tags[child.name]
       const paired = approved?.get(child.from)
       if (paired && child.name === "HTMLTag") {
-        if (paired[0] === "/") el = el.parentElement ?? content
-        else {
+        if (paired[0] === "/") {
+          if (paired.length > 1 && el !== content) {
+            if (paired === "/details") el.classList.add("cm-lp-html-closed")
+            if (callout && child.to < node.to && /^\/(?:p|ul|ol|pre|blockquote|h[1-6])$/.test(paired))
+              el.classList.add("cm-lp-html-followed")
+            el = el.parentElement ?? content
+          }
+        } else {
           const element = doc.createElement(paired)
           if (paired === "code") element.className = "cm-lp-code"
+          if (options) html?.decorate(element, text.slice(child.from, child.to))
           el.append(element)
           if (paired !== "hr" && paired !== "wbr" && paired !== "br") el = element
         }

@@ -21,6 +21,6 @@ export function extensions(options, host = {}, tableOptions = {}) {
       features: [codeBlocks, highlightPicker, footnotes, tables, internalLinks(host), images(host.image ?? (() => undefined))],
     }),
     editorMenu({ insert: { footnote: insertFootnote, table: insertTable, callout: insertCallout } }),
-    folding, callouts, richCopy(), richPaste(), htmlBlocks(() => true),
+    folding, callouts, richCopy(), richPaste(), htmlBlocks(host.allowHTML ?? (() => true)),
   ]
 }

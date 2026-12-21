@@ -5,6 +5,7 @@ import { EditorState, EditorSelection, Compartment } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { history, undo } from "@codemirror/commands"
 import { markdown } from "@codemirror/lang-markdown"
+import { forceParsing } from "@codemirror/language"
 import { TaskList } from "@lezer/markdown"
 import { livePreview, previewMode, setPreviewMode } from "pickaxe-md"
 import { core, coreFeatures } from "pickaxe-md/core"
@@ -21,6 +22,14 @@ for (const key of ["window", "document", "MutationObserver", "Window"]) {
 }
 after(() => dom.window.close())
 
+// These tests read the DOM synchronously. Finish the small fixture even
+// when CM yielded to its background parser on a busy machine.
+function parsedView(t, view) {
+  t.after(() => view.destroy())
+  assert.ok(forceParsing(view, view.state.doc.length, 2000))
+  return view
+}
+
 function editor(t, doc, { features = [headings, inline, tasks], mode, extensions = [] } = {}) {
   const view = new EditorView({
     parent: document.body,
@@ -32,8 +41,7 @@ function editor(t, doc, { features = [headings, inline, tasks], mode, extensions
       extensions,
     ],
   })
-  t.after(() => view.destroy())
-  return view
+  return parsedView(t, view)
 }
 
 function lines(view) {
@@ -284,8 +292,7 @@ test("a list marker and brackets on different lines never become one task", t =>
 
 function preset(t, doc, options = {}) {
   const view = new EditorView({ parent: document.body, doc, extensions: core(options) })
-  t.after(() => view.destroy())
-  return view
+  return parsedView(t, view)
 }
 
 test("inline reveal is scoped to the span at each cursor and preserves its formatting", t => {
