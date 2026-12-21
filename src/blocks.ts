@@ -56,7 +56,8 @@ export const blocks: PreviewFeature = {
       background: "repeating-linear-gradient(to right, var(--cm-lp-interactive, #8b5cf6) 0 2px, transparent 2px .875em)",
     },
     ".cm-lp-quote-row:dir(rtl)::after": { transform: "scaleX(-1)" },
-    ".cm-lp-quote-marker": { color: "transparent", borderInlineStart: "2px solid var(--cm-lp-interactive, #8b5cf6)" },
+    ".cm-lp-quote-marker": { color: "transparent", boxShadow: "inset 2px 0 var(--cm-lp-interactive,#8b5cf6)" },
+    ".cm-lp-quote-marker:dir(rtl)": { boxShadow: "inset -2px 0 var(--cm-lp-interactive,#8b5cf6)" },
     ".cm-lp-comment": { opacity: "0.6" },
   })],
   // A logical line can wrap or continue a quote without another explicit marker.

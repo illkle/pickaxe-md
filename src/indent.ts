@@ -1,4 +1,4 @@
-import type { Line, Range } from "@codemirror/state"
+import { countColumn, type Line, type Range, type Text } from "@codemirror/state"
 import { Decoration, EditorView } from "@codemirror/view"
 import type { SyntaxNode, Tree } from "@lezer/common"
 
@@ -35,22 +35,51 @@ export const hangingTheme = EditorView.baseTheme({
     ".cm-line.cm-lp-hanging": { "--cm-lp-wrap": "round(down, var(--cm-lp-hang), 1px)" },
   },
   ".cm-lp-list-continuation": { paddingBlockEnd: ".075em" },
+  ".cm-line:is(.cm-lp-list-line,.cm-lp-raw-item,.cm-lp-list-continuation) .cm-lp-indent": {
+    tabSize: "var(--cm-lp-group)",
+  },
   ".cm-lp-partial-indent": { paddingInlineStart: "1em" },
 })
 
+// Lezer may keep lazy text in the same list paragraph even when its
+// indentation ends the visible list. Check each intervening row once.
+const continuation = new WeakMap<Text, Map<number, { through: number, ended: boolean }>>()
+function continues(doc: Text, parent: Line, line: Line, width: number) {
+  if (line.number <= parent.number + 1) return true
+  let cache = continuation.get(doc)
+  if (!cache) continuation.set(doc, cache = new Map())
+  const key = parent.from + width
+  let progress = cache.get(key)
+  if (!progress) cache.set(key, progress = { through: parent.number, ended: false })
+  while (!progress.ended && progress.through < line.number - 1) {
+    const row = doc.line(progress.through + 1)
+    if (row.text.trim() && countColumn(/^[ \t]*/.exec(row.text)![0], 4) < width) progress.ended = true
+    else progress.through++
+  }
+  return progress.through >= line.number - 1
+}
+
 // Only the initial prefix is outdented. Further visual lines start where
 // the label starts. In a quote a list marker is ordinary, proportional text.
-export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decoration>[], source = false) {
+export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decoration>[], doc: Text, source = false) {
   const match = /^[ \t>]+/.exec(line.text)
   if (!match || match[0].length === line.length) return
   const prefix = match[0], pos = line.from + prefix.length
   let quote = false, item = false
+  const leading = /^[ \t]*/.exec(prefix)![0]
   for (let n: SyntaxNode | null = tree.resolve(pos, 1); n; n = n.parent) {
     if (n.name === "FencedCode" || n.name === "CodeBlock" || n.name === "HTMLBlock" || n.name === "NoteDefinition") return
-    if (n.name === "Blockquote") quote = true
-    if (n.name === "ListItem") {
-      if (n.from === pos && !prefix.includes(">")) return
-      item = n.from < line.from
+    if (n.name === "Blockquote") { quote = true; if (n.from < line.from) item = false }
+    if (!item && n.name === "ListItem") {
+      const mark = n.getChild("ListMark")
+      if (!mark) continue
+      if (mark.from >= line.from && !prefix.includes(">")) return
+      // Only a continuation aligned with the label gets the extra
+      // list padding. A checkbox is part of the label for this purpose.
+      const parent = doc.lineAt(mark.from)
+      const width = mark.to - parent.from + 1
+      item = mark.from < line.from && leading.length >= width && continues(doc, parent, line, width) &&
+        (!quote || line.text.startsWith(leading + ">") && n.getChild("Blockquote")?.from === line.from + leading.length)
     }
   }
   let hang = indentWidth(prefix)
@@ -67,10 +96,11 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
       if (marker[1]) em += /[ \/]/.test(marker[1]) ? 1.25 : 1.49
     }
     hang = em + "em"
-  } else if (item) {
-    const { full } = indentParts(prefix)
-    if (!source && full.length < prefix.length) {
-      ranges.push(Decoration.mark({ class: "cm-lp-partial-indent" }).range(line.from + full.length, pos))
+  }
+  if (item) {
+    const { full } = indentParts(leading)
+    if (!source && full.length < leading.length) {
+      ranges.push(Decoration.mark({ class: "cm-lp-partial-indent" }).range(line.from + full.length, line.from + leading.length))
       hang = "calc(" + hang + " + 1em)"
     }
   }

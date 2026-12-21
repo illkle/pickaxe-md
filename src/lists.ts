@@ -4,27 +4,14 @@ import type { Command, KeyBinding } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { EditorSelection } from "@codemirror/state"
 import { visualEdge } from "./direction.js"
-import { Decoration, Direction, EditorView, WidgetType } from "@codemirror/view"
+import { Decoration, Direction, EditorView } from "@codemirror/view"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
 
-class Bullet extends WidgetType {
-  constructor(readonly plus: boolean) { super() }
-  eq(other: Bullet) { return this.plus === other.plus }
-  toDOM(view: EditorView) {
-    const bullet = view.dom.ownerDocument.createElement("span")
-    bullet.className = this.plus ? "cm-lp-bullet cm-lp-bullet-plus" : "cm-lp-bullet"
-    bullet.textContent = "•"
-    return bullet
-  }
-
-  ignoreEvent() {
-    return false
-  }
-}
-
-const bullet = Decoration.replace({ widget: new Bullet(false) })
-const plus = Decoration.replace({ widget: new Bullet(true) })
+// Keep the Markdown character as a text node. The browser then resolves
+// clicks, drags and vertical motion on both sides of the bullet.
+const bullet = Decoration.mark({ class: "cm-lp-bullet" })
+const spacing = Decoration.mark({ class: "cm-lp-marker-space" })
 const number = Decoration.mark({ class: "cm-lp-number" })
 const hidden = Decoration.replace({ previewPrefix: true })
 
@@ -32,15 +19,13 @@ export const lists: PreviewFeature = {
   reveal: "never",
   theme: [hangingTheme, EditorView.baseTheme({
     ".cm-lp-bullet, .cm-lp-number": { color: "var(--cm-lp-faint, #888)" },
-    ".cm-lp-list-mark, .cm-lp-bullet, .cm-lp-number": { marginInlineStart: ".75em", fontVariantNumeric: "tabular-nums" },
-    ".cm-lp-bullet": { display: "inline-block", position: "relative", width: ".45em",
-      textAlign: "center", textIndent: "0", lineHeight: "1", WebkitTextFillColor: "transparent" },
-    ".cm-lp-bullet-plus": { width: ".61em" },
+    ".cm-lp-marker-space": { paddingInlineStart: ".75em", fontVariantNumeric: "tabular-nums", tabSize: "var(--cm-lp-tab,2.25em)" },
+    ".cm-lp-bullet": { display: "inline-flex", position: "relative", textIndent: "0", WebkitTextFillColor: "transparent" },
     ".cm-lp-bullet::after": { content: '""', position: "absolute", inset: "0", margin: "auto",
       width: ".31em", height: ".31em", borderRadius: "50%", backgroundColor: "currentColor" },
     ".cm-lp-list-line": { paddingBlock: ".075em" },
   })],
-  decorateLine(line, tree, ranges) { continuationIndent(line, tree, ranges) },
+  decorateLine(line, tree, ranges, _active, state) { continuationIndent(line, tree, ranges, state.doc) },
   decorate(ref, state, ranges) {
     if (ref.name !== "ListMark") return
     const marker = ref.node
@@ -55,26 +40,20 @@ export const lists: PreviewFeature = {
     const active = previewSelection(state).ranges.some(r => r.from <= end && r.to >= ref.from)
     const ordered = marker.parent?.parent?.name === "OrderedList"
     if (!prefix.trim()) {
-      const width = markerWidth(state.doc.sliceString(ref.from, ref.to), task, false, active)
+      const width = line.text[ref.to - line.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(ref.from, ref.to), task, false, active)
       ranges.push(Decoration.line({ attributes: {
         class: "cm-lp-hanging",
         style: `--cm-lp-hang:calc(${indentWidth(prefix)} + ${width})`,
       } }).range(line.from))
     }
-    if (active) {
-      ranges.push(Decoration.mark({ class: "cm-lp-list-mark cm-lp-mark" }).range(ref.from, ref.to))
-      return
-    }
-    if (ordered) {
-      ranges.push(number.range(ref.from, ref.to))
-      return
-    }
-    // A task already has a visible marker. Keep its original indentation.
-    if (task) {
+    if (!active && task && !ordered) {
       ranges.push(hidden.range(ref.from, next.from))
-    } else {
-      ranges.push((line.text[ref.from - line.from] === "+" ? plus : bullet).range(ref.from, ref.to))
+      return
     }
+    const space = /^[ \t]*/.exec(line.text.slice(ref.to - line.from))![0].length
+    ranges.push(spacing.range(ref.from, ref.to + space))
+    if (active) ranges.push(Decoration.mark({ class: "cm-lp-list-mark cm-lp-mark" }).range(ref.from, ref.to))
+    else ranges.push((ordered ? number : bullet).range(ref.from, ref.to))
   },
 }
 

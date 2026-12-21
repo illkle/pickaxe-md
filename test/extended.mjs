@@ -22,7 +22,7 @@ test("Extended Live Preview in Chrome", async t => {
         return [editor.state.sliceDoc(), anchor, head]
       }
       window.selectRanges = (...ranges) => view.dispatch({
-        selection: EditorSelection.create(ranges.map(([a, b]) => EditorSelection.range(a, b)))
+        selection: EditorSelection.create(ranges.map(([a, b = a]) => EditorSelection.range(a, b)))
       })
       window.commands = { foldAll, foldLess, foldMore, toggleFold, unfoldAll, insertCallout, insertTable, undo, redo }
       window.mount = (doc, opts) => {
@@ -261,6 +261,42 @@ test("Extended Live Preview in Chrome", async t => {
       if (doc !== actual) {
         assert.ok(await run("undo"))
         assert.equal(await read(), doc, "undo " + press)
+      }
+    }
+  })
+
+  await t.test("list edits distinguish carets, selected items and continuation lines", async () => {
+    // Each result includes both endpoints for every cursor. Null means
+    // the keystroke changed just the selection.
+    for (const [doc, ranges, command, expected, offsets] of [
+      ["- parent\n  continuation\n  next\n- end", [[31]], "Tab", "- parent\n  continuation\n  next\n\t- end", [[32,32]]],
+      ["- A\n- B\n\t- C\n- D", [[6,7]], "Tab", "- A\n\t- B\n\t- C\n- D", [[7,8]]],
+      ["- A\n- B\n\t- C\n- D", [[7]], "Tab", "- A\n\t- B\n\t\t- C\n- D", [[8,8]]],
+      ["- A\n\t- B\n\t\t- C\n- D", [[1,8]], "Shift+Tab", "- A\n- B\n\t- C\n- D", [[1,7]]],
+      ["1. a\n2. b\n3. c", [[6,14]], "Tab", "1. a\n\t1. b\n\t2. c", [[9,16]]],
+      ["1. a\n2. b\n3. c", [[14,6]], "Tab", "1. a\n\t1. b\n\t2. c", [[16,9]]],
+      ["1. a\n2. b\n3. c", [[6]], "Tab", "1. a\n\t1. b\n2. c", [[6,6]]],
+      ["1. a\n    2. b\n    9. c\n2. end", [[4]], "Enter", "1. a\n    2. \n    3. b\n    4. c\n2. end", [[12,12]]],
+      ["- one\n\t- two\n\t\t- three\n- four", [[6,13]], "Enter", "- one\n\n\t\t\t- three\n- four", [[8,8]]],
+      ["- one\n\t- two\n\t\t- three\n- four", [[6],[29]], "Enter", "- one\n\n\t- two\n\t\t- three\n- four\n", [[8,8],[31,31]]],
+      ["- one\n\t- two\n\t\t- three\n- four", [[6],[29]], "Shift+Enter", "- one\n\n\t- two\n\t\t- three\n- four\n", [[7,7],[31,31]]],
+      ["- a\n  > quote\n- b\n- c", [[20]], "Tab", "- a\n  > quote\n- b\n\t- c", [[21,21]]],
+      ["- one\n\t- two\n\t\t- three\n- four", [[6]], "Shift+ArrowUp", null, [[6,0]]],
+      ["- list\n  first\n   - second\n  third\n- last", [[9]], "ArrowUp", null, [[2,2]]],
+      ["- parent\n\tcontinuation\n\ttext\n- end", [[10]], "ArrowUp", null, [[0,0]]],
+      ["1. [ ] one\n\t- [ ] two\n\t- [x] three\n2. [ ] four", [[0]], "Shift+ArrowDown", null, [[0,11]]],
+      ["- one\n\t- two\n\t\t- three\n- four", [[0]], "Meta+d", "\t- two\n\t\t- three\n- four", [[0,0]]],
+      ["- one\n  - two\n    - three\n- four", [[0],[6],[14],[26]], "Tab", "- one\n\t  - two\n\t    - three\n\t- four", [[0,0],[7,7],[15,15],[29,29]]],
+    ]) {
+      await mount(doc)
+      await page.evaluate(ranges => selectRanges(...ranges), ranges)
+      await key.press(command.replace("Meta+", "ControlOrMeta+"))
+      assert.equal(await read(), expected ?? doc, command + " in " + doc)
+      assert.deepEqual(await page.evaluate(() => view.state.selection.ranges.map(r => [r.anchor, r.head])),
+        offsets, command + " in " + doc)
+      if (expected !== null) {
+        assert.ok(await run("undo"))
+        assert.equal(await read(), doc)
       }
     }
   })

@@ -165,7 +165,11 @@ class Arrow extends WidgetType {
       if (section) change(view, [section], this.folded)
       view.focus()
     }
-    return button
+    // Anchor the widget in normal flow. The absolute button can be
+    // wider than a character, but its hit area isn't a caret stop.
+    const anchor = button.ownerDocument.createElement("span")
+    anchor.append(button)
+    return anchor
   }
 }
 
@@ -184,7 +188,9 @@ function arrows(view: EditorView) {
       const kind = section.level ? "heading" : /^\s*(?:[-*+]|\d+[.)])\s/.test(line.text) ? "list item" : "section"
       const widget = new Arrow(!!folded, kind, indent ? indentWidth(indent) : "")
       ranges.push(Decoration.line({ class: "cm-lp-foldable" + (folded ? " cm-lp-folded" : "") }).range(line.from),
-        Decoration.widget({ widget, side: -1 }).range(line.from))
+        // A widget at column zero would intercept the preceding side of
+        // the cursor when moving up from an indented row.
+        Decoration.widget({ widget, side: -1 }).range(line.from + (indent?.length ?? 0)))
     }
   }
   return Decoration.set(ranges, true)
@@ -265,6 +271,7 @@ const baseFolding = [
     ".cm-lp-raw-item .cm-lp-fold, .cm-lp-list-line .cm-lp-fold": {
       top: ".075em",
     },
+    ".cm-lp-list-continuation:has(.cm-lp-partial-indent) .cm-lp-fold": { marginInlineStart: "1em" },
     ".cm-lp-list-line .cm-lp-fold": { width: "calc(10px + 1.3em)", marginInlineStart: "5px" },
     ".cm-lp-list-line:has(.cm-lp-task) .cm-lp-fold": { width: "10px" },
     ".cm-lp-heading-line .cm-lp-fold": { top: "var(--cm-lp-heading-gap, 1em)" },

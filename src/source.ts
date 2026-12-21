@@ -23,9 +23,9 @@ export const sourceText: PreviewFeature = {
     ".cm-lp-raw-link, .cm-lp-raw-url": { color: "var(--cm-lp-accent,#9870ea)" },
     ".cm-lp-raw-url": { textDecoration: "underline", wordBreak: "break-all" },
     ".cm-lp-raw-muted": { lineHeight: "1", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", color: "var(--cm-lp-muted,#888)" },
-    ".cm-line.cm-lp-raw-item": { fontVariantNumeric: "tabular-nums", paddingBlock: ".075em" },
+    ".cm-line.cm-lp-raw-item": { fontVariantNumeric: "tabular-nums", paddingBlock: ".075em", tabSize: "var(--cm-lp-tab,2.25em)" },
   })],
-  decorateLine(line, tree, ranges) { continuationIndent(line, tree, ranges, true) },
+  decorateLine(line, tree, ranges, _active, state) { continuationIndent(line, tree, ranges, state.doc, true) },
   decorate(node, state, ranges) {
     const { name, from, to } = node
     if (from >= to) return
@@ -57,7 +57,7 @@ export const sourceText: PreviewFeature = {
       const row = state.doc.lineAt(from)
       ranges.push(Decoration.line({ class: "cm-lp-raw-item cm-lp-hanging" }).range(row.from))
       const prefix = indentWidth(row.text.slice(0, from - row.from))
-      const width = markerWidth(state.doc.sliceString(from, to), node.node.nextSibling?.name === "Task", true, true)
+      const width = row.text[to - row.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(from, to), node.node.nextSibling?.name === "Task", true, true)
       ranges.push(Decoration.line({ attributes: { style: `--cm-lp-hang:calc(${prefix} + ${width})` } }).range(row.from))
     }
     if (name === "Highlight" || name === "OpenHighlight") {

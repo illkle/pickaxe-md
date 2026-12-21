@@ -147,6 +147,11 @@ const syntax: MarkdownConfig = {
     },
   }],
   parseBlock: [{
+    // A paragraph may be followed directly by an explicitly numbered
+    // item, including one whose first number isn't 1.
+    name: "NumberedLine",
+    endLeaf(_cx, line) { return line.next >= 48 && line.next <= 57 && /^\d{1,9}[.)][ \t]/.test(line.text.slice(line.pos)) },
+  }, {
     // A closed block ends at its own closing tag. A following paragraph
     // remains Markdown, even when the separating line is just a quote
     // prefix. The optional HTML renderer still owns approval and cleanup.

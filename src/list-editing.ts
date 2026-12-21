@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common"
-import { syntaxTree } from "@codemirror/language"
+import { foldedRanges, syntaxTree } from "@codemirror/language"
+import { indentParts } from "./indent.js"
 import { countColumn, EditorSelection, EditorState, type ChangeSpec, type Line, Text } from "@codemirror/state"
 import type { Command, EditorView, KeyBinding } from "@codemirror/view"
 
@@ -10,9 +11,12 @@ export function linePrefix(text: string) {
   const quote = lead.lastIndexOf(">") + 1
   const offset = quote && lead[quote] === " " ? quote + 1 : quote
   const indent = lead.slice(offset)
+  const outer = quote ? indentParts(lead.slice(quote)) : null
+  const remaining = outer?.depth ? lead.slice(quote + outer.full.length).replace(/^ /, "") : indent
+  const depth = (outer?.depth ?? 0) + (remaining ? indentParts(remaining).depth : 0)
   return {
     lead, marker, offset, indent, size: lead.length + marker.length,
-    number: item?.[1], depth: Math.floor(countColumn(indent, 4) / 4),
+    number: item?.[1], depth,
     quotes: lead.split(">").length - 1,
   }
 }
@@ -32,13 +36,13 @@ function neighbor(doc: Text, number: number, dir: 1 | -1) {
   }
 }
 
-function outdent(indent: string, width: number) {
-  const columns = Math.max(0, countColumn(indent, width) - width)
+function indentation(indent: string, width: number, out = false) {
+  const columns = Math.max(0, countColumn(indent, width) - (out ? width : 0))
   return "\t".repeat(Math.floor(columns / width)) + " ".repeat(columns % width)
 }
 
 function nextMarker(item: ReturnType<typeof linePrefix>, first = false) {
-  const bullet = item.number ? (first ? 1 : Number(item.number) + 1) + item.marker[item.number.length] : item.marker[0]
+  const bullet = item.number ? (first ? item.number : Number(item.number) + 1) + item.marker[item.number.length] : item.marker[0]
   return bullet + (item.marker.endsWith("] ") ? " [ ] " : " ")
 }
 
@@ -48,7 +52,14 @@ function newline(soft: boolean): Command {
   return view => {
     const { state } = view
     if (state.readOnly || view.composing) return false
-    const { doc } = state
+    const { doc, selection } = state
+    // Continuation is one operation for the entire selection. If one
+    // caret cannot continue its prefix, use ordinary line breaks for all.
+    const continueAll = selection.ranges.every(r => {
+      const row = doc.lineAt(r.from), size = linePrefix(row.text).size
+      return r.empty && size > 0 && r.from >= row.from + size
+    })
+    const align = soft || inside(state, doc.lineAt(selection.main.from), false)
     const spec = state.changeByRange(range => {
       const { from, to } = range
       const line = doc.lineAt(from)
@@ -60,24 +71,19 @@ function newline(soft: boolean): Command {
       const split = (prefix: string, end = to) => replace(from, end, state.lineBreak + prefix)
       let item = linePrefix(line.text)
       const tail = line.text.slice(col)
-      if (soft || inside(state, line, false)) {
-        return split(range.empty && col >= item.size ? item.lead + " ".repeat(item.marker.length) : "")
-      }
-      if (!range.empty || !item.size || col < item.size) {
+      if (align) return split(continueAll ? item.lead + " ".repeat(item.marker.length) : "")
+      if (!continueAll) {
         const last = doc.lineAt(to)
-        if (last.number !== line.number) return split("")
+        const spaces = /^\s*/.exec(line.text)![0]
+        const indent = indentation(spaces, state.tabSize)
         // Plain Enter between adjacent brackets opens a blank editing
         // line. Shift-Enter, lists and code use their own continuation.
         if (range.empty && !item.size && col > 0 && ["()", "[]", "{}"].includes(line.text.slice(col - 1, col + 1))) {
           return { changes: { from, insert: state.lineBreak.repeat(2) }, range: EditorSelection.cursor(from + 1) }
         }
-        const spaces = /^\s*/.exec(line.text)![0]
-        if (col <= spaces.length && range.empty) {
-          const columns = countColumn(spaces, state.tabSize)
-          const indent = "\t".repeat(Math.floor(columns / state.tabSize)) + " ".repeat(columns % state.tabSize)
-          return replace(line.from, line.from + spaces.length, state.lineBreak + indent)
-        }
-        return split(spaces, to + /^\s*/.exec(line.text.slice(to - line.from))![0].length)
+        const end = last.number === line.number ? to + /^\s*/.exec(line.text.slice(to - line.from))![0].length : to
+        if (col <= spaces.length && (!line.from || spaces.length === line.length)) return replace(line.from, end, state.lineBreak + indent)
+        return split(indent, end)
       }
       if (!item.marker) {
         // A continuation aligned with the preceding label resumes its list.
@@ -120,49 +126,119 @@ function newline(soft: boolean): Command {
   }
 }
 
+// Lists are nested by tabs or complete four-space groups. Continuation
+// text belongs to the item as soon as its first column is farther in.
+// Work in the enclosing quote's coordinates throughout a subtree.
+function afterQuotes(text: string, count: number) {
+  let index = 0
+  for (let i = 0; i < count; i++) {
+    const next = text.indexOf(">", index)
+    if (next < 0) return 0
+    index = next + 1
+  }
+  return count && text[index] === " " ? index + 1 : index
+}
+
 function indent(out: boolean): Command {
   return view => {
     const { state } = view
     if (state.readOnly || view.composing) return false
-    const { doc } = state
-    const changes: ChangeSpec[] = []
-    let handled = 0
-    for (const range of state.selection.ranges) {
-      const first = doc.lineAt(range.from)
-      const start = Math.max(first.number, handled + 1)
-      let last = doc.lineAt(Math.max(range.from, range.to - 1)).number
-      if (start > last) continue
-      const item = linePrefix(first.text)
-      if (item.marker && !inside(state, first, true)) {
-        if (!out) {
-          const above = neighbor(doc, first.number, -1)
-          const parent = above && linePrefix(above.text)
-          if (!parent?.marker || parent.depth < item.depth || parent.quotes !== item.quotes) continue
-        } else if (!item.indent && !/^\s/.test(item.lead)) continue
-        // Carry children and continuation lines along with the selected item.
-        for (let i = last + 1; i <= doc.lines; i++) {
-          const row = doc.line(i)
-          if (!row.text.trim()) continue
-          const next = linePrefix(row.text)
-          if (next.depth <= item.depth || next.quotes !== item.quotes) break
-          last = i
+    const { doc } = state, folds = foldedRanges(state)
+    function describe(number: number) {
+      const row = doc.line(number), prefix = linePrefix(row.text)
+      const blank = row.length === prefix.lead.length
+      return { row, prefix, blank, columns: countColumn(prefix.indent, 4),
+        list: !!prefix.marker && !inside(state, row, true) }
+    }
+    type Row = ReturnType<typeof describe>
+    const rows = new Map<number, Row>()
+    function get(number: number) {
+      let info = rows.get(number)
+      if (!info) rows.set(number, info = describe(number))
+      return info
+    }
+    function columnsAt(row: Row, depth: number) {
+      const lead = row.prefix.lead.slice(afterQuotes(row.prefix.lead, depth))
+      return countColumn(/^[ \t]*/.exec(lead)![0], 4)
+    }
+    function childOf(row: Row, parent: Row) {
+      if (row.prefix.quotes !== parent.prefix.quotes)
+        return row.prefix.quotes > parent.prefix.quotes && columnsAt(row, parent.prefix.quotes) > parent.columns
+      return row.list ? row.prefix.depth > parent.prefix.depth : row.columns > parent.columns
+    }
+    function hasSibling(row: Row) {
+      for (let i = row.row.number - 1; i > 0; i--) {
+        const previous = get(i)
+        if (previous.blank || childOf(previous, row)) continue
+        if (previous.list)
+          return previous.prefix.quotes === row.prefix.quotes && previous.prefix.depth === row.prefix.depth
+        if (previous.prefix.quotes < row.prefix.quotes || !columnsAt(previous, row.prefix.quotes)) return false
+      }
+      return false
+    }
+    function through(row: Row) {
+      let last = row.row.number
+      for (let i = last + 1; i <= doc.lines; i++) {
+        const next = get(i)
+        if (next.blank) continue
+        if (!childOf(next, row)) break
+        last = i
+      }
+      return last
+    }
+    function folded({ row }: Row) {
+      let hidden = false
+      folds.between(row.from, row.to, (from, to) => { if (from <= row.to && row.to < to) hidden = true })
+      return hidden
+    }
+    const moved = new Set<number>(), deferred = new Set<number>()
+    const spec = state.changeByRange(range => {
+      const changes: ChangeSpec[] = []
+      const start = doc.lineAt(range.from).number, last = doc.lineAt(Math.max(range.from, range.to - 1)).number
+      let entered = false
+      const pending = new Map<number, number>()
+      for (let i = start; i <= last; i++) {
+        if (moved.has(i)) continue
+        const current = get(i)
+        if (!current.list) {
+          const offset = out && /^\s+>/.test(current.prefix.lead) ? 0 : current.prefix.offset
+          pending.set(i, offset)
+          continue
+        }
+        if (!out && !entered && !deferred.has(i) && !hasSibling(current)) { pending.clear(); break }
+        entered = true
+        if (out && !current.columns) continue
+        const end = through(current)
+        // Tab on a selection leaves unselected child items at their old
+        // depth. A caret, a folded subtree and Shift-Tab move a whole item.
+        for (let j = i; j <= end; j++) {
+          const child = get(j)
+          if (!out && !range.empty && j > last && child.list &&
+              child.prefix.quotes === current.prefix.quotes && !folded(child)) {
+            deferred.add(j)
+            j = through(child)
+          } else pending.set(j, afterQuotes(child.prefix.lead, current.prefix.quotes))
+        }
+        i = end
+      }
+      for (const [number, offset] of pending) {
+        moved.add(number)
+        const { row } = get(number), at = row.from + offset
+        if (!out) changes.push({ from: at, insert: "\t" })
+        else {
+          const lead = /^[ \t]*/.exec(row.text.slice(offset))![0]
+          if (!lead) continue
+          const insert = !offset && row.text[lead.length] === ">" ? "" : indentation(lead, state.tabSize, true)
+          let same = 0
+          while (same < insert.length && lead[same] === insert[same]) same++
+          changes.push({ from: at + same, to: at + lead.length, insert: insert.slice(same) })
         }
       }
-      for (let i = start; i <= last; i++) {
-        const line = doc.line(i)
-        const { offset, indent } = linePrefix(line.text)
-        const at = line.from + offset
-        if (!out) changes.push({ from: at, insert: "\t" })
-        else if (indent) changes.push({ from: at, to: at + indent.length, insert: outdent(indent, state.tabSize) })
-        else if (/^\s/.test(line.text)) changes.push({ from: line.from, to: line.from + /^\s+/.exec(line.text)![0].length })
-      }
-      handled = last
-    }
-    if (!changes.length) return true
-    const set = state.changes(changes)
-    const selection = state.selection.ranges.map(r => EditorSelection.range(set.mapPos(r.anchor, 1), set.mapPos(r.head, 1)))
-    view.dispatch({ changes: set, selection: EditorSelection.create(selection, state.selection.mainIndex),
-      userEvent: "input.indent", scrollIntoView: true })
+      if (!changes.length) return { range }
+      const set = state.changes(changes)
+      return { changes: set, range: EditorSelection.range(set.mapPos(range.anchor, 1), set.mapPos(range.head, 1)) }
+    })
+    if (!spec.changes.empty) view.dispatch(spec, { userEvent: out ? "delete.dedent" : "input.indent", scrollIntoView: true })
     return true
   }
 }
@@ -183,11 +259,11 @@ function* siblings(doc: Text, index: number, item: Prefix, step: 1 | -1, origin 
   for (let i = index; i > 0 && i <= doc.lines; i += step) {
     const row = doc.line(i)
     const prefix = linePrefix(row.text)
-    if (!row.length || row.length === prefix.lead.length) {
+    if (!row.length || step < 0 && !origin && row.length === prefix.lead.length) {
       if (step < 0 && (paragraph || item.quotes > prefix.quotes)) break
       gap = true
     } else if (!prefix.marker) {
-      if (blockStart.test(row.text) || !prefix.lead && (step < 0 ? item.quotes : gap)) break
+      if (!prefix.lead && (blockStart.test(row.text) || (step < 0 ? item.quotes : gap))) break
       paragraph = true
     } else {
       if (prefix.depth < item.depth || step < 0 && prefix.quotes < item.quotes) break
@@ -221,11 +297,11 @@ export const orderedLists = EditorState.transactionFilter.of(tr => {
     if (end < doc.lines) changed.set(end + 1, false)
   })
   const updates: ChangeSpec[] = []
-  const numbers = new Map<number, number>()
+  const numbered = new Set<number>()
   const old = tr.changes.invertedDesc
   const wrapping = tr.isUserEvent("input.code") ? tr.startState.selection.main : null
   for (const [index, edited] of changed) {
-    if (numbers.has(index)) continue
+    if (numbered.has(index)) continue
     const line = doc.line(index)
     const item = linePrefix(line.text)
     if (!item.number) continue
@@ -233,15 +309,18 @@ export const orderedLists = EditorState.transactionFilter.of(tr => {
     // Preserve numeric literals, including when wrapping a selection in a fence.
     if (inside(tr.startState, prior, false) || wrapping && prior.from <= wrapping.to && prior.to >= wrapping.from) continue
     const previous = siblings(doc, index - 1, item, -1).next().value
-    let expected = previous ? (numbers.get(previous.row.number) ?? previous.value) + 1
+    let expected = previous ? previous.value + 1
       : edited && linePrefix(prior.text).marker.split("[")[0] !== item.marker.split("[")[0]
         ? Number(item.number) : originalStart(before, prior, item)
     for (const { row, prefix } of siblings(doc, index, item, 1)) {
-      if (numbers.has(row.number)) break
-      numbers.set(row.number, expected)
+      if (numbered.has(row.number)) break
+      numbered.add(row.number)
       if (String(expected) !== prefix.number) {
         const pos = row.from + prefix.lead.length
-        updates.push({ from: pos, to: pos + prefix.number!.length, insert: String(expected) })
+        // Replace the numeric marker as a unit. A cursor within the
+        // number moves to its start, a selected label stays on its side.
+        const separator = prefix.marker.slice(prefix.number!.length, prefix.number!.length + 2)
+        updates.push({ from: pos, to: pos + prefix.number!.length + separator.length, insert: expected + separator })
       } else if (row.number !== index) break
       expected++
     }

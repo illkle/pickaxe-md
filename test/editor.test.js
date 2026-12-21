@@ -174,7 +174,7 @@ test("core installs a Markdown parser, all basic features and a shared mode swit
   assert.deepEqual(lines(view), doc.split("\n"))
   view.dispatch({ effects: setPreviewMode.of("live") })
   assert.equal(previewMode(view.state), "live")
-  assert.deepEqual(lines(view), ["", "Plan", "", "• write", "  • edit", "   test", "", "3) ship"])
+  assert.deepEqual(lines(view), ["", "Plan", "", "- write", "  + edit", "   test", "", "3) ship"])
   assert.equal(view.contentDOM.querySelector(".cm-lp-number").textContent, "3)")
   assert.equal(view.contentDOM.querySelectorAll(".cm-lp-bullet").length, 2)
   view.contentDOM.querySelector(".cm-lp-task").click()
@@ -191,7 +191,7 @@ test("core installs a Markdown parser, all basic features and a shared mode swit
 test("standalone lists preserve numbering, reveal active markers and ignore code", t => {
   const doc = "\n* **raw**\n\n4. four\n5. five\n\n~~~\n- literal\n~~~"
   const view = editor(t, doc, { features: [lists] })
-  assert.equal(lines(view)[1], "• **raw**")
+  assert.equal(lines(view)[1], "* **raw**")
   assert.equal(lines(view)[7], "- literal")
   assert.deepEqual(Array.from(view.contentDOM.querySelectorAll(".cm-lp-number"), n => n.textContent), ["4.", "5."])
   view.dispatch({ selection: { anchor: 1 } })
