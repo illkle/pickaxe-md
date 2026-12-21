@@ -1,5 +1,5 @@
 import { nativeSelection } from "./dom-selection.js"
-import { parser } from "@lezer/markdown"
+import { parser, type InlineContext } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
 import { Compartment, EditorSelection, Prec, Text } from "@codemirror/state"
@@ -16,12 +16,43 @@ import { formatState } from "./format-state.js"
 import { visualEdge } from "./direction.js"
 import { nodeTarget } from "./menu-target.js"
 
+// In a rendered cell, a longer unmatched run can end with a shorter
+// opener. Index matching closing runs once instead of rescanning the
+// rest of the cell for each backtick. Active cells use the note grammar.
+const codePairs = new WeakMap<InlineContext, Map<number, { from: number, to: number }>>()
+function codePair(cx: InlineContext, pos: number) {
+  let pairs = codePairs.get(cx)
+  if (!pairs) {
+    codePairs.set(cx, pairs = new Map())
+    const next = new Map<number, { from: number, to: number }>()
+    for (const run of Array.from(cx.text.matchAll(/`+/g)).reverse()) {
+      const width = run[0].length, from = cx.offset + run.index, to = from + width
+      for (let size = 1; size <= width; size++) {
+        const close = next.get(size)
+        if (close) pairs.set(to - size, close)
+      }
+      next.set(width, { from, to })
+    }
+  }
+  return pairs.get(pos)
+}
+
 // Passive cells render ordinary Markdown pairs. The editing grammar
 // becomes active when a cell gets a cursor.
 const inlineParser = parser.configure(coreSyntax).configure([{
   remove: ["FormattingRuns", "OpenCode"],
   defineNodes: ["CellLink", "CellFootnote", "CellInlineNote", "CellId"],
   parseInline: [{
+    name: "InlineCode",
+    parse(cx, ch, pos) {
+      if (ch !== 96) return -1
+      const end = codePair(cx, pos)
+      if (!end) return -1
+      return cx.addElement(cx.elt("InlineCode", pos, end.to, [
+        cx.elt("CodeMark", pos, pos + end.to - end.from), cx.elt("CodeMark", end.from, end.to),
+      ]))
+    },
+  }, {
     name: "TableInline", before: "Link",
     parse(cx, ch, pos) {
       if (ch === 94) {
@@ -160,6 +191,16 @@ export function paint(cell: HTMLElement, raw: string,
       else separated(el, start + Number(path.startsWith("#")), start + path.length, "#", " > ")
       return
     }
+    if (node.name === "InlineCode") {
+      let start = node.firstChild!.to, end = node.lastChild!.from
+      // Strip one padding space on either side, leaving all-space code intact.
+      if (text[start] === " " && text[end - 1] === " " && /[^ ]/.test(text.slice(start, end))) {
+        start++
+        end--
+      }
+      separated(el, start, end, "|", "\\|")
+      return
+    }
     let pos = Math.max(2, node.from)
     if (node.name === "Highlight") {
       const color = highlightColor(text.slice(node.from + 2, node.from + 4))
@@ -173,8 +214,7 @@ export function paint(cell: HTMLElement, raw: string,
     }
     const brackets = bare(node)
     for (let child = node.firstChild; child; child = child.nextSibling) {
-      if (node.name === "InlineCode") separated(el, pos, child.from, "|", "\\|")
-      else literal(el, pos, child.from)
+      literal(el, pos, child.from)
       if (!brackets && (node.name === "Link" || node.name === "Image") && child.name === "LinkMark" &&
         text[child.from] === "]") return
       const standalone = child.name === "URL" && !["Link", "Image", "Autolink"].includes(node.name)
@@ -185,6 +225,7 @@ export function paint(cell: HTMLElement, raw: string,
         if (paired[0] === "/") el = el.parentElement!
         else {
           const element = doc.createElement(paired)
+          if (paired === "code") element.className = "cm-lp-code"
           el.append(element)
           if (paired !== "hr" && paired !== "wbr") el = element
         }

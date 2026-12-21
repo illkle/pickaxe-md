@@ -187,6 +187,31 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await cell(13,0).textContent(), "<b>strong</b>")
   })
 
+  await t.test("passive code finds matching backticks, keeps literal breaks and trims display padding only", async () => {
+    const samples = [
+      ["``<br>`","`<br>","<br>",0],
+      ["``a`<br>b`","`ab`","a",1],
+      ["a ```foo`` b","a `foo b","foo",0],
+      ["`` `code` ``","`code`","`code`",0],
+      ["`  x  `"," x "," x ",0],
+      ["`   `","   ","   ",0],
+      ["` a\\|b `","a\\|b","a\\|b",0],
+      ["<code>abc</code>","abc","abc",0],
+    ]
+    const doc = "top\n\n| A | B |\n|---|---|\n" + samples.map(([text]) => "| " + text + " | z |").join("\n") + "\n\nend"
+    await mount("html",doc)
+    for (const [i,[raw,text,code,lines]] of samples.entries()) {
+      const row = cell(i+1,0).locator(".cm-lp-cell-text")
+      assert.equal(await row.textContent(),text,raw)
+      assert.equal(await row.locator("code.cm-lp-code").textContent(),code,raw)
+      assert.equal(await row.locator("br").count(),lines,raw)
+    }
+    await cell(1,0).click()
+    assert.equal((await current())[2],samples[0][0])
+    await page.evaluate(() => mode("source"))
+    assert.equal(await read(),doc)
+  })
+
   await t.test("the first hit in a formatted cell measures the label before revealing source", async () => {
     for (const [markup,selector,expected] of [
       ["<em>hello</em> world","em",14],
