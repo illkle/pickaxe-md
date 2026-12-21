@@ -710,8 +710,11 @@ test("Extended Live Preview in Chrome", async t => {
   })
 
   await t.test("picker edits only the color prefix and undo restores it", async () => {
-    await mount("==old== and ==🔵blue==")
+    await mount("==old==")
     await cursor(3)
+    assert.equal(await get(".cm-lp-swatch").count(), 0)
+    await mount("==🔴old== and ==🔵blue==")
+    await cursor(5)
     await get(".cm-lp-swatch").click()
     assert.deepEqual(await get(".cm-lp-picker-menu button").allTextContents(),
       ["Default", "Red", "Orange", "Yellow", "Green", "Blue", "Purple"])
@@ -725,6 +728,26 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), "==🟢old== and ==blue==")
     await run("undo")
     assert.equal(await read(), "==🟢old== and ==🔵blue==")
+  })
+
+  await t.test("a cell keeps focus in a top-layer picker and a plain highlight accepts a double-click", async () => {
+    const doc = "x\n\n| A | B |\n|---|---|\n| first | ==🟢hi== |\n\ny"
+    await mount(doc)
+    await get("td").first().click()
+    await key.press("Tab")
+    await key.press("ArrowRight")
+    await get(".cm-lp-swatch").click()
+    await get(".cm-lp-picker-menu [data-action=blue]").click()
+    assert.equal(await read(), doc.replace("🟢","🔵"))
+    assert.equal(await get(".cm-lp-cell-editor .cm-content:focus").count(),1)
+    await run("undo")
+    assert.equal(await read(),doc)
+    await mount(doc.replace("🟢",""))
+    const mark = get("td mark")
+    const rect = await mark.boundingBox()
+    await page.mouse.dblclick(rect.x + 1, rect.y + rect.height/2)
+    assert.deepEqual(await page.evaluate(()=>window.getSelection().toString()),"==")
+    assert.equal(await get(".cm-lp-picker-menu").count(),0)
   })
 
   await t.test("drag a rendered link without moving a previous selection or opening it", async () => {

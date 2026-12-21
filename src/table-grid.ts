@@ -72,7 +72,10 @@ export class TableGrid {
       box.addEventListener(type, event => this.clipboard(event), true)
     }
     box.addEventListener("focusout", () => queueMicrotask(() => {
-      if (!box.isConnected || box.matches(":focus-within") || view.dom.querySelector(".cm-lp-table-menu")) return
+      // Top-layer popovers (the color picker and image gallery) can be
+      // DOM descendants without matching :focus-within on the table.
+      if (!box.isConnected || box.contains(view.root.activeElement) || box.matches(":focus-within") ||
+          view.dom.querySelector(".cm-lp-table-menu")) return
       this.deselect()
       this.stopEditing()
     }))
