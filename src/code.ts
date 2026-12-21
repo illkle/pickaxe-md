@@ -1,3 +1,5 @@
+import { countColumn } from "@codemirror/state"
+import type { MarkdownConfig } from "@lezer/markdown"
 import { classHighlighter, highlightTree, tagHighlighter, tags, type Highlighter } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { SyntaxNode, Tree } from "@lezer/common"
@@ -52,7 +54,7 @@ class CopyCode extends WidgetType {
   toDOM(view: EditorView) {
     return copyButton(view.dom.ownerDocument, languages.get(this.label.toLowerCase()) ?? this.label, button => {
       const start = view.state.doc.lineAt(view.posAtDOM(button)).to + 1
-      return view.state.sliceDoc(start, start + this.length)
+      return view.state.sliceDoc(start, start + this.length).replace(/\r?\n$/, "")
     })
   }
 }
@@ -94,8 +96,71 @@ const nestedCode = staticBlock.of((node, text) => {
   return new StaticCode(text.sliceString(from, to), from - node.from, node.toTree())
 })
 
+// An incomplete fence is still editable source. A closing fence has
+// to align with the opening one, except immediately after a list marker,
+// where any additional indentation is allowed. Keep CodeText contiguous
+// so language parsers see the same source offsets as the editor.
+const fenceSyntax: MarkdownConfig = {
+  parseBlock: [{
+    name: "EditorFence", before: "FencedCode",
+    parse(cx, line) {
+      if (line.next !== 96 && line.next !== 126 && line.next !== 91) return false
+      const parent = cx.parentType().name
+      if (parent !== "Document" && parent !== "ListItem") return false
+      const prefix = line.text.slice(0, line.pos)
+      if (prefix.includes(">")) return false
+      const item = parent === "ListItem" && !!prefix.trim()
+      const task = item && /^\[.\][ \t]+/.exec(line.text.slice(line.pos))
+      const at = line.pos + (task ? task[0].length : 0)
+      const match = /^(`{3,}|~{3,})(.*)$/.exec(line.text.slice(at))
+      if (!match) return false
+      if (match[2].includes("`")) {
+        // A backtick in the info string makes even a tilde opener prose.
+        if (match[1][0] !== "~" || task) return false
+        const start = cx.lineStart + at
+        cx.addElement(cx.elt("Paragraph", start, cx.lineStart + line.text.length,
+          cx.parser.parseInline(line.text.slice(at), start)))
+        cx.nextLine()
+        return true
+      }
+      const indent = countColumn(/^[ \t]*/.exec(prefix)![0], 4)
+      const marker = cx.lineStart + line.pos, from = cx.lineStart + at
+      const nodes = [cx.elt("CodeMark", from, from + match[1].length)]
+      const info = match[2].trim()
+      let to = cx.lineStart + line.text.length
+      if (info) {
+        const start = from + match[1].length + match[2].indexOf(info)
+        nodes.push(cx.elt("CodeInfo", start, start + info.length))
+      }
+      const body = to + 1
+      let closed = false
+      while (cx.nextLine()) {
+        const end = /^([ \t]*)(`{3,}|~{3,}) *$/.exec(line.text)
+        if (end && end[2].startsWith(match[1])) {
+          const width = countColumn(end[1], 4)
+          if (width === indent || item && width > indent) {
+            if (to > body) nodes.push(cx.elt("CodeText", body, to))
+            closed = true
+            const close = cx.lineStart + end[1].length
+            nodes.push(cx.elt("CodeMark", close, close + end[2].length))
+            to = cx.lineStart + line.text.length
+            cx.nextLine()
+            break
+          }
+        }
+        to = cx.lineStart + line.text.length
+      }
+      if (!closed && to > body) nodes.push(cx.elt("CodeText", body, to))
+      const fence = cx.elt("FencedCode", from, to, nodes)
+      cx.addElement(task ? cx.elt("Task", marker, to, [cx.elt("TaskMarker", marker, marker + 3), fence]) : fence)
+      return true
+    },
+  }],
+}
+
 /** Inject the optional parser via core({codeLanguages}). */
 export const codeBlocks: CoreFeature = {
+  syntax: fenceSyntax,
   source: true,
   reveal: "never",
   theme: [nestedCode, EditorView.baseTheme({
@@ -136,7 +201,8 @@ export const codeBlocks: CoreFeature = {
     ".cm-lp-code-line .tok-propertyName": { color: "light-dark(#e0ac00,#e0de71)" },
   })],
   decorateLine(line, tree, ranges, _active, state) {
-    const start = line.from + /^[ \t]*/.exec(line.text)![0].length
+    const prefix = /^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?(?=`{3,}|~{3,}))?/.exec(line.text)![0]
+    const start = line.from + prefix.length
     for (let n: SyntaxNode | null = tree.resolve(start, 1); n; n = n.parent) {
       if (n.name === "CodeBlock") {
         // Indented code uses an inline code background. The original
@@ -145,13 +211,17 @@ export const codeBlocks: CoreFeature = {
         break
       }
       if (n.name !== "FencedCode") continue
+      if (n.parent?.name === "Blockquote") break
       const marks = n.getChildren("CodeMark")
       const mark = marks.find(m => m.from >= line.from && m.to <= line.to)
       const block = n
-      const hide = mark && previewMode(state) === "live" && !previewSelection(state).ranges.some(r => r.from <= block.to && r.to >= block.from)
+      const inList = n.parent?.name === "ListItem" || n.parent?.name === "Task"
+      const opening = inList ? block.from : state.doc.lineAt(block.from).from
+      const hide = mark && marks.length > 1 && previewMode(state) === "live" &&
+        !previewSelection(state).ranges.some(r => r.from <= block.to && r.to >= opening)
       const label = hide && mark === marks[0]
       const classes = "cm-lp-code-line" + (mark ? " cm-lp-fence" : "") + (label ? " cm-lp-language" : "") +
-        (n.from >= line.from ? " cm-lp-code-start" : "") + (n.to <= line.to ? " cm-lp-code-end" : "")
+        (n.from >= line.from ? " cm-lp-code-start" : "") + (marks[1] && n.to <= line.to ? " cm-lp-code-end" : "")
       ranges.push(Decoration.line({ class: classes }).range(line.from))
       if (label) {
         const info = n.getChild("CodeInfo")
@@ -160,9 +230,9 @@ export const codeBlocks: CoreFeature = {
         const widget = new CopyCode(name, Math.max(0, end - line.to - 1))
         // The label belongs at the far edge. Keep an independent hidden
         // fence at the left so clicks and vertical motion can reach both ends.
-        ranges.push(Decoration.replace({}).range(mark.from, line.to),
+        ranges.push(Decoration.replace({}).range(opening, line.to),
           Decoration.widget({ widget, side: -1 }).range(line.to))
-      } else if (hide) ranges.push(Decoration.replace({}).range(mark.from, mark.to))
+      } else if (hide) ranges.push(Decoration.replace({}).range(line.from, line.to))
       if (!mark) highlightTree(tree, codeHighlighter, (from, to, cls) => {
         if (cls === "tok-variableName" && state.sliceDoc(from, to) === "undefined") cls = "tok-atom"
         if (cls !== "tok-monospace") ranges.push(Decoration.mark({ class: cls }).range(from, to))

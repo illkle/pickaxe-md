@@ -833,6 +833,43 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("partial fences remain editable until a matching close, including after a task", async () => {
+    const copy = get('[aria-label="Copy code"]')
+    const open = "above\n\n  ```js\n  text\n```\n\n**still code**"
+    await mount(open)
+    assert.equal(await copy.count(), 0)
+    assert.equal(await get(".cm-lp-fence").innerText(), "  ```js")
+    assert.equal(await get(".cm-lp-strong").count(), 0)
+    const close = open.lastIndexOf("```")
+    await page.evaluate(from => view.dispatch({ changes: { from, insert: "  " } }), close)
+    assert.equal(await copy.innerText(), "JavaScript")
+    assert.equal(await get(".cm-lp-strong").innerText(), "still code")
+    assert.ok(await run("undo"))
+    assert.equal(await copy.count(), 0)
+    assert.equal(await read(), open)
+
+    for (const [prefix, close, shown] of [
+      ["  ", "  ", "JavaScript"], ["- ", "", "- JavaScript"], ["1. ", "\t", "1. JavaScript"],
+      ["- [ ] ", "    ", " JavaScript"], ["- parent\n  ", "  ", "  JavaScript"],
+    ]) {
+      const doc = "x\n\n" + prefix + "~~~js\n  text\n\n" + close + "~~~~  \n\ny"
+      await mount(doc)
+      assert.deepEqual(await get(".cm-lp-fence").allTextContents(), [shown, ""])
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
+        value: { writeText: async text => events.push(text) } }))
+      await copy.click()
+      assert.equal(await page.evaluate(() => events.at(-1)), "  text")
+      await cursor(doc.indexOf("text"))
+      assert.equal(await copy.count(), 0)
+      assert.equal((await get(".cm-lp-fence").allTextContents())[1], close + "~~~~  ")
+      await cursor(0)
+      assert.equal(await copy.innerText(), "JavaScript")
+      await mode("source")
+      assert.equal(await copy.count(), 0)
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("a code body reveals both fences, copying excludes Markdown", async () => {
     await mount(example)
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,

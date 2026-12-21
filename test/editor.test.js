@@ -474,6 +474,17 @@ test("temporary Markdown spans stop at real paragraph boundaries without adding 
   assert.equal(view.state.sliceDoc(), doc)
 })
 
+test("long inline backticks keep continuation text literal and yield to block syntax", t => {
+  const doc = "x\n\nword ```a\n**raw**\n\nb``` then *text*\n\nword ```open\n\n# Title\n\n- item"
+  const view = preset(t, doc)
+  assert.deepEqual(lines(view), ["x", "", "word a", "**raw**", "", "b then text", "", "word open", "", "Title", "", "- item"])
+  view.dispatch({ selection: { anchor: doc.indexOf("then") - 1 } })
+  assert.equal(lines(view)[5], "b``` then text")
+  view.dispatch({ effects: setPreviewMode.of("source") })
+  assert.deepEqual(lines(view), doc.split("\n"))
+  assert.equal(view.state.sliceDoc(), doc)
+})
+
 test("a reference link resolves its destination without hiding unrelated brackets", t => {
   const doc = "x\n\n[alias][Ref] [brackets] and [unfinished](ur\n\n[ref]: https://example.org"
   const view = preset(t, doc)

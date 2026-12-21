@@ -97,6 +97,19 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
       OpenHighlight: "==", OpenCode: "`" } as Record<string, string>)[node.name] : marks[node.name]
     if (!delim || (mark && delim !== mark) || literalInline(node.node)) return
     const width = delim.length
+    if (delim === "`" && state.doc.lineAt(node.from).to < node.to) {
+      // Multi-line inline code is styled continuously, but its command
+      // acts on one row at a time. Middle rows have no marker to erase.
+      const first = state.doc.lineAt(Math.max(node.from, from)).number
+      const last = state.doc.lineAt(Math.min(node.to, to)).number
+      for (let i = first; i <= last; i++) {
+        const row = state.doc.line(i)
+        const closing = !open && node.to <= row.to
+        found.push({ from: Math.max(row.from, node.from), start: Math.max(row.from, node.node.firstChild!.to),
+          end: closing ? node.node.lastChild!.from : row.to, to: Math.min(row.to, node.to), width, open: !closing })
+      }
+      return
+    }
     let a = node.from, b = node.to, size = delim === "`" ? node.node.firstChild!.to - node.from : width
     if (delim === "*" || delim === "**") {
       // A triple run has one visible boundary for both emphasis commands.
@@ -136,7 +149,7 @@ export function formatInline(view: EditorView, command: FormatCommand) {
     edits.set(from + "/" + to + "/" + insert, { from, to, insert })
   }
   function remove(span: Span, from = span.from, to = span.to) {
-    if (span.from <= to && span.start >= from) add(span.from, span.from + span.width)
+    if (span.from < span.start && span.from <= to && span.start >= from) add(span.from, span.from + span.width)
     if (!span.open && span.end <= to && span.to >= from) add(span.end, span.end + span.width)
   }
   // A single command has one direction. For mixed selections the first
@@ -186,7 +199,7 @@ export function formatInline(view: EditorView, command: FormatCommand) {
         // Only replace the delimiters that actually touch the word.
         // Markup outside the word remains editable, even when unfinished.
         const erase = (a: number, b: number) => {
-          if (a > right || b < left) return
+          if (a === b || a > right || b < left) return
           const end = a + n.width
           add(a, end)
           boundary = Math.min(boundary, a)
@@ -220,7 +233,7 @@ export function formatInline(view: EditorView, command: FormatCommand) {
           continue
         }
         remove(n)
-        left = Math.min(left, n.from)
+        left = Math.min(left, n.from === n.start && left >= n.end ? n.end : n.from)
         right = Math.max(right, n.to)
       }
       add(left, left, mark + colorPrefix(command))

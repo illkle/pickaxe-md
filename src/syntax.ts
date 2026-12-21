@@ -51,15 +51,15 @@ const syntax: MarkdownConfig = {
     "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun",
     { name: "BlockComment", block: true }],
   parseInline: [{
-    // Code spans end at the line break even if another line has a matching
-    // run. Protect the rest of the line while typing an unfinished span.
+    // Single and double backticks stop at a line break. Longer inline
+    // runs remain literal across the continuation lines of a paragraph.
     name: "OpenCode", before: "InlineCode",
     parse(cx, ch, pos) {
       if (ch !== 96 || cx.hasOpenLink) return -1
       let end = pos + 1
       while (cx.char(end) === ch) end++
       const newline = cx.text.indexOf("\n", end - cx.offset)
-      const to = newline < 0 ? cx.end : cx.offset + newline
+      const to = newline < 0 || end - pos >= 3 ? cx.end : cx.offset + newline
       for (let cursor = end; cursor < to;) {
         if (cx.char(cursor) !== ch) { cursor++; continue }
         const start = cursor++
@@ -110,6 +110,33 @@ const syntax: MarkdownConfig = {
     },
   }],
   parseBlock: [{
+    // A long backtick span can continue after a blank line. Only join
+    // plain prose, leaving headings, lists and other blocks to Lezer.
+    name: "LongInlineCode",
+    parse(cx, line) {
+      if (cx.parentType().name !== "Document" || !line.text.includes("```", line.pos + 1)) return false
+      const start = cx.lineStart + line.pos, first = line.text.slice(line.pos)
+      if (first.startsWith("`") || first.startsWith("|") || definition.test(first)) return false
+      const last = cx.parser.parseInline(first, start).at(-1)
+      if (!last || cx.parser.nodeSet.types[last.type].name !== "OpenCode") return false
+      const width = /^`+/.exec(first.slice(last.from - start))![0].length
+      if (width < 3) return false
+      const lines = [first]
+      while (cx.nextLine()) {
+        const text = line.text
+        if (/^[ \t]*(?:`{3,}|~{3,}|#{1,6}(?:\s|$)|[-+*]\s|\d+[.)]\s|>|<|\||\[[^\]]+\]:|[-*_]{3,}\s*$)/.test(text)) break
+        lines.push(text)
+        if (text.includes("`") && [...text.matchAll(/`+/g)].some(run => run[0].length === width)) {
+          cx.nextLine()
+          break
+        }
+      }
+      while (lines.at(-1) === "") lines.pop()
+      const content = lines.join("\n")
+      cx.addElement(cx.elt("Paragraph", start, start + content.length, cx.parser.parseInline(content, start)))
+      return true
+    },
+  }, {
     // A paragraph may be followed directly by an explicitly numbered
     // item, including one whose first number isn't 1.
     name: "NumberedLine",
