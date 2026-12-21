@@ -16,6 +16,7 @@ import { inlineEditor } from "./inline-editor.js"
 import { links, type LinkOptions } from "./links.js"
 import { lists, listKeys, listMovement } from "./lists.js"
 import { syntaxMovement } from "./syntax-motion.js"
+import { indentedCode } from "./indented-code.js"
 import { coreSyntax } from "./syntax.js"
 import { sourceText } from "./source.js"
 import { tasks } from "./tasks.js"
@@ -49,7 +50,7 @@ export interface CoreOptions extends EditorOptions, LinkOptions {
 export function core(options: CoreOptions = {}): Extension {
   const extra = options.features ?? []
   const syntax = extra.map(feature => feature.syntax ?? [])
-  const parser = markdown({ extensions: [coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: false, pasteURLAsLink: false })
+  const parser: ReturnType<typeof markdown> = markdown({ extensions: [indentedCode(() => parser.language.parser), coreSyntax, ...syntax], codeLanguages: options.codeLanguages, addKeymap: false, pasteURLAsLink: false })
   const externalLinks = links(options)
   const movement = options.shortcuts === false ? [] : keymap.of([...listMovement, ...syntaxMovement])
   let nested: Extension | undefined

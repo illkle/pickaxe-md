@@ -1,6 +1,7 @@
+import { definitionText } from "./definition.js"
 import { reading } from "./reading-syntax.js"
 import { addressEnd } from "./inline-tokens.js"
-import { InlineContext, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { parser, InlineContext, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 import { singleLineHeadings } from "./setext.js"
 import { formattingRuns } from "./inline-runs.js"
 import { flowTags, htmlTag, textTags } from "./html-tags.js"
@@ -282,6 +283,30 @@ const syntax: MarkdownConfig = {
     // its destination is being typed. Complete links use Lezer's parser.
     name: "OpenReference", after: "LinkReference",
     endLeaf(cx, line) { return line.pos === 0 && definition.test(line.text) && !cx.parentType(0).prop(reading) },
+    parse(cx, line) {
+      if (line.pos || cx.parentType(0).prop(reading)) return false
+      const match = definition.exec(line.text)
+      if (!match) return false
+      const start = cx.lineStart, end = start + match[0].length
+      const children = [cx.elt("LinkLabel", start, end - 1), cx.elt("LinkMark", end - 1, end)]
+      // Keep Lezer's destination and title for link resolution. The
+      // editor also accepts formatted text in place of a destination.
+      const first = line.text
+      const body = definitionText(cx, line, end)
+      const reference = parser.parse(first).topNode.getChild("LinkReference")
+      const url = reference?.getChild("URL")
+      const value = url && first.slice(url.from, url.to)
+      let skip = 0
+      if (url && value && (addressEnd(value, 0, true) >= 0 || !/^[*_=~`%[!^]/.test(value))) {
+        children.push(cx.elt("URL", start + url.from, start + url.to))
+        const title = reference?.getChild("LinkTitle")
+        if (title) children.push(cx.elt("LinkTitle", start + title.from, start + title.to))
+        skip = first.length - match[0].length
+      }
+      if (skip < body.length) children.push(...cx.parser.parseInline(body.slice(skip), end + skip))
+      cx.addElement(cx.elt("LinkReference", start, end + body.length, children))
+      return true
+    },
     leaf(_cx, block) {
       const match = definition.exec(block.content)
       if (!match) return null

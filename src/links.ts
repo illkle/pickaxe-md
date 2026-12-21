@@ -1,6 +1,7 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { owner } from "./inline-editor.js"
 import { syntaxTree } from "@codemirror/language"
+import { lastDefinitionLine } from "./definition.js"
 import { definitionTarget, reference } from "./link-reference.js"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode, previewRanges, type PreviewFeature } from "./index.js"
@@ -102,8 +103,10 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         const line = state.doc.lineAt(from)
         const active = source || previewRanges(state).some(r => r.from <= end && r.to >= from)
         if (from === line.from && state.sliceDoc(from, from + 2) !== "[^") {
-          ranges.push(Decoration.line({ class: "cm-lp-link-definition" }).range(line.from),
-            Decoration.mark({ class: "cm-lp-link-id" }).range(from, end))
+          const style = Decoration.line({ class: "cm-lp-link-definition" })
+          for (let i = line.number, last = lastDefinitionLine(state.doc, ref.to); i <= last; i++)
+            ranges.push(style.range(state.doc.line(i).from))
+          ranges.push(Decoration.mark({ class: "cm-lp-link-id" }).range(from, end))
         } else {
           ranges.push(Decoration.mark({ class: "cm-lp-link-label" }).range(from, end))
         }

@@ -1,6 +1,7 @@
 import { previewMode } from "./index.js"
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language"
 import type { MarkdownParser } from "@lezer/markdown"
+import { definitionText, lastDefinitionLine } from "./definition.js"
 import { reading } from "./reading-syntax.js"
 import { inlineNoteEnd } from "./inline-note.js"
 import { Text } from "@codemirror/state"
@@ -36,6 +37,12 @@ export const footnotes: CoreFeature = {
         const label = match[1]
         const styles = /[*_`~\\=]/.test(label) ? cx.parser.parseInline(label, start + 2) : []
         const children = [cx.elt("NoteLabel", start, start + label.length + 4, styles)]
+        if (!cx.parentType(0).prop(reading)) {
+          const content = definitionText(cx, line, body)
+          children.push(...cx.parser.parseInline(content, body))
+          cx.addElement(cx.elt("NoteDefinition", start, body + content.length, children))
+          return true
+        }
         let end = cx.lineStart + line.text.length
         children.push(...cx.parser.parseInline(line.text.slice(body - cx.lineStart), body))
         while (cx.nextLine() && /^(?: {4}|\t)/.test(line.text)) {
@@ -111,10 +118,6 @@ export const footnotes: CoreFeature = {
       ".cm-lp-definition .cm-lp-note": { verticalAlign: "baseline" },
       ".cm-lp-definition .cm-lp-note:hover": { textDecoration: "underline" },
       ".cm-line.cm-lp-definition": { fontSize: ".875em" },
-      ".cm-lp-note-indent": { display: "inline-block", minWidth: "2.25em", textIndent: "0" },
-      ".cm-lp-definition.cm-lp-continuation": { position: "relative" },
-      ".cm-lp-continuation::before": { content: "''", position: "absolute", insetBlock: "0",
-        insetInlineStart: "calc(6px + .94em)", width: "1px", background: "#8884", pointerEvents: "none" },
     }),
     EditorView.domEventHandlers({
       mousedown(event, view) {
@@ -139,15 +142,9 @@ export const footnotes: CoreFeature = {
   ],
   decorate(n, state, ranges) {
     if (n.name === "NoteDefinition") {
-      const first = state.doc.lineAt(n.from).number, last = state.doc.lineAt(n.to).number
+      const first = state.doc.lineAt(n.from).number, last = lastDefinitionLine(state.doc, n.to)
       for (let i = first; i <= last; i++) {
-        const line = state.doc.line(i)
-        const cls = i === first ? "cm-lp-definition" : "cm-lp-definition cm-lp-continuation"
-        ranges.push(Decoration.line({ class: cls }).range(line.from))
-        if (i !== first) {
-          const indent = line.text.startsWith("\t") ? 1 : 4
-          ranges.push(Decoration.mark({ class: "cm-lp-note-indent" }).range(line.from, line.from + indent))
-        }
+        ranges.push(Decoration.line({ class: "cm-lp-definition" }).range(state.doc.line(i).from))
       }
       return
     }

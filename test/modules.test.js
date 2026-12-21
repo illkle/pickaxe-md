@@ -19,7 +19,7 @@ for (const feature of [null, ...modules, "core"]) {
       format: "esm", bundle: true, write: false, metafile: true, external,
     })
     const expected = ["dist/index.js", "<stdin>"]
-    if (feature === "core") expected.push("dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
+    if (feature === "core") expected.push("dist/indented-code.js", "dist/syntax-motion.js", "dist/paragraph.js", "dist/appearance.js", "dist/source.js", "dist/paste.js", "dist/inline-editor.js", ...modules.map(m => `dist/${m}.js`))
     if (feature === "links" || feature === "blocks") expected.push("dist/inline-editor.js")
     if (feature === "core" || feature === "tasks") expected.push("dist/checkbox.js")
     if (feature === "core" || feature === "syntax") expected.push("dist/setext.js", "dist/reading-syntax.js")
@@ -27,7 +27,7 @@ for (const feature of [null, ...modules, "core"]) {
     if (["blocks","core","editor","headings"].includes(feature)) expected.push("dist/quote-context.js")
     if (["blocks","core"].includes(feature)) expected.push("dist/preview-blocks.js", "dist/static-block.js")
     if (feature === "core" || feature === "headings") expected.push("dist/heading-styles.js")
-    if (["syntax", "links", "core"].includes(feature)) expected.push("dist/inline-tokens.js")
+    if (["syntax", "links", "core"].includes(feature)) expected.push("dist/inline-tokens.js", "dist/definition.js")
     if (feature === "core" || feature === "links") expected.push("dist/link-reference.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/direction.js")
     if (["lists","editor","core"].includes(feature)) expected.push("dist/indent.js")
@@ -60,6 +60,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       allowed.add("dist/quote-context.js")
     }
     if (["footnotes", "tables", "clipboard", "callouts"].includes(name)) allowed.add("dist/reading-syntax.js")
+    if (["footnotes", "clipboard", "callouts", "tables"].includes(name)) allowed.add("dist/definition.js")
     if (name === "images") allowed.add("dist/image-viewer.js")
     if (name === "callouts") {
       for (const helper of ["callout-menu", "callout-body", "callout-parser", "callout-text", "checkbox", "icon"]) allowed.add("dist/" + helper + ".js")

@@ -14,7 +14,7 @@ import { codeTokenEdges, type CodeTokenizer } from "./markers.js"
 // The syntax shortcut walks formatted runs, including punctuation, and
 // skips plain prose. Lezer also emits structural nodes for every paragraph.
 // Project the styled spans onto ordered token edges once per syntax tree.
-type Token = { from: number, to: number, skip: boolean }
+type Token = { from: number, to: number, skip: boolean, through?: number }
 type ListStart = { number: number, width: number, to: number }
 const tokens = new WeakMap<Tree, { parts: Token[], containers: Set<number>, code: readonly CodeTokenizer[] }>()
 const span = /^(?:Emphasis|FormattingRun|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId)$/
@@ -91,7 +91,9 @@ function stops(state: EditorState) {
   // quote styling after its separator. Plain definitions have no run.
   function definitionBody(end: number) {
     const row = state.doc.lineAt(end)
-    if (containers.has(row.from) && quoteDepth(state.doc, tree, row)) edge(end + /^[ \t]*/.exec(row.text.slice(end - row.from))![0].length)
+    if (!containers.has(row.from) || !quoteDepth(state.doc, tree, row)) return
+    const next = end + /^[ \t]*/.exec(row.text.slice(end - row.from))![0].length
+    if (next > end) { edge(end, -1); edge(next, 1) }
   }
   tree.iterate({ enter(n) {
     const { name, from, to } = n
@@ -238,13 +240,18 @@ function stops(state: EditorState) {
       edge(from + 2)
       edge(end - (name === "NoteLabel" ? 2 : 1))
       if (name === "NoteLabel") definitionBody(end)
-    } else if (name === "NoteDefinition") {
+    } else if (name === "NoteDefinition" || name === "LinkReference" && state.doc.lineAt(from).from === from) {
       // Only the label and indentation have a style. Plain prose at the
       // end of the definition is reached from within the same line.
       for (let i = state.doc.lineAt(from).number + 1, last = state.doc.lineAt(to).number; i <= last; i++) {
         const row = state.doc.line(i)
+        containers.add(row.from)
         add(row.from, row.from + (row.text.match(/^\s+/)?.[0].length ?? 0))
       }
+    } else if (name === "Comment" || name === "CommentBlock") {
+      const raw = text(from, to), end = raw.indexOf("-->")
+      lines(from, end < 0 || raw.startsWith("<!--", end + 3) ? to : from + end + 3, true)
+      return false
     } else if (name === "InlineComment" || name === "BlockComment") {
       lines(from, to)
       edge(from + 2)
@@ -280,6 +287,17 @@ function stops(state: EditorState) {
     }
     depth += delta.get(pos)!
   }
+  // A short indentation token normally joins the next style. With
+  // only prose after it, stop at the far edge of this line instead.
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    if (!part.skip || !containers.has(part.from)) continue
+    const end = state.doc.lineAt(part.from).to
+    if ((parts[i + 1]?.from ?? Infinity) > end) {
+      part.skip = false
+      part.through = end
+    }
+  }
   const result = { parts, containers, code }
   tokens.set(tree, result)
   return result
@@ -302,6 +320,7 @@ function jump(right: boolean, extend: boolean): Command {
       if (forward) while (parts[low]?.skip && parts[low].from >= r.head) low++
       else while (parts[low - 1]?.skip && parts[low - 1].to <= r.head) low--
       let head = forward ? parts[low]?.to ?? state.doc.length : parts[low - 1]?.from ?? 0
+      if (forward && parts[low]?.through && parts[low].from >= r.head) head = parts[low].through!
       const line = state.doc.lineAt(r.head)
       // Within a sparse block, reach its edge before jumping out.
       if (forward && r.head < line.to && head > line.to || !forward && r.head > line.from && head < line.from) {

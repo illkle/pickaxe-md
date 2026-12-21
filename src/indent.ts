@@ -98,7 +98,7 @@ export function continuationIndent(line: Line, tree: Tree, ranges: Range<Decorat
       if (n.parent?.name !== "Blockquote") return
       quotedCode = true
     }
-    if (n.name === "CodeBlock" || n.name === "HTMLBlock" || n.name === "NoteDefinition") return
+    if (n.name === "CodeBlock" || n.name === "HTMLBlock") return
     if (n.name === "Blockquote" && quoteStart(doc, n)) {
       quote = true
       if (n.from < line.from) item = false
