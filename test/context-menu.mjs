@@ -75,6 +75,37 @@ test("Document context menu in Chrome", async t => {
     await page.mouse.click(left + 1, (top + bottom) / 2, { button: "right" })
   }
 
+  await t.test("keyboard menus report the styles to the left of the caret and across reversed selections", async () => {
+    const checked = async command => {
+      await key.press("Shift+F10")
+      for (const id of command.split("/")) await item(id).hover()
+      const marked = await menu.locator('[aria-checked="true"]').evaluateAll(list => list.map(el=>el.dataset.action))
+      for (let depth = 0; depth < 3 && await menu.count(); depth++) await key.press("Escape")
+      assert.equal(await menu.count(), 0)
+      return marked
+    }
+    await mount("## ***both*** and more")
+    await select([7])
+    assert.deepEqual(await checked("format"), ["bold","italic"])
+    assert.deepEqual(await checked("paragraph"), ["heading2"])
+    await select([6])
+    assert.deepEqual(await checked("format"), [])
+    await select([13,3])
+    assert.deepEqual(await checked("format"), ["bold","italic"])
+    await select([22,3])
+    assert.deepEqual(await checked("format"), [])
+    await mount("==🟨Yellow==\n==🟢green==")
+    await select([5])
+    assert.deepEqual(await checked("format/highlight"), ["highlightYellow"])
+    await select([0,24])
+    assert.deepEqual(await checked("format/highlight"), ["highlightGreen"])
+    await mount("## Second\n### Third")
+    await select([0,13])
+    assert.deepEqual(await checked("paragraph"), [])
+    await mount("ordinary")
+    assert.deepEqual(await checked("paragraph"), ["body"])
+  })
+
   await t.test("image commands copy pixels, preserve nearby selections, reset only the size and undo", async () => {
     const raw = '![Alt|200x100](path.png "title")'
     const doc = "Start " + raw + " end"

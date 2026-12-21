@@ -1,9 +1,10 @@
+import { selectionStyles } from "./menu-format.js"
 import type { EditorSelection, Extension } from "@codemirror/state"
 import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from "@codemirror/view"
 import { blockMenu, imageLabels, isImageCommand, runImageCommand, type BlockMenuTarget } from "./block-menu.js"
 import { closePopup, menuTheme, popup, type MenuItem } from "./menu.js"
 import { insertCodeBlock, insertHorizontalRule, paragraph, paragraphLabels, type ParagraphCommand } from "./paragraph.js"
-import { isTextCommand, runTextCommand, textLabels, textMenu, withIcons } from "./text-menu.js"
+import { isTextCommand, runTextCommand, textLabels, textMenu, menuItems } from "./text-menu.js"
 import { isTargetCommand, runTarget, targetLabels, targetMenu, textTarget, type TextMenuTarget } from "./menu-target.js"
 
 export { insertCodeBlock, insertHorizontalRule, paragraph, type ParagraphCommand }
@@ -96,7 +97,9 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
           return runEditorCommand(view, command, options.insert)
         },
       }
-      const base = (block?.items ?? targetMenu(defaults(ctx, options.insert), view, text, ctx.run)).map(withIcons)
+      const base = block ? menuItems(block.items) : menuItems(
+        targetMenu(defaults(ctx, options.insert), view, text, ctx.run),
+        selectionStyles(view.state))
       const items = options.menuItems?.(base, ctx) ?? base
       closePopup(view)
       event.preventDefault()

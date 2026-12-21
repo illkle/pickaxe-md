@@ -50,7 +50,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (name === "folding") allowed.add("dist/indent.js")
     if (name === "html") allowed.add("dist/paste.js")
     if (name === "context-menu" || name === "tables") {
-      for (const helper of ["paste", "format", "format-ranges", "colors", "menu", "menu-icons", "text-menu", "menu-target", "link-reference", "inline-editor", "markers"])
+      for (const helper of ["paste", "format", "format-ranges", "colors", "menu", "menu-icons", "menu-format", "text-menu", "menu-target", "link-reference", "inline-editor", "markers"])
         allowed.add("dist/" + helper + ".js")
     }
     if (name === "context-menu") {

@@ -1,6 +1,6 @@
 import { imageLabels, type ImageCommand, type ImageMenuTarget } from "./block-menu.js"
 import type { SelectionRange } from "@codemirror/state"
-import { formatMenu, textLabels, textMenu, withIcons, type TextCommand } from "./text-menu.js"
+import { formatMenu, textLabels, textMenu, menuItems, type TextCommand } from "./text-menu.js"
 import type { EditorView } from "@codemirror/view"
 import { closePopup, popup, type MenuItem } from "./menu.js"
 import { targetLabels, targetMenu, type TargetCommand, type TextMenuTarget } from "./menu-target.js"
@@ -88,10 +88,11 @@ function defaults(ctx: TableContext): TableMenuItem[] {
   ]
 }
 
-export function showMenu(event: MouseEvent, ctx: TableContext, options: TableOptions, keyboard = false, rendered?: MenuItem[]) {
+export function showMenu(event: MouseEvent, ctx: TableContext, options: TableOptions,
+  keyboard = false, rendered?: MenuItem[], checked?: ReadonlySet<string>) {
   const { view, cell } = ctx
   if (event.defaultPrevented || options.contextMenu === false) return
-  const base = (rendered ?? defaults(ctx)).map(withIcons)
+  const base = menuItems(rendered ?? defaults(ctx), checked)
   const items = options.menuItems?.(base, ctx) ?? base
   closePopup(view)
   event.preventDefault()

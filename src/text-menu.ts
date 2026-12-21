@@ -13,8 +13,17 @@ export type TextCommand = keyof typeof textLabels
 
 export function isTextCommand(id: string): id is TextCommand { return Object.hasOwn(textLabels, id) }
 
-export function withIcons(item: MenuItem): MenuItem {
-  return { ...item, icon: item.icon ?? menuIcon(item.id), children: item.children?.map(withIcons) }
+// Supply the same checked state to both the built-in popup and a host
+// menu. Formatting toggles can coexist. Colors and headings are exclusive.
+export function menuItems(items: readonly MenuItem[], checked?: ReadonlySet<string>): MenuItem[] {
+  return items.map(item => {
+    const { id } = item
+    const toggle = /^(bold|italic|code|strikethrough|comment)$/.test(id)
+    const choice = /^(body|heading[1-6]|highlight[A-Z])/.test(id)
+    const mark = checked && (toggle || choice) ? checked.has(id) : item.checked
+    return { ...item, checked: mark, checkType: toggle ? "checkbox" : item.checkType,
+      icon: item.icon ?? menuIcon(id), children: item.children && menuItems(item.children, checked) }
+  })
 }
 
 type Item = (id: TextCommand, separator?: boolean) => MenuItem

@@ -1,11 +1,12 @@
 import { isolateHistory, redo, undo } from "@codemirror/commands"
 import { EditorSelection, Text, Transaction, type SelectionRange } from "@codemirror/state"
+import { selectionStyles } from "./menu-format.js"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { blockMenu, isImageCommand, runImageCommand } from "./block-menu.js"
 import { activateLink } from "./markers.js"
 import { isFormat } from "./format.js"
-import { measurePoint, cellFormatter, cellTarget, paint, place, startEditing, type Placement } from "./table-cell.js"
+import { measurePoint, cellFormatter, cellStyles, cellTarget, paint, place, startEditing, type Placement } from "./table-cell.js"
 import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
@@ -422,7 +423,10 @@ export class TableGrid {
         }, !!area)
       },
     }
-    this.closeMenu = showMenu(event, context, this.options, keyboard, block?.items) ?? undefined
+    const checked = area ? cellStyles(cellText(this.text({ row: area.top, col: area.left })))
+      : editor && !block ? selectionStyles(editor.state)
+      : undefined
+    this.closeMenu = showMenu(event, context, this.options, keyboard, block?.items, checked) ?? undefined
   }
 
   private leave(before: boolean) {

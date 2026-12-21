@@ -380,6 +380,24 @@ test("Table interactions in Chrome", async t => {
     await checkUndo()
   })
 
+  await t.test("the format menu follows the top-left cell of a reversed rectangle and the active word", async () => {
+    await mount()
+    await drag(cell(2,1),cell(1,0))
+    assert.equal(await count(),4)
+    await cell(2,1).click(right)
+    await action("format").hover()
+    assert.equal(await action("bold").getAttribute("role"), "menuitemcheckbox")
+    assert.equal(await action("bold").getAttribute("aria-checked"), "true")
+    assert.equal(await action("italic").getAttribute("aria-checked"), "false")
+    await press("Escape")
+    await mount()
+    await cell(1,0).locator("b").click()
+    await press("Home ArrowRight ArrowRight ArrowRight Shift+F10")
+    await action("format").hover()
+    assert.equal(await action("bold").getAttribute("aria-checked"), "true")
+    assert.equal(await read(),original)
+  })
+
   await t.test("format a rectangle, choose a color and clear formatting without changing targets", async () => {
     await mount()
     await drag(cell(1,0), cell(2,2))

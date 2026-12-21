@@ -1,7 +1,7 @@
 import { parser } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
-import { EditorSelection, Prec } from "@codemirror/state"
+import { EditorSelection, Prec, Text } from "@codemirror/state"
 import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, selectDocEnd, selectDocStart,
   selectPageDown, selectPageUp } from "@codemirror/commands"
 import { inlineEditor, inlineHTML, parentEditor, type InlineHTML } from "./inline-editor.js"
@@ -11,6 +11,7 @@ import { externalDestination, measuringInline } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
 import { highlightColor } from "./colors.js"
 import { stripFormatting, surround, type FormatCommand } from "./format.js"
+import { menuStyles } from "./menu-format.js"
 import { nodeTarget } from "./menu-target.js"
 
 const inlineParser = parser.configure([coreSyntax, {
@@ -39,6 +40,13 @@ const inlineParser = parser.configure([coreSyntax, {
 }])
 const tags: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", InlineCode: "code",
   Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", Highlight: "mark", Hashtag: "span", Autolink: "u" }
+
+// A rectangular selection shows the formatting of its top-left cell,
+// regardless of the drag direction or where it was right-clicked.
+export function cellStyles(value: string) {
+  const text = "x " + value
+  return menuStyles(inlineParser.parse(text), Text.of(text.split("\n")), EditorSelection.range(2, text.length))
+}
 
 // The first non-empty cell determines whether to add or remove a style.
 // Apply the same decision to the rest of the selected rectangle.

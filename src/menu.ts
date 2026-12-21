@@ -8,6 +8,8 @@ export interface MenuItem {
   readonly disabled?: boolean
   readonly separatorBefore?: boolean
   readonly checked?: boolean
+  /** Independent toggles use a checkbox. Exclusive choices default to radio. */
+  readonly checkType?: "radio" | "checkbox"
   readonly swatch?: string
   readonly children?: readonly MenuItem[]
   readonly run?: () => void
@@ -89,7 +91,7 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
       const button = doc.createElement("button")
       button.type = "button"
       button.tabIndex = -1
-      button.setAttribute("role", item.checked == null ? "menuitem" : "menuitemradio")
+      button.setAttribute("role", item.checked == null ? "menuitem" : "menuitem" + (item.checkType ?? "radio"))
       if (item.checked != null) button.setAttribute("aria-checked", String(item.checked))
       if (item.swatch) {
         button.classList.add("cm-lp-color-choice")

@@ -1,0 +1,120 @@
+import { syntaxTree } from "@codemirror/language"
+import type { EditorState, SelectionRange, Text } from "@codemirror/state"
+import type { DecorationSet } from "@codemirror/view"
+import { literalRanges } from "./index.js"
+import type { Tree } from "@lezer/common"
+import { highlightColor } from "./colors.js"
+
+const styles: Record<string, string> = {
+  StrongEmphasis: "bold", OpenStrong: "bold", Emphasis: "italic", OpenItalic: "italic",
+  Strikethrough: "strikethrough", OpenStrike: "strikethrough", InlineCode: "code", OpenCode: "code",
+  InlineComment: "comment", BlockComment: "comment", OpenBoth: "bold", Highlight: "highlight", OpenHighlight: "highlight",
+}
+
+export function selectionStyles(state: EditorState) {
+  return menuStyles(syntaxTree(state), state.doc, state.selection.main, state.facet(literalRanges))
+}
+
+// Commands use the styles shared by all selected text. A caret reports
+// the token immediately to its left. Delimiters themselves have no style.
+export function menuStyles(tree: Tree, doc: Text, range: SelectionRange, literals: readonly DecorationSet[] = []) {
+  const first = doc.lineAt(range.from), last = doc.lineAt(range.to)
+  const headings = new Map<number, number>()
+  let color = "Default"
+  const edges: { at: number, style: string, delta: number }[] = []
+  function span(from: number, to: number, style: string) {
+    if (from >= to) return
+    edges.push({ at: from, style, delta: 1 }, { at: to, style, delta: -1 })
+  }
+  for (const set of literals)
+    set.between(first.from, last.to, (from, to) => span(from, to, "literal"))
+  tree.iterate({ from: first.from, to: last.to, enter({ name, from, to, node }) {
+    if (name === "FencedCode") return false
+    if (name === "CodeBlock") {
+      span(doc.lineAt(from).from, to, "code")
+      return false
+    }
+    if (name === "LinkMark" || name === "Hashtag") span(from, name === "LinkMark" ? to : from + 1, "marker")
+    const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name)
+    if (heading) {
+      const row = doc.lineAt(from)
+      const prefix = row.text.slice(0, from - row.from)
+      const marker = node.getChild("HeaderMark")
+      if (!/[>%]/.test(prefix) && (heading[1] === "Setext" ||
+          marker && doc.sliceString(marker.to, marker.to + 1) !== "\t")) {
+        const level = Number(heading[2])
+        headings.set(row.number, level)
+        if (heading[1] === "Setext") headings.set(doc.lineAt(to).number, level)
+        else if (/\s#+\s*$/.test(row.text)) return false
+      }
+    }
+    const style = styles[name]
+    if (!style) return
+    // An alternative spelling nested in the same emphasis style stays
+    // literal, so its punctuation still has the surrounding style.
+    if (style === "bold" || style === "italic") {
+      for (let parent = node.parent; parent; parent = parent.parent) {
+        if (styles[parent.name] === style || parent.name === "OpenBoth") return
+      }
+    }
+    const comment = style === "comment"
+    let start = comment ? from + 2 : node.firstChild!.to
+    const end = comment ? to - (to >= from + 4 && doc.sliceString(to - 2, to) === "%%" ? 2 : 0)
+      : name.startsWith("Open") ? to : node.lastChild!.from
+    if (style === "highlight") {
+      const prefix = highlightColor(doc.sliceString(start, start + 2))
+      start += prefix.symbol.length
+      if (range.head >= from && range.head <= to) color = prefix.label
+    }
+    span(from, start, "marker")
+    span(start, end, style)
+    span(end, to, "marker")
+    if (name === "OpenBoth") span(start, end, "italic")
+  } })
+  edges.sort((a,b) => a.at - b.at)
+  const active = new Map<string, number>()
+  let uniform: Set<string> | undefined, heading: number | undefined, next = 0
+  for (let i = first.number; i <= last.number; i++) {
+    const row = doc.line(i)
+    if (first.number !== last.number && !row.text.trim()) continue
+    const level = headings.get(i) ?? 0
+    heading = heading == null || heading === level ? level : -1
+    if (uniform?.size === 0) continue
+    const prefix = /^[ \t]*(?:(?:>[ \t]?)+(?:\[![^\]]+\][-+]?\s*)?)?(?:(?:[-+*]|\d+[.)])[ \t]+)?(?:#{1,6} +)?/.exec(row.text)![0]
+    // A heading after a quote marker is literal text in this editor.
+    const start = row.from + (level ? prefix : prefix.replace(/#{1,6} +$/, "")).length
+    const from = Math.max(start, range.from)
+    const indentation = range.empty && range.from === row.from && /^[ \t]/.test(row.text)
+    // At a bare line boundary the adjacent token can be plain text,
+    // a delimiter or the continuation of an already formatted span.
+    const lineStart = !range.empty && range.to === row.from && start === row.from
+    const to = indentation || lineStart ? row.from + 1
+      : Math.min(row.from + row.text.trimEnd().length, range.to)
+    // A hit on the first closing mark still touches the preceding word.
+    if (range.from > to && range.from === row.to && row.text.trimEnd().length < row.length)
+      uniform = new Set()
+    const left = from > start && (level || prefix.length)
+    const previous = range.empty && from === row.from && !row.text.startsWith("%%")
+    let at = Math.max(previous ? row.from - 1 : row.from, from - 1)
+    if (indentation || lineStart) at = row.from
+    while (at < to) {
+      while (next < edges.length && edges[next].at <= at) {
+        const { style, delta } = edges[next++]
+        const count = (active.get(style) ?? 0) + delta
+        if (count) active.set(style, count)
+        else active.delete(style)
+      }
+      const until = Math.min(to, edges[next]?.at ?? to)
+      if (active.has("literal")) uniform = new Set()
+      else if (!active.has("marker") && (until > from || active.size || range.empty || range.from === row.to || left)) {
+        if (!uniform) uniform = new Set(active.keys())
+        else for (const style of uniform) if (!active.has(style)) uniform.delete(style)
+      }
+      at = until
+    }
+  }
+  const checked = uniform ?? new Set<string>()
+  if (checked.has("highlight")) checked.add("highlight" + color)
+  if (heading !== -1) checked.add(heading ? "heading" + heading : "body")
+  return checked
+}
