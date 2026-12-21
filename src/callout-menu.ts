@@ -90,7 +90,7 @@ export function calloutMenu(kinds: Record<string, [string, string]>) {
     const doc = view.state.doc
     const from = Number(box.dataset.from), to = Number(box.dataset.to)
     const line = doc.lineAt(from)
-    const match = /^> ?\[!([^\]|\n]*)/.exec(line.text.slice(from - line.from))
+    const match = /^[ \t]*> ?\[!([^\]|\n]*)/.exec(line.text.slice(from - line.from))
     if (!match) return
     const type = match[1], start = from + match[0].length - type.length
     const valid = () => view.dom.isConnected && view.state.doc === doc && !view.state.readOnly && !view.composing

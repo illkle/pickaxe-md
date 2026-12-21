@@ -161,7 +161,7 @@ const htmlTheme = EditorView.baseTheme({
   ".cm-lp-html-tag": { color: "light-dark(#e93147,#fb464c)" },
   ".cm-lp-html-attribute": { color: "light-dark(#e0ac00,#e0de71)" },
   ".cm-lp-html-value": { color: "light-dark(#08b94e,#44cf6e)" },
-  ".cm-lp-html": { whiteSpace: "normal" },
+  ".cm-lp-html": { display: "flow-root", whiteSpace: "normal" },
   ".cm-lp-callout-block .cm-lp-html > :first-child": { marginBlockStart: "0" },
   ".cm-lp-callout-block .cm-lp-html > :last-child": { marginBlockEnd: "0" },
   ":is(.cm-lp-html,.cm-lp-html-inline) :is(b,strong)": { fontWeight: "600" },

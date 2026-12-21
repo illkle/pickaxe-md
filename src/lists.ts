@@ -167,7 +167,49 @@ function blockEdge(down: boolean, extend: boolean): Command {
   }
 }
 
+// A rule or callout can be made from several editable CM lines. Deleting
+// the line above should land on the next text row, as it would if the
+// whole preview were a block widget. Keep the usual command everywhere else.
+function deleteBeforePreview(view: EditorView) {
+  const { state } = view, { selection, doc } = state
+  if (state.readOnly || view.composing || previewMode(state) !== "live") return false
+  let skipped = false
+  const ends = selection.ranges.map(range => {
+    let line = doc.lineAt(range.head)
+    while (line.number < doc.lines) {
+      const next = doc.line(line.number + 1)
+      if (!state.facet(renderedLine).some(test => test(state, next))) break
+      skipped = true
+      line = next
+    }
+    return line.to
+  })
+  if (!skipped) return false
+
+  const spans: { from: number, to: number }[] = []
+  const cursors = selection.ranges.map((range, i) => {
+    const from = doc.lineAt(range.from).from
+    const to = doc.lineAt(Math.max(range.from, range.to - 1)).to
+    const last = spans[spans.length - 1]
+    if (last && last.to + 1 >= from) last.to = to
+    else spans.push({ from, to })
+
+    const end = ends[i]
+    if (end === doc.length) return EditorSelection.cursor(end)
+    const coords = view.coordsAtPos(range.head, range.assoc || 1)
+    const top = view.documentTop + view.lineBlockAt(end + 1).top
+    return view.moveVertically(range, true, coords && top > coords.bottom - 1
+      ? top - coords.bottom + view.defaultLineHeight / 2 : undefined)
+  })
+  const changes = state.changes(spans.map(({ from, to }) => from
+    ? { from: from - 1, to } : { from, to: Math.min(doc.length, to + 1) }))
+  view.dispatch({ changes, selection: EditorSelection.create(cursors, selection.mainIndex).map(changes),
+    userEvent: "delete.line", scrollIntoView: true })
+  return true
+}
+
 export const listMovement: readonly KeyBinding[] = [
+  { key: "Mod-d", run: deleteBeforePreview },
   { mac: "Alt-ArrowUp", run: blockEdge(false, false), shift: blockEdge(false, true) },
   { mac: "Alt-ArrowDown", run: blockEdge(true, false), shift: blockEdge(true, true) },
   { key: "ArrowUp", run: vertical(false, false), shift: vertical(false, true) },

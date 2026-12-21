@@ -78,6 +78,9 @@ const follow = EditorView.updateListener.of(update => {
   if (main.from < row.from || !row.text.includes("|")) return
   const grid = visibleGrids(view).find(g => main.from >= g.from && main.to <= g.to)
   if (!grid) return
+  // Removing the preceding paragraph can turn plain pipe-delimited
+  // lines into a grid. Keep the deletion's original Markdown position.
+  if (update.transactions.some(tr => tr.isUserEvent("delete.line"))) return
   // Finishing a separator must not redirect the next typed character to
   // the first header. The parent still owns the line ending and Enter.
   if (update.docChanged && update.transactions.some(tr => tr.isUserEvent("input")) &&

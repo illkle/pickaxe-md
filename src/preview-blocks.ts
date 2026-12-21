@@ -49,7 +49,7 @@ function crossed(edges: readonly number[], before: EditorSelection, after: Edito
 interface Watch {
   /** Keep literal markers in Source, without any replacements. */
   source?: boolean
-  selection?: "document" | false
+  selection?: "document" | "lineStart" | false
   changed?: (tr: Transaction) => boolean
 }
 
@@ -65,7 +65,8 @@ export function previewBlocks(type: string | readonly string[], render: Render, 
     const ranges: Range<Decoration>[] = []
     if (watch.source || previewMode(state) === "live") {
       for (const name of types) for (const node of previewNodes(state, name)) {
-        if (!previous && watch.selection !== false) edges.push(node.from, node.to)
+        if (!previous && watch.selection !== false)
+          edges.push(watch.selection === "lineStart" ? state.doc.lineAt(node.from).from : node.from, node.to)
         render(node, state, ranges, wrappers)
       }
       if (!previous) edges.sort((a, b) => a - b)

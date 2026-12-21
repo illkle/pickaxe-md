@@ -106,7 +106,7 @@ export const codeBlocks: CoreFeature = {
     },
     ".cm-line.cm-lp-code-start": { borderStartStartRadius: "4px", borderStartEndRadius: "4px" },
     ".cm-line.cm-lp-code-end": { borderEndStartRadius: "4px", borderEndEndRadius: "4px" },
-    ".cm-line.cm-lp-language": { position: "relative", textAlign: "end" },
+    ".cm-line.cm-lp-language": { position: "relative" },
     ".cm-lp-language button": {
       font: "12px/18px system-ui, sans-serif", color: "var(--cm-lp-muted,#888)",
       position: "absolute", insetInlineEnd: "6px", top: "6px", zIndex: "1", border: 0, background: "none",
@@ -158,7 +158,10 @@ export const codeBlocks: CoreFeature = {
         const name = info ? /^[\w+#-]*/.exec(state.sliceDoc(info.from, info.to))![0] : ""
         const end = marks[1] ? state.doc.lineAt(marks[1].from).from - 1 : n.to
         const widget = new CopyCode(name, Math.max(0, end - line.to - 1))
-        ranges.push(Decoration.replace({ widget }).range(mark.from, line.to))
+        // The label belongs at the far edge. Keep an independent hidden
+        // fence at the left so clicks and vertical motion can reach both ends.
+        ranges.push(Decoration.replace({}).range(mark.from, line.to),
+          Decoration.widget({ widget, side: -1 }).range(line.to))
       } else if (hide) ranges.push(Decoration.replace({}).range(mark.from, mark.to))
       if (!mark) highlightTree(tree, codeHighlighter, (from, to, cls) => {
         if (cls === "tok-variableName" && state.sliceDoc(from, to) === "undefined") cls = "tok-atom"

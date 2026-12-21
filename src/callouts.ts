@@ -117,7 +117,11 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
     outer = parent
     depth++
   }
-  if (previewSelection(state).ranges.some(r => r.from <= outer.to && r.to >= outer.from)) {
+  // An outer callout owns the indentation of the entire line. A marker
+  // inside a plain quote or on the same line as a bullet stays literal.
+  const from = state.doc.lineAt(outer.from).from
+  if (state.doc.sliceString(from, outer.from).trim()) return
+  if (previewSelection(state).ranges.some(r => r.from <= outer.to && r.to >= from)) {
     ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(start, end))
     return
   }
@@ -137,13 +141,13 @@ const display = previewBlocks("Blockquote", (node, state, ranges, wrappers) => {
     class: "cm-lp-callout-box" + body, style: "--lp-tint:" + color,
     "data-callout": info.type, "data-callout-metadata": info.metadata,
     ...(depth === 1 ? { contenteditable: "false", tabindex: "-1",
-      "data-from": String(outer.from), "data-to": String(outer.to) } : {}),
+      "data-from": String(from), "data-to": String(outer.to) } : {}),
   } }).range(line.from, hidden ? line.to : node.to))
   ranges.push(Decoration.line({ class: "cm-lp-callout-title" }).range(line.from))
   ranges.push(Decoration.replace({ widget: new Title(label, icon, open) }).range(start, end),
-    Decoration.widget({ widget: new TitleEnd(outer.from, outer.to, depth === 1, open), side: -1 }).range(line.to))
+    Decoration.widget({ widget: new TitleEnd(from, outer.to, depth === 1, open), side: -1 }).range(line.to))
   if (hidden && line.to < node.to) ranges.push(Decoration.replace({ renderedLine: true }).range(line.to, node.to))
-}, { changed: tr => tr.startState.field(expanded) !== tr.state.field(expanded) })
+}, { selection: "lineStart", changed: tr => tr.startState.field(expanded) !== tr.state.field(expanded) })
 
 // A drag starting in a rendered callout belongs to the browser. A drag
 // coming from the editor treats the whole box as a single block, with

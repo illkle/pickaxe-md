@@ -39,7 +39,8 @@ export const inlineComments: PreviewFeature = {
 export const blocks: PreviewFeature = {
   reveal: "never",
   theme: [renderedLine.of((state, line) =>
-    syntaxTree(state).resolve(line.from, 1).name === "HorizontalRule"), EditorView.baseTheme({
+    syntaxTree(state).resolve(line.from, 1).name === "HorizontalRule" &&
+    !previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)), EditorView.baseTheme({
     ".cm-lp-raw-rule": { color: "var(--cm-lp-muted,#888)", lineHeight: "1", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
     ".cm-lp-rule": {
       display: "inline-block", width: "100%", borderTop: "2px solid var(--cm-lp-border, #8885)", verticalAlign: "middle",

@@ -301,6 +301,49 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  await t.test("deleting above previews skips rendered blocks and keeps a newly recognized grid unfocused", async () => {
+    for (const [doc, ranges, offsets] of [
+      ["1. a\n2. b\n---\n1. c\n2. d", [[9]], [13]],
+      ["previous\n***\nnext line", [[8]], [13]],
+      ["previous\n***\nnext line", [[9,1]], [1]],
+      ["previous\n> [!info]\nnext line", [[8]], [19]],
+      ["previous\n > [!tip]- title\n> hidden\nnext line", [[0],[9]], [0]],
+      ["previous\n|a|b|\n|---|---|\n|1|2|\nnext line", [[8]], [5]],
+    ]) {
+      await mount(doc)
+      await page.evaluate(ranges => selectRanges(...ranges), ranges)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await key.press("ControlOrMeta+d")
+      const actual = await page.evaluate(() => [view.hasFocus, view.state.selection.ranges.map(r => r.head)])
+      assert.deepEqual(actual, [true, offsets], doc)
+      assert.ok(await run("undo"))
+      assert.equal(await read(), doc)
+    }
+    await mount("previous\n```js\nlet x = 1\n```\nnext line")
+    await cursor(8)
+    await key.press("Shift+ArrowDown")
+    assert.equal(await selected(), "\n```js")
+    await mount("above line\n\n<p>Text</p>\n\nbelow line")
+    await cursor(26)
+    await key.press("Shift+ArrowUp")
+    assert.equal(await head(), 24)
+  })
+
+  await t.test("callout selection includes indentation and requires a top-level opener", async () => {
+    const raw = "  > [!info]\n  > hi"
+    const doc = "above\n\n" + raw + "\n\nbelow"
+    await mount(doc)
+    await cursor(7)
+    assert.equal(await get(".cm-lp-callout-box").count(), 0)
+    await cursor(6)
+    await get(".cm-lp-callout-edit").click()
+    assert.equal(await selected(), raw)
+    assert.equal(await head(), 7)
+    assert.equal(await read(), doc)
+    await mount("x\n\n- > [!note]\n  > plain\n\n> > [!tip]\n> > plain")
+    assert.equal(await get(".cm-lp-callout-box").count(), 0)
+  })
+
   await t.test("vertical selection follows labels and crosses whole rendered blocks one source line at a time", async () => {
     for (const [text, direction, heads] of [
       ["- foo\n    - b\n    - c\n- d", "Down", [2, 5, 15, 23, 27]],
