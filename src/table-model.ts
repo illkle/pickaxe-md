@@ -76,7 +76,7 @@ function cellStep(text: string, index: number, breaks: Set<number>) {
   return text[index] === "\\" && text[index + 1] === "|" ? 2 : breaks.has(index) ? 4 : 1
 }
 
-function cellOffset(raw: string, offset: number) {
+export function cellOffset(raw: string, offset: number) {
   const text = raw.trim(), breaks = new Set(cellBreaks(text))
   const end = Math.min(text.length, offset - (raw.length - raw.trimStart().length))
   let position = 0

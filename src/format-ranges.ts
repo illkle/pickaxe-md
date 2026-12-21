@@ -1,7 +1,6 @@
 import { syntaxTree } from "@codemirror/language"
 import type { SyntaxNode } from "@lezer/common"
 import { ChangeSet, EditorSelection, type EditorState, type Line, type SelectionRange } from "@codemirror/state"
-import type { EditorView } from "@codemirror/view"
 import { highlightColor } from "./colors.js"
 import { isLiteral } from "./index.js"
 import { literalInline } from "./inline-literals.js"
@@ -25,10 +24,9 @@ export function lineContent(state: EditorState, line: Line, range: SelectionRang
 
 // Clear only syntactic tokens touched by the selection. A selection in the
 // middle of a styled word does not reach either delimiter.
-export function clearFormatting(view: EditorView) {
-  const { state } = view
+export function clearFormatting(state: EditorState, input: readonly SelectionRange[]) {
   const tokens: { from: number, to: number }[] = []
-  for (const range of state.selection.ranges) {
+  for (const range of input) {
     if (range.empty) continue
     const remove = (from: number, to: number) => {
       if (from <= range.to && to >= range.from && from < to) tokens.push({ from, to })
@@ -36,6 +34,9 @@ export function clearFormatting(view: EditorView) {
     const slice = (a: number, b: number) => state.doc.sliceString(a, b)
     syntaxTree(state).iterate({ from: state.doc.lineAt(range.from).from, to: range.to + 4, enter({ name, from, to, node }) {
       if (isLiteral(state, from, to)) return false
+      // An escaped wiki alias can look like nested shortcut links to
+      // the Markdown parser. Keep it intact even without a wiki module.
+      if ((name === "Image" || name === "Link") && /^!?\[\[[^\]\n]+\]\]$/.test(slice(from, to))) return false
       if ((name === "OpenCode" || name === "InlineCode") && literalInline(node)) return false
       if (name === "InlineComment" || name === "BlockComment") {
         remove(from, from + 2)
@@ -79,15 +80,14 @@ export function clearFormatting(view: EditorView) {
       }
     } })
   }
-  if (!tokens.length) return true
+  if (!tokens.length) return
   const changes: typeof tokens = []
   for (const token of tokens.sort((a, b) => a.from - b.from)) {
     const last = changes.at(-1)
     if (last && last.to >= token.from) last.to = Math.max(last.to, token.to)
     else changes.push(token)
   }
-  view.dispatch({ changes, userEvent: "input.type.format", scrollIntoView: true })
-  return true
+  return { changes: state.changes(changes) }
 }
 
 interface Pair { from: number, start: number, end: number, to: number }
@@ -115,14 +115,14 @@ function pairs(state: EditorState, range: SelectionRange, comment: boolean) {
   return result
 }
 
-export function toggleComments(view: EditorView) {
-  const { state } = view
+export function toggleComments(state: EditorState, ranges?: readonly SelectionRange[]) {
+  const input = ranges ?? state.selection.ranges
   const edits = new Map<string, { from: number, to: number, insert: string }>()
   const edit = (from: number, to: number, insert = "") =>
     edits.set([from, to, insert].join("/"), { from, to, insert })
-  const commented = state.selection.ranges.map(r => selectionStyles(state, r).has("comment"))
+  const commented = input.map(r => selectionStyles(state, r).has("comment"))
   const remove = commented.every(Boolean)
-  const targets = state.selection.ranges.map((range, index) => {
+  const targets = input.map((range, index) => {
     if (!remove && commented[index]) return { range, added: false }
     // A caret wraps just its word. A drag into either end of an existing
     // comment includes that whole comment, even across blank lines.
@@ -151,12 +151,11 @@ export function toggleComments(view: EditorView) {
     return { range: selected, added: !remove }
   })
   const changes = state.changes([...edits.values()])
-  const selection = EditorSelection.create(targets.map(({ range, added }) => {
+  const selection = ranges ? undefined : EditorSelection.create(targets.map(({ range, added }) => {
     const mapped = range.map(changes)
     return added && mapped.empty ? EditorSelection.cursor(Math.min(changes.newLength, mapped.head + 2)) : mapped
   }), state.selection.mainIndex)
-  view.dispatch({ changes, selection, userEvent: "input.type.format", scrollIntoView: true })
-  return true
+  return { changes, selection }
 }
 
 type Interval = { from: number, to: number }
@@ -223,11 +222,11 @@ function paintHighlights(state: EditorState, base: ChangeSet, old: Highlight[], 
   return base.compose(ChangeSet.of(markers, plain.length))
 }
 
-export function toggleHighlights(view: EditorView, color?: string) {
-  const { state } = view
+export function toggleHighlights(state: EditorState, ranges?: readonly SelectionRange[], color?: string) {
+  const input = ranges ?? state.selection.ranges
   const targets: Interval[] = []
   const old = new Map<number, Pair>()
-  for (const range of state.selection.ranges) {
+  for (const range of input) {
     const found = pairs(state, range, false)
     const parts = highlightTarget(state, range, found)
     for (const { from, to } of parts) {
@@ -237,7 +236,7 @@ export function toggleHighlights(view: EditorView, color?: string) {
     }
     for (const p of found) if (parts.some(part => part.to > p.from && part.from < p.to)) old.set(p.from, p)
   }
-  if (!targets.length) return true
+  if (!targets.length) return
   const spans = [...old.values()]
   const symbol = (p: Pair) => state.doc.sliceString(p.from + 2, p.start)
   // Reuse square color markers already present in the selected text.
@@ -267,8 +266,7 @@ export function toggleHighlights(view: EditorView, color?: string) {
   })
   const changes = remove ? base : paintHighlights(state, base,
     spans.map(p => offsets(p.start, p.end, highlightColor(symbol(p)).symbol)), paint)
-  const cursor = !spans.length && paint.length === 1 && paint[0].from === paint[0].to
+  const cursor = !ranges && !spans.length && paint.length === 1 && paint[0].from === paint[0].to
   const selection = cursor ? EditorSelection.cursor(Math.min(changes.newLength, state.selection.main.head + 2 + paint[0].color.length)) : undefined
-  view.dispatch({ changes, selection, userEvent: "input.type.format", scrollIntoView: true })
-  return true
+  return { changes, selection }
 }

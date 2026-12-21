@@ -3,7 +3,7 @@ import { parser } from "@lezer/markdown"
 import { renderedInline } from "./rendered-inline.js"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
-import { Compartment, EditorSelection, Prec, Text } from "@codemirror/state"
+import { Compartment, EditorSelection, Prec } from "@codemirror/state"
 import { cursorDocEnd, cursorDocStart, cursorPageDown, cursorPageUp, selectDocEnd, selectDocStart,
   selectPageDown, selectPageUp } from "@codemirror/commands"
 import { inlineEditor, inlineHTML, parentEditor, type InlineHTML } from "./inline-editor.js"
@@ -12,8 +12,6 @@ import { cellBreaks, type Cell } from "./table-model.js"
 import { externalDestination, measuringInline } from "./markers.js"
 import { coreSyntax } from "./syntax.js"
 import { highlightColor } from "./colors.js"
-import { stripFormatting, surround, type FormatCommand } from "./format.js"
-import { formatState } from "./format-state.js"
 import { visualEdge } from "./direction.js"
 import { nodeTarget } from "./menu-target.js"
 
@@ -45,26 +43,6 @@ const inlineParser = parser.configure(coreSyntax).configure([renderedInline, {
 }])
 const tags: Record<string, string> = { StrongEmphasis: "b", Emphasis: "i", InlineCode: "code",
   Strikethrough: "s", Link: "u", Image: "u", CellLink: "u", Highlight: "mark", Hashtag: "span", Autolink: "u" }
-
-// A rectangular selection shows the formatting of its top-left cell,
-// regardless of the drag direction or where it was right-clicked.
-export function cellStyles(value: string) {
-  const text = "x " + value
-  return formatState(inlineParser.parse(text), Text.of(text.split("\n")), EditorSelection.range(2, text.length))
-}
-
-// The first non-empty cell determines whether to add or remove a style.
-// Apply the same decision to the rest of the selected rectangle.
-export function cellFormatter(command: FormatCommand) {
-  let clear: boolean | undefined
-  return (raw: string) => {
-    if (!raw) return raw
-    const node = inlineParser.parse("x " + raw).topNode
-    const { text, whole } = stripFormatting(node, raw, command, 2)
-    clear ??= command === "clearFormatting" || (whole && !command.startsWith("highlight"))
-    return clear ? text : surround(text, command)
-  }
-}
 
 // Store the start of each actionable label in the decoded cell. The
 // text can contain entities, hidden comments or generated separators, so

@@ -1,7 +1,6 @@
 import { syntaxTree } from "@codemirror/language"
 import { EditorSelection, type ChangeSet, type EditorState, type SelectionRange, type Text } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
-import type { SyntaxNode } from "@lezer/common"
 import { selectionStyles } from "./format-state.js"
 import { formattingSpans } from "./inline-runs.js"
 import { isLiteral } from "./index.js"
@@ -39,45 +38,6 @@ export function marker(command: FormatCommand) {
 
 export function colorPrefix(command: FormatCommand) {
   return palette.find(item => command === "highlight" + item.label)?.symbol ?? ""
-}
-
-// Work from matched parser nodes. A command must leave punctuation in
-// destinations, escaped text, unrecognized syntax and code contents alone.
-export function stripFormatting(node: SyntaxNode, text: string, command: FormatCommand, offset = 0) {
-  const match = marker(command)
-  let result = "", start = 0, whole = false
-  const visit = (n: SyntaxNode) => {
-    const mark = marks[n.name]
-    const strip = mark && (!match || match === mark) && !literalInline(n)
-    let size = mark?.length
-    if (strip) {
-      if (mark === "`") size = n.firstChild!.to - n.firstChild!.from
-      const from = n.from - offset
-      result += text.slice(start, from)
-      start = from + size
-      const color = mark === "==" ? highlightColor(text.slice(start, start + 2)) : null
-      if (color?.symbol) start += 2
-      if (from === 0 && n.to - offset === text.length) whole = true
-    }
-    for (let child = n.firstChild; child; child = child.nextSibling) visit(child)
-    if (strip) {
-      result += text.slice(start, n.to - offset - size)
-      start = n.to - offset
-    }
-  }
-  visit(node)
-  return { text: result + text.slice(start), whole }
-}
-
-export function surround(text: string, command: FormatCommand) {
-  let mark = marker(command)
-  if (mark === "`" && text.includes("`")) {
-    let size = 1
-    for (const match of text.matchAll(/`+/g)) size = Math.max(size, match[0].length + 1)
-    mark = "`".repeat(size)
-    if (text.startsWith("`") || text.endsWith("`")) text = " " + text + " "
-  }
-  return mark + colorPrefix(command) + text + mark
 }
 
 // Apply formatting only to text on each line. Keep Markdown block prefixes
@@ -153,9 +113,19 @@ function trim(state: EditorState, from: number, to: number) {
 export function formatInline(view: EditorView, command: FormatCommand) {
   const { state } = view
   if (state.readOnly || view.composing) return false
-  if (command === "clearFormatting") return clearFormatting(view)
-  if (command === "comment") return toggleComments(view)
-  if (command.startsWith("highlight")) return toggleHighlights(view, command === "highlight" ? undefined : colorPrefix(command))
+  const spec = formatSpec(state, command)
+  if (spec) view.dispatch({ ...spec, userEvent: "input.type.format", scrollIntoView: true })
+  return true
+}
+
+// Explicit ranges describe a separate selection, such as a table rectangle.
+// Only the edits are needed in that case. The caller manages its own caret.
+export function formatSpec(state: EditorState, command: FormatCommand, ranges?: readonly SelectionRange[]) {
+  const input = ranges ?? state.selection.ranges
+  if (!input.length) return
+  if (command === "clearFormatting") return clearFormatting(state, input)
+  if (command === "comment") return toggleComments(state, ranges)
+  if (command.startsWith("highlight")) return toggleHighlights(state, ranges, command === "highlight" ? undefined : colorPrefix(command))
   const mark = marker(command)
   const edits = new Map<string, { from: number, to: number, insert: string }>()
   const partial = new Set<number>()
@@ -170,7 +140,7 @@ export function formatInline(view: EditorView, command: FormatCommand) {
   }
   // A single command has one direction. For mixed selections the first
   // range determines whether to apply or remove this style.
-  const removeOnly = selectionStyles(state, state.selection.ranges[0]).has(command)
+  const removeOnly = selectionStyles(state, input[0]).has(command)
   const plan = (range: SelectionRange) => {
     const { from, to } = trim(state, range.from, range.to)
     const cursor = (pos: number) => (changes: ChangeSet) => EditorSelection.cursor(changes.mapPos(pos, -1))
@@ -267,11 +237,10 @@ export function formatInline(view: EditorView, command: FormatCommand) {
     }
     return mapped(from, to)
   }
-  const targets = state.selection.ranges.map(plan)
+  const targets = input.map(plan)
   const changes = state.changes([...edits.values()].sort((a, b) => a.from - b.from || a.to - b.to))
-  const selection = EditorSelection.create(targets.map(target => target(changes)))
-  view.dispatch({ changes, selection, userEvent: "input.type.format", scrollIntoView: true })
-  return true
+  const selection = ranges ? undefined : EditorSelection.create(targets.map(target => target(changes)))
+  return { changes, selection }
 }
 
 /** Insert an empty destination or keep the caret in the wiki brackets. */

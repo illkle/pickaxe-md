@@ -6,8 +6,8 @@ import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { blockMenu, isImageCommand, runImageCommand } from "./block-menu.js"
 import { activateLink, dragTargets } from "./markers.js"
-import { isFormat } from "./format.js"
-import { measurePoint, cellFormatter, cellStyles, cellTarget, numberCellNotes, paint, place, selectionLock, startEditing, type Placement } from "./table-cell.js"
+import { formatSpec, isFormat, type FormatCommand } from "./format.js"
+import { measurePoint, cellTarget, numberCellNotes, paint, place, selectionLock, startEditing, type Placement } from "./table-cell.js"
 import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
@@ -15,7 +15,7 @@ import { closestCell, installTools, moveGrip, type Axis } from "./table-tools.js
 import { keyboardMenuEvent } from "./menu.js"
 import { showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
 import { fixedDirection, textFlow, visualEdge } from "./direction.js"
-import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
+import { bounds, cellOffset, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
 
 export const grids = new WeakMap<HTMLElement, TableGrid>()
 
@@ -268,7 +268,7 @@ export class TableGrid {
     if (!this.live() || isTargetCommand(command) || isImageCommand(command)) return
     if (command === "source") return this.reveal(this.from, this.to)
     if (text && this.textAction(command, pos, text)) return
-    if (isFormat(command)) return this.transform(selection ?? bounds(pos), cellFormatter(command), !!selection)
+    if (isFormat(command)) return this.format(selection ?? bounds(pos), command, !!selection)
     if (command === "selectAll" || command === "link" || command === "externalLink" || command === "pastePlain") return
     const model = tableModel(this.raw)
     const { row, col } = pos
@@ -300,8 +300,67 @@ export class TableGrid {
     this.change(model, command === "ascending" || command === "descending" ? pos : target, 0)
   }
 
+  // A rectangle is a set of Markdown selections. Ignore empty cells and
+  // padding, but keep escapes and <br> in the original coordinate space.
+  private sourceRanges(area: TableSelection) {
+    const { doc } = this.view.state, first = doc.lineAt(this.from).number
+    const ranges: SelectionRange[] = []
+    for (let r = area.top; r <= area.bottom; r++) {
+      const row = this.model.rows[r]
+      let at = doc.line(first + r + (r ? 1 : 0)).from + row.before.length
+      for (let c = 0; c <= area.right && c < row.values.length; c++) {
+        const raw = row.values[c]
+        if (c >= area.left && raw.trim()) {
+          const from = at + raw.length - raw.trimStart().length
+          ranges.push(EditorSelection.range(from, from + raw.trim().length))
+        }
+        at += raw.length + 1
+      }
+    }
+    return ranges
+  }
+
+  private format(area: TableSelection, command: FormatCommand, keepArea = true) {
+    const { state } = this.view
+    const ranges = this.sourceRanges(area)
+    const changes = formatSpec(state, command, ranges)?.changes
+    if (!changes || changes.empty) return
+    // Map cell boundaries in one pass. Never let a Markdown command
+    // change a separator or spill into an unselected cell.
+    const shifts = new Map<number, number>()
+    let index = 0, safe = true
+    changes.iterChangedRanges((from, to, _start, end) => {
+      while (index < ranges.length && ranges[index].to < from) index++
+      const range = ranges[index]
+      if (!range || from < range.from || to > range.to) safe = false
+      else shifts.set(range.from, end - to)
+    })
+    if (!safe) return
+    const after = changes.apply(state.doc)
+    let next = 0, shift = 0
+    // A command confined to the active editor maps its individual
+    // edits there. A multi-cell command replaces each affected value,
+    // even if reapplying a color produces identical text in one cell.
+    const active = this.editing && this.sourceRanges(bounds(this.editing.pos))[0]
+    const touched = active && shifts.has(active.from)
+    let selection: EditorSelection | undefined
+    if (touched && shifts.size === 1 && state.selection.ranges.every(r => r.from >= active.from && r.to <= active.to)) {
+      const mapped = state.selection.map(changes)
+      const raw = after.sliceString(active.from, changes.mapPos(active.to, 1))
+      const offset = (at: number) => cellOffset(raw, at - active.from)
+      selection = EditorSelection.create(mapped.ranges.map(r =>
+        EditorSelection.range(offset(r.anchor), offset(r.head))), mapped.mainIndex)
+    }
+    this.transform(area, raw => {
+      if (!raw) return
+      const range = ranges[next++], start = range.from + shift
+      shift = shifts.get(range.from) ?? shift
+      return after.sliceString(start, range.to + shift)
+    }, keepArea, selection ?? (touched ? "replace" : undefined))
+  }
+
   private transform(area: TableSelection, transform: (raw: string, row: number, col: number) => string | undefined,
-    keepArea = true) {
+    keepArea = true, mapped?: EditorSelection | "replace") {
     const before = this.view.state.doc
     const model = tableModel(this.raw)
     for (let r = area.top; r <= area.bottom; r++) for (let c = area.left; c <= area.right; c++) {
@@ -321,8 +380,9 @@ export class TableGrid {
     let selection: EditorSelection | undefined
     if (active && same(active.pos, anchor)) {
       const { state } = active.editor
-      selection = value === state.doc.toString() ? state.selection :
-        state.selection.map(state.changes({ from: 0, to: state.doc.length, insert: value }))
+      selection = mapped && mapped !== "replace" ? mapped :
+        !mapped && value === state.doc.toString() ? state.selection :
+          state.selection.map(state.changes({ from: 0, to: state.doc.length, insert: value }))
     }
     this.change(model, anchor, selection?.main.anchor ?? Infinity)
     const grid = visibleGrids(this.view).find(g => g.from === start)
@@ -516,7 +576,9 @@ export class TableGrid {
         }, !!affected)
       },
     }
-    const checked = area ? cellStyles(cellText(this.text({ row: area.top, col: area.left })))
+    // Menu checks follow the top-left cell even on a reversed drag.
+    const topLeft = area && this.sourceRanges(bounds({ row: area.top, col: area.left }))[0]
+    const checked = topLeft ? selectionStyles(this.view.state, topLeft)
       : editor && textSelection && !block ? selectionStyles(editor.state, textSelection)
       : undefined
     this.closeMenu = showMenu(event, context, this.options, keyboard, block?.items, checked) ?? undefined
@@ -550,8 +612,8 @@ export class TableGrid {
       this.menu(keyboardMenuEvent(this.view, this.cell(pos)), pos, true)
       return true
     }
-    if (this.area && mod && !alt && !shift && /^[bi]$/i.test(key)) {
-      this.transform(this.area.bounds, cellFormatter(key.toLowerCase() === "b" ? "bold" : "italic"))
+    if (this.area && mod && !alt && !shift && /^[bi/]$/i.test(key)) {
+      this.format(this.area.bounds, key === "/" ? "comment" : key.toLowerCase() === "b" ? "bold" : "italic")
       return true
     }
     if (mod && !alt && /^(z|y)$/i.test(key)) {

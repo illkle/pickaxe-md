@@ -27,7 +27,7 @@ test("Table interactions in Chrome", async t => {
               {...items[0],label:"Change row",children:items[0].children.filter(item => item.id === "addRowAbove")},
             ]
           },
-        } : kind === "render" ? {
+        } : kind === "render" || kind === "renderSingle" ? {
           onContextMenu(event, ctx, items) {
             events.push([event.defaultPrevented, ctx.row, ctx.column, ctx.rowCount, ctx.columnCount,
               ctx.selection, ctx.text, items.map(item => item.id)])
@@ -39,7 +39,7 @@ test("Table interactions in Chrome", async t => {
           },
         } : {}
         window.view = new EditorView({ parent, doc,
-          extensions: [core({appearance:"dark", features:[createTables(options),
+          extensions: [core({appearance:"dark", multipleCursors:kind !== "renderSingle", features:[createTables(options),
             internalLinks(kind === "links" ? {open:ref=>events.push(ref.path)} : {})],
             onOpenLink:kind === "links" ? url=>events.push(url) : undefined}), richPaste(),
             kind === "html" ? htmlBlocks(raw => !raw.includes("denied")) : [],
@@ -659,6 +659,68 @@ test("Table interactions in Chrome", async t => {
     assert.equal(await read(), original.replace("**B**", "B"))
     await page.evaluate(() => undo())
     assert.equal((await read()).match(/\*\*/g).length, 10)
+  })
+
+  await t.test("rectangle commands use the source selection, even with one cursor and an empty first cell", async () => {
+    const row = "|    | **open | **bold** |"
+    const doc = original.replace("| A | 10 | |", row)
+    await mount("renderSingle", doc)
+    await drag(cell(2,2), cell(2,0))
+    await cell(2,1).click(right)
+    await page.evaluate(() => invoke("bold"))
+    assert.equal(await read(), doc.replace(row, "|    | open | bold |"))
+    assert.equal(await count(), 3)
+    await checkUndo(doc)
+    await mount("render", doc)
+    await drag(cell(2,0), cell(2,2))
+    await press("ControlOrMeta+/")
+    assert.equal(await read(), doc.replace(row, "|    | %%**open%% | %%**bold**%% |"))
+    assert.equal(await count(), 3)
+    await press("ControlOrMeta+/")
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("clear formatting handles unfinished styles, escaped wiki aliases and soft breaks in one edit", async () => {
+    const row = "|  **open  | *b*<br>==🟠c== | ![[a.jpg\\|300]] |"
+    const doc = original.replace("| A | 10 | |", row)
+    await mount("render", doc)
+    await drag(cell(2,2), cell(2,0))
+    await cell(2,1).click(right)
+    await page.evaluate(() => invoke("clearFormatting"))
+    assert.equal(await read(), doc.replace(row, "|  open  | b<br>c | ![[a.jpg\\|300]] |"))
+    assert.equal(await count(), 3)
+    await checkUndo(doc)
+  })
+
+  await t.test("clear formatting maps a single edited cell through its delimiters before the next key", async () => {
+    const row = "| **word**<br>rest | plain | more |"
+    const doc = original.replace("| A | 10 | |", row)
+    await mount("render", doc)
+    const a = await cell(2,0).boundingBox(), b = await cell(2,2).boundingBox()
+    await page.mouse.move(a.x+10, a.y+10)
+    await page.mouse.down()
+    await page.mouse.move(b.x+10, b.y+10, {steps:10})
+    await page.mouse.up()
+    assert.deepEqual((await current()).slice(2,5), ["**word**\nrest",2,6])
+    await cell(2,1).click(right)
+    await page.evaluate(() => invoke("clearFormatting"))
+    assert.deepEqual((await current()).slice(2,5), ["word\nrest",0,4])
+    assert.equal(await count(), 3)
+    await press("ArrowLeft")
+    assert.deepEqual((await current()).slice(2,5), ["word\nrest",0,0])
+    await checkUndo(doc)
+  })
+
+  await t.test("reapplying a rectangle color removes it only when every nonempty value shares it", async () => {
+    const row = "| ==🟢hello== | ==🟩world== |  |"
+    const doc = original.replace("| A | 10 | |", row)
+    await mount("render", doc)
+    await drag(cell(2,0), cell(2,2))
+    await cell(2,1).click(right)
+    await page.evaluate(() => invoke("highlightGreen"))
+    assert.equal(await read(), doc.replace(row, "| hello | world |  |"))
+    assert.equal(await count(), 3)
+    await checkUndo(doc)
   })
 
   await t.test("right-click keeps a range inside it, picks a new offset outside and distinguishes padding", async () => {

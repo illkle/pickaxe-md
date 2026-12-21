@@ -1,8 +1,6 @@
 import { syntaxTree } from "@codemirror/language"
-import type { EditorState, SelectionRange, Text } from "@codemirror/state"
-import type { DecorationSet } from "@codemirror/view"
+import type { EditorState } from "@codemirror/state"
 import { literalRanges } from "./index.js"
-import type { Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
 import { formattingSpans } from "./inline-runs.js"
 import { literalInline } from "./inline-literals.js"
@@ -13,13 +11,10 @@ const styles: Record<string, string> = {
   InlineComment: "comment", BlockComment: "comment", Highlight: "highlight", OpenHighlight: "highlight",
 }
 
-export function selectionStyles(state: EditorState, range = state.selection.main) {
-  return formatState(syntaxTree(state), state.doc, range, state.facet(literalRanges))
-}
-
 // Commands use the styles shared by all selected text. A caret reports
 // the token immediately to its left. Delimiters themselves have no style.
-export function formatState(tree: Tree, doc: Text, range: SelectionRange, literals: readonly DecorationSet[] = []) {
+export function selectionStyles(state: EditorState, range = state.selection.main) {
+  const tree = syntaxTree(state), doc = state.doc, literals = state.facet(literalRanges)
   const first = doc.lineAt(range.from), last = doc.lineAt(range.to)
   const headings = new Map<number, number>()
   let color = "Default"
