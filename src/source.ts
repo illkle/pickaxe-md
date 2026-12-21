@@ -1,18 +1,18 @@
+import { inlineKind } from "./inline-runs.js"
 import { inlineSpans } from "./continued-formatting.js"
 import { Decoration, EditorView } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { externalDestination, revealLink } from "./markers.js"
 import { highlightColor } from "./colors.js"
 import { listRule } from "./blocks.js"
-import { literalInline, markCode, markStyled } from "./inline-literals.js"
+import { literalInline, markCode, markStyled, styleClass, styleMark } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
 import { syntaxTree } from "@codemirror/language"
 import { calloutLabel } from "./quote-context.js"
 import { listStart, quoteStart } from "./line-context.js"
 
 const styles: Record<string, string> = {
-  StrongEmphasis: "strong", OpenStrong: "strong", Emphasis: "em", OpenItalic: "em",
-  Strikethrough: "strike", OpenStrike: "strike", Hashtag: "tag",
+  Hashtag: "tag",
   InlineComment: "comment", BlockComment: "comment", QuoteMark: "mark", ListMark: "mark",
   Link: "raw-link", OpenLink: "raw-link", Image: "raw-link", Autolink: "raw-link", LinkMark: "mark",
   URL: "raw-url", HorizontalRule: "raw-muted", TaskMarker: "raw-muted",
@@ -59,18 +59,17 @@ export const sourceText: PreviewFeature = {
     for (const part of inlineSpans(state, node)) {
       const start = "origin" in part ? part.origin : part.start
       const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(start, start + 2)) : null
-      const cls = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }[part.kind]
-      markStyled(state, ranges, Decoration.mark({ class: "cm-lp-" + cls, attributes: color ?
-        { style: "--cm-lp-color:" + color.background } : undefined }), "visualFrom" in part ? part.visualFrom : part.from, part.to)
+      markStyled(state, ranges, styleMark(part.kind, color), "visualFrom" in part ? part.visualFrom : part.from, part.to)
     }
     if (name === "InlineCode" || name === "OpenCode") {
       if (!literalInline(node.node, state))
         markCode(state, ranges, from, node.node.firstChild!.to, name === "OpenCode" ? to : node.node.lastChild!.from, to, true, true)
       return
     }
-    const style = styles[name]
+    const kind = inlineKind(name)
+    const style = kind ? styleClass[kind] : styles[name]
     if (style && !literalInline(node.node, state)) {
-      const mark = Decoration.mark({ class: "cm-lp-" + style })
+      const mark = kind ? styleMark(kind) : Decoration.mark({ class: "cm-lp-" + style })
       if (style === "strong" || style === "em" || style === "strike")
         markStyled(state, ranges, mark, from, to)
       else ranges.push(mark.range(from, to))

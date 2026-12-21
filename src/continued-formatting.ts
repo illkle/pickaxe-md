@@ -2,7 +2,7 @@ import type { EditorState } from "@codemirror/state"
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common"
 import { syntaxTree } from "@codemirror/language"
 import { calloutLabel } from "./quote-context.js"
-import { canClose, formattingPattern, formattingSpans, type FormattingSpan } from "./inline-runs.js"
+import { canClose, formattingPattern, formattingSpans, kinds, type FormattingSpan } from "./inline-runs.js"
 
 // A new quote (including an extra level of nesting) or ATX heading
 // starts a separate Lezer block, but can finish emphasis from the
@@ -13,10 +13,6 @@ interface Continuation extends FormattingSpan {
   origin: number
   visualFrom: number
 }
-const kinds = new Map<string, FormattingSpan["kind"]>([
-  ["OpenStrong", "bold"], ["OpenItalic", "italic"], ["OpenStrike", "strikethrough"], ["OpenHighlight", "highlight"],
-  ["StrongEmphasis", "bold"], ["Emphasis", "italic"], ["Strikethrough", "strikethrough"], ["Highlight", "highlight"],
-])
 type Pending = Pick<Continuation, "kind" | "marker" | "origin">
 const cache = new WeakMap<Tree, Map<number, Continuation[]>>()
 const block = /^(?:Paragraph|Task|ATXHeading[1-6])$/
@@ -40,22 +36,22 @@ function closingMarker(block: SyntaxNode, offset: number, text: string, kind: Fo
 
 // A marker already consumed by a preceding block cannot start another
 // span here. Both formatting commands and preview use this decision.
-export function continuesStyle(state: EditorState, node: SyntaxNode) {
+export function continuesStyle(state: EditorState, node: SyntaxNode, tree?: Tree) {
   const kind = kinds.get(node.name)
   if (!kind || !node.parent) return false
-  return continuedFormatting(state, node.parent).some(p => p.kind === kind && node.from <= p.end)
+  return continuedFormatting(state, node.parent, tree).some(p => p.kind === kind && node.from <= p.end)
 }
 
 export function inlineSpans(state: EditorState, ref: SyntaxNodeRef) {
   return ref.name === "FormattingRun" ? formattingSpans(ref.node) : continuedFormatting(state, ref)
 }
 
-export function continuedFormatting(state: EditorState, ref: SyntaxNodeRef): readonly Continuation[] {
+export function continuedFormatting(state: EditorState, ref: SyntaxNodeRef, parsed?: Tree): readonly Continuation[] {
   if (!block.test(ref.name) || !ref.from) return none
   const { doc } = state, row = doc.lineAt(ref.from)
   if (!row.from || !margin.test(row.text)) return none
   const node = ref.node
-  const tree = syntaxTree(state)
+  const tree = parsed ?? syntaxTree(state)
   let index = cache.get(tree)
   if (!index) cache.set(tree, index = new Map())
   const cached = index.get(node.from)

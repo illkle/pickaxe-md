@@ -3,20 +3,13 @@ import { Decoration, EditorView } from "@codemirror/view"
 import { previewRanges, type PreviewFeature } from "./index.js"
 import { conceal, measuringInline, outerSpans, touchesInline, touchesRun } from "./markers.js"
 import { highlightColor } from "./colors.js"
-import { formattingSpans } from "./inline-runs.js"
-import { literalInline, markCode, markStyled } from "./inline-literals.js"
+import { formattingSpans, inlineKind } from "./inline-runs.js"
+import { literalInline, markCode, markStyled, styleClass, styleMark } from "./inline-literals.js"
 
 const hidden = Decoration.replace({ previewPrefix: true })
 const emptyCode = Decoration.replace({ previewEmptyMark: true })
 const shown = Decoration.mark({ class: "cm-lp-mark cm-lp-inline-mark" })
 const escape = Decoration.mark({ class: "cm-lp-mark" })
-const runStyles = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }
-const styles = new Map([
-  ["StrongEmphasis", "strong"], ["Emphasis", "em"], ["InlineCode", "code"],
-  ["Strikethrough", "strike"], ["Highlight", "highlight"],
-  ["OpenItalic", "em"], ["OpenStrong", "strong"],
-  ["OpenHighlight", "highlight"], ["OpenStrike", "strike"], ["OpenCode", "code"],
-])
 
 export const inline: PreviewFeature = {
   reveal: "never",
@@ -49,10 +42,7 @@ export const inline: PreviewFeature = {
       const spans = formattingSpans(ref.node)
       for (const part of spans) {
         const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(part.start, part.start + 2)) : null
-        const mark = Decoration.mark({
-          class: "cm-lp-" + runStyles[part.kind],
-          attributes: color ? { style: "--cm-lp-color:" + color.background } : undefined,
-        })
+        const mark = styleMark(part.kind, color)
         markStyled(state, ranges, mark, part.from, part.to)
         part.start += color?.symbol.length ?? 0
       }
@@ -76,10 +66,7 @@ export const inline: PreviewFeature = {
     const continued = continuedFormatting(state, ref)
     for (const part of continued) {
       const color = part.kind === "highlight" ? highlightColor(state.sliceDoc(part.origin, part.origin + 2)) : null
-      const mark = Decoration.mark({
-        class: "cm-lp-" + runStyles[part.kind],
-        attributes: color ? { style: "--cm-lp-color:" + color.background } : undefined,
-      })
+      const mark = styleMark(part.kind, color)
       markStyled(state, ranges, mark, part.visualFrom, part.end)
       if (part.open) continue
       const row = state.doc.lineAt(part.end)
@@ -91,8 +78,9 @@ export const inline: PreviewFeature = {
         ranges.push(shown.range(part.end, part.to), mark.range(part.end, part.to))
       else conceal(ranges, part.origin, part.origin, part.end, part.to)
     }
-    const style = styles.get(ref.name)
-    if (!style) return
+    const kind = inlineKind(ref.name)
+    if (!kind) return
+    const style = styleClass[kind]
     const node = ref.node
     if (literalInline(node, state)) return
     const open = node.firstChild, close = node.lastChild
@@ -101,10 +89,7 @@ export const inline: PreviewFeature = {
     if (open.to > end) return
     const color = style === "highlight" ? highlightColor(state.doc.sliceString(open.to, open.to + 2)) : undefined
     const start = open.to + (color?.symbol.length ?? 0)
-    const mark = Decoration.mark({
-      class: "cm-lp-" + style,
-      attributes: color ? { style: "--cm-lp-color:" + color.background } : undefined,
-    })
+    const mark = styleMark(kind, color)
     const active = touchesInline(ref, state)
     const closing = end < node.to && touchesInline(ref, state, end)
     const singleLine = (active || closing) && state.doc.lineAt(ref.from).to >= ref.to

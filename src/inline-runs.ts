@@ -11,6 +11,17 @@ const styles = [
   { bit: 4, mark: "StrikeMark", kind: "strikethrough", node: "Strikethrough", open: "OpenStrike" },
   { bit: 8, mark: "ColorMark", kind: "highlight", node: "Highlight", open: "OpenHighlight" },
 ] as const
+// The parser, both display modes and formatting commands agree on the
+// semantic style, including while its closing marker is still missing.
+export const kinds = new Map<string, FormattingSpan["kind"]>()
+for (const style of styles) {
+  kinds.set(style.open, style.kind)
+  kinds.set(style.node, style.kind)
+}
+export function inlineKind(name: string) {
+  return name === "InlineCode" || name === "OpenCode" ? "code" : kinds.get(name)
+}
+
 const parsed = new WeakMap<InlineContext, { groups: Map<number, Element>, brackets: boolean }>()
 const plain = new WeakMap<MarkdownParser, MarkdownParser>()
 

@@ -1,4 +1,4 @@
-import { formatInline, insertLink } from "./format.js"
+import { formatShortcut, insertLink } from "./format.js"
 import { closeBrackets, closeBracketsKeymap, insertBracket } from "@codemirror/autocomplete"
 import { defaultKeymap, deleteLine, deleteToLineEnd, deleteToLineStart, history, historyKeymap, simplifySelection } from "@codemirror/commands"
 import { fixedDirection, textFlow, visualEdge, type TextFlow } from "./direction.js"
@@ -229,10 +229,10 @@ export function editorOptions(options: EditorOptions = {}): Extension {
   if (options.shortcuts !== false) extensions.push(history(), keymap.of([
     { mac: "Cmd-Backspace", run: deleteToEdge(false) },
     { mac: "Cmd-Delete", run: deleteToEdge(true) },
-    { key: "Mod-b", run: view => formatInline(view, "bold") },
-    { key: "Mod-i", run: view => formatInline(view, "italic") },
+    { key: "Mod-b", run: view => formatShortcut(view, "bold") },
+    { key: "Mod-i", run: view => formatShortcut(view, "italic") },
     { key: "Mod-k", run: view => insertLink(view) },
-    { key: "Mod-/", run: view => formatInline(view, "comment") },
+    { key: "Mod-/", run: view => formatShortcut(view, "comment") },
     { key: "Mod-d", run: deleteLine },
     ...historyKeymap, ...defaultKeymap,
   ]))

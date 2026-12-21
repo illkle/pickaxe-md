@@ -1,3 +1,4 @@
+import { inlineKind } from "./inline-runs.js"
 import { inlineSpans } from "./continued-formatting.js"
 import { syntaxTree } from "@codemirror/language"
 import { EditorSelection, type ChangeSet, type EditorState, type SelectionRange, type Text } from "@codemirror/state"
@@ -6,7 +7,7 @@ import { selectionStyles } from "./format-state.js"
 import { isLiteral } from "./index.js"
 import { literalInline, styledParts } from "./inline-literals.js"
 import { clearFormatting, lineContent, toggleComments, toggleHighlights } from "./format-ranges.js"
-import { highlightColor, palette } from "./colors.js"
+import { palette } from "./colors.js"
 
 export const formatLabels = {
   bold: "Bold", italic: "Italic", strikethrough: "Strikethrough", highlight: "Highlight",
@@ -20,23 +21,19 @@ export function isFormat(command: string): command is FormatCommand {
   return Object.hasOwn(formatLabels, command)
 }
 
-const marks: Record<string, string> = {
-  StrongEmphasis: "**", Emphasis: "*", Strikethrough: "~~", InlineCode: "`", InlineComment: "%%", Highlight: "==",
-}
+type Style = "italic" | "bold" | "strikethrough" | "code"
 
-export function marker(command: FormatCommand) {
+function marker(command: Style | "highlight") {
   switch (command) {
     case "bold": return "**"
     case "italic": return "*"
     case "strikethrough": return "~~"
     case "code": return "`"
-    case "comment": return "%%"
-    case "clearFormatting": return ""
     default: return "=="
   }
 }
 
-export function colorPrefix(command: FormatCommand) {
+function colorPrefix(command: FormatCommand) {
   return palette.find(item => command === "highlight" + item.label)?.symbol ?? ""
 }
 
@@ -52,11 +49,10 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
       if (marker(part.kind) === mark && part.from <= to && part.to >= from) found.push({ ...part, width: mark.length })
     }
     const open = node.name.startsWith("Open")
-    const delim = open ? ({ OpenItalic: "*", OpenStrong: "**", OpenStrike: "~~",
-      OpenHighlight: "==", OpenCode: "`" } as Record<string, string>)[node.name] : marks[node.name]
-    if (!delim || (mark && delim !== mark) || literalInline(node.node, state)) return
-    const width = delim.length
-    if (delim === "`" && state.doc.lineAt(node.from).to < node.to) {
+    const kind = inlineKind(node.name)
+    if (!kind || marker(kind) !== mark || literalInline(node.node, state)) return
+    const width = mark.length
+    if (mark === "`" && state.doc.lineAt(node.from).to < node.to) {
       // Multi-line inline code is styled continuously, but its command
       // acts on one row at a time. Middle rows have no marker to erase.
       const first = state.doc.lineAt(Math.max(node.from, from)).number
@@ -69,8 +65,8 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
       }
       return
     }
-    let a = node.from, b = node.to, size = delim === "`" ? node.node.firstChild!.to - node.from : width
-    if (delim === "*" || delim === "**") {
+    let a = node.from, b = node.to, size = mark === "`" ? node.node.firstChild!.to - node.from : width
+    if (mark === "*" || mark === "**") {
       // A triple run has one visible boundary for both emphasis commands.
       const parent = node.node.parent, inner = node.node.getChild("StrongEmphasis")
       if (parent?.name === "Emphasis" && a === parent.from + 1 && b === parent.to - 1) {
@@ -80,9 +76,8 @@ function spans(state: EditorState, from: number, to: number, mark: string) {
       }
     }
     const start = a + size
-    const color = delim === "==" ? highlightColor(state.doc.sliceString(start, start + 2)) : null
     if (a > to || b < from) return
-    found.push({ from: a, start: start + (color?.symbol ? 2 : 0), end: open ? b : b - size, to: b, width, open })
+    found.push({ from: a, start, end: open ? b : b - size, to: b, width, open })
   } })
   if (mark === "`" || !found.length) return found
   const result: Span[] = []
@@ -107,10 +102,20 @@ function trim(state: EditorState, from: number, to: number) {
   return { from: left, to: Math.max(left, from + text.trimEnd().length) }
 }
 
+// Core installs only three shortcuts. A separate entry keeps the color
+// picker and clear-formatting machinery out of the default preset.
+export function formatShortcut(view: EditorView, command: "italic" | "bold" | "comment") {
+  return dispatchFormat(view, state => command === "comment" ? toggleComments(state)
+    : toggleStyle(state, command, state.selection.ranges))
+}
+
 export function formatInline(view: EditorView, command: FormatCommand) {
-  const { state } = view
-  if (state.readOnly || view.composing) return false
-  const spec = formatSpec(state, command)
+  return dispatchFormat(view, state => formatSpec(state, command))
+}
+
+function dispatchFormat(view: EditorView, plan: (state: EditorState) => ReturnType<typeof formatSpec>) {
+  if (view.state.readOnly || view.composing) return false
+  const spec = plan(view.state)
   if (spec) view.dispatch({ ...spec, userEvent: "input.type.format", scrollIntoView: true })
   return true
 }
@@ -122,7 +127,12 @@ export function formatSpec(state: EditorState, command: FormatCommand, ranges?: 
   if (!input.length) return
   if (command === "clearFormatting") return clearFormatting(state, input)
   if (command === "comment") return toggleComments(state, ranges)
-  if (command.startsWith("highlight")) return toggleHighlights(state, ranges, command === "highlight" ? undefined : colorPrefix(command))
+  if (command === "bold" || command === "italic" || command === "strikethrough" || command === "code")
+    return toggleStyle(state, command, input)
+  return toggleHighlights(state, ranges, command === "highlight" ? undefined : colorPrefix(command))
+}
+
+function toggleStyle(state: EditorState, command: Style, input: readonly SelectionRange[]) {
   const mark = marker(command)
   const edits = new Map<string, { from: number, to: number, insert: string }>()
   const partial = new Set<number>()
@@ -175,7 +185,7 @@ export function formatSpec(state: EditorState, command: FormatCommand, ranges?: 
     if (range.empty) {
       const word = state.wordAt(from)
       const left = word?.from ?? from, right = word?.to ?? to
-      const open = mark + colorPrefix(command)
+      const open = mark
       let boundary = left
       let delta = word ? (from === right ? open.length + mark.length : open.length) : open.length
       for (const n of spans(state, left, right, mark)) {
@@ -229,7 +239,7 @@ export function formatSpec(state: EditorState, command: FormatCommand, ranges?: 
         left = Math.min(left, n.from === n.start && left >= n.end ? n.end : n.from)
         right = Math.max(right, n.to)
       }
-      add(left, left, mark + colorPrefix(command))
+      add(left, left, mark)
       add(right, right, mark)
     }
     return mapped(from, to)

@@ -6,12 +6,7 @@ import type { EditorState } from "@codemirror/state"
 import { literalRanges } from "./index.js"
 import { highlightColor } from "./colors.js"
 import { literalInline } from "./inline-literals.js"
-
-const styles: Record<string, string> = {
-  StrongEmphasis: "bold", OpenStrong: "bold", Emphasis: "italic", OpenItalic: "italic",
-  Strikethrough: "strikethrough", OpenStrike: "strikethrough", InlineCode: "code", OpenCode: "code",
-  InlineComment: "comment", BlockComment: "comment", Highlight: "highlight", OpenHighlight: "highlight",
-}
+import { inlineKind } from "./inline-runs.js"
 
 // Commands use the styles shared by all selected text. A caret reports
 // the token immediately to its left. Delimiters themselves have no style.
@@ -73,7 +68,7 @@ export function selectionStyles(state: EditorState, range = state.selection.main
       span(start, part.end, part.kind)
       span(part.end, part.to, "marker")
     }
-    const style = styles[name]
+    const style = name === "InlineComment" || name === "BlockComment" ? "comment" : inlineKind(name)
     if (!style || literalInline(node, state)) return
     const comment = style === "comment"
     let start = comment ? from + 2 : node.firstChild!.to

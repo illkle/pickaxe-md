@@ -1,30 +1,40 @@
-import type { SyntaxNode } from "@lezer/common"
+import type { SyntaxNode, Tree } from "@lezer/common"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState, Range } from "@codemirror/state"
 import { Decoration } from "@codemirror/view"
 import { continuesStyle } from "./continued-formatting.js"
 import { quoteDepth } from "./quote-context.js"
+import { inlineKind, type FormattingSpan } from "./inline-runs.js"
 import { literalRanges } from "./index.js"
 
 function emphasis(node: SyntaxNode) {
-  switch (node.name) {
-    case "Emphasis": case "OpenItalic": return "italic"
-    case "StrongEmphasis": case "OpenStrong": return "bold"
-  }
+  const kind = inlineKind(node.name)
+  if (kind === "bold" || kind === "italic") return kind
+}
+
+export const styleClass = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight", code: "code" }
+type Kind = FormattingSpan["kind"] | "code"
+const marks = new Map<Kind, Decoration>()
+export function styleMark(kind: Kind, color?: { background: string } | null) {
+  const cls = "cm-lp-" + styleClass[kind]
+  if (color) return Decoration.mark({ class: cls, attributes: { style: "--cm-lp-color:" + color.background } })
+  let mark = marks.get(kind)
+  if (!mark) marks.set(kind, mark = Decoration.mark({ class: cls }))
+  return mark
 }
 
 // In *one _two_ three* the underscores remain literal punctuation. The
 // preview, the current style and destructive commands must agree on this.
-export function literalInline(node: SyntaxNode, state: EditorState) {
+export function literalInline(node: SyntaxNode, state: EditorState, tree?: Tree) {
   // Quoted text only accepts single-backtick spans. A block fence is
   // a different node and remains available to the code block feature.
   if ((node.name === "InlineCode" || node.name === "OpenCode") && node.firstChild!.to > node.from + 1) {
     // A lazy quote can outlive its parsed Blockquote, particularly
     // when it continues into a link or footnote definition.
-    return !!quoteDepth(state.doc, syntaxTree(state), state.doc.lineAt(node.from))
+    return !!quoteDepth(state.doc, tree ?? syntaxTree(state), state.doc.lineAt(node.from))
   }
   if (node.name === "Hashtag") return node.parent?.name === "InlineComment" && node.parent.from + 2 === node.from
-  if (continuesStyle(state, node)) return true
+  if (continuesStyle(state, node, tree)) return true
   const style = emphasis(node)
   if (!style) return false
   for (let parent = node.parent; parent; parent = parent.parent) {
