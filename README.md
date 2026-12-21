@@ -2,7 +2,7 @@
 
 A Markdown editor toolkit for CodeMirror 6. Our goal is feature and interaction parity with [Obsidian’s Markdown editor](https://obsidian.md/help/edit-and-read). We want typing, selecting text, and switching between Live Preview and Source to feel as close to Obsidian as possible.
 
-The `core()` preset includes inline formatting, headings, lists, tasks, blockquotes, dividers, comments, tags, and external links. Move a cursor into a formatted span to edit its markers. Touching formatted spans reveal together. Spaces, plain text and HTML separate them. Source shows the whole document as written. See the [parity table](https://github.com/illkle/pickaxe-md/blob/main/ROADMAP.md) for current limits and missing features.
+The `core()` preset includes inline formatting, headings, lists, tasks, blockquotes, dividers, comments, tags, and external links. Move a cursor into a formatted span to edit its markers. Touching formatted spans reveal together. Spaces, plain text and HTML separate them. Source shows the whole document as written. See the [parity table](https://github.com/illkle/pickaxe-md/blob/main/ROADMAP.md) for the scope of each feature and the [verification notes](https://github.com/illkle/pickaxe-md/blob/main/test/PARITY.md) for the interaction tests and known differences.
 
 ## Try the editor
 
@@ -134,7 +134,7 @@ export const extensions = [
 | `internal` | Add `internalLinks(options)`. Type `[[` for [suggestions](#link-and-tag-suggestions). Click the rendered label to open the target, or use middle-click or Ctrl/Cmd-click from the source. For a local fragment the editor looks up the heading or block in the current document. With `open` or `dropText` installed, drag a label to copy its target. The optional `dropText(ref, view)` callback can generate Markdown from a host index. Returning `undefined` inserts the plain path and fragment. |
 | `context-menu` | Install `editorMenu(options)` alongside the preset to add the document context menu. Call `runEditorCommand(view, name)` to trigger a command from a toolbar or shortcut. |
 | `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. Use `insertFootnote(view)` to add a numbered reference and append a definition. |
-| `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. Checkboxes update one symbol. Rendered bodies use the installed Markdown syntax and can show code with a copy button, static pipe tables with working links, local footnotes and approved HTML. With `editorMenu()`, right-click anywhere inside a callout to edit the outer block or change its type. **Other...** searches built-in names and accepts custom types. **None** removes the title line and one level of quoting in a single undoable edit. |
+| `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. See [rendered callouts](#rendered-callouts) for native selection, links, notes and optional modules. |
 | `images` | Add `images(resolve)` for Markdown images and wiki image embeds. Use `![Alt\|200x100](path.png)` or `![[path.png\|200]]`. The host validates the path and returns a URL or `undefined`. Click once or move onto the image with an arrow to select it. Press Enter to edit the path, Tab for the label or Escape to finish. Use `+`, `-`, `0` or drag the corner to resize. Space opens the gallery. |
 | `clipboard` | Add `richCopy()` for Markdown and HTML alongside plain text on native copy and cut. It also works in active table cells and in Source. It uses the editor’s clipboard output filters. |
 | `html` | Install `dompurify@3` and `turndown@7`. Add `richPaste()` for HTML paste and drop. Use Ctrl/Cmd+Shift+V to paste plain text. Add `htmlBlocks(allow)` for approved HTML blocks and paired inline elements, including `<kbd>`, `<em>` and `<mark>`. The renderer strips scripts, event handlers and external resources. It keeps the initial state of `<details open>` and delegates HTTP(S), email and relative links in HTML widgets to the installed host callbacks. Click the summary to expand or collapse it. Click the block body or its edit button to select the HTML source. Move the caret into an inline element to reveal it. |
@@ -142,11 +142,23 @@ export const extensions = [
 
 For a round trip, use `text/plain` or `text/markdown`. Both contain the original selection after any host output filters. `richCopy()` builds `text/html` separately for pasting into rich text editors. It includes headings, paragraphs, formatting, lists, callouts, code, safe links, notes and tables. It copies image labels without loading resources. Raw HTML is escaped unless the host enables and approves it with `htmlBlocks(allow)`. Native copy with an empty selection copies the line. The context menu’s text commands operate on selected text only. Pasting back into the editor recognizes Markdown copied from pickaxe-md or Obsidian, even when the browser drops the Markdown MIME type.
 
+### Folding
+
 Folding preserves the original selection, even when both ends are hidden. Left and Right cross the ellipsis in one step. Heading sections include blank lines before the next heading. Indented sections end at the last nonblank child line and can include lists, footnotes, ordinary text or code.
 
 Use `createFolding({ headings: false })` or `createFolding({ indentation: false })` in place of `folding` to disable either kind. By default, Backspace and Delete toward hidden text open the fold first. An explicit selection containing the whole fold can still replace it. To allow deletion in one keystroke as in Obsidian, pass `createFolding({ revealBeforeDelete: false })`. **This can remove hidden Markdown.**
 
-The image resolver and the `suggest` and `preview` callbacks accept an `AbortSignal` as their second argument. Return a value or a promise. Hover previews display plain text. The host owns the index, navigation, asset lifetime and network policy. For code highlighting with JavaScript, install `@codemirror/lang-javascript` and use the following configuration.
+### Rendered callouts
+
+Drag inside a callout to select the displayed text, including paragraphs and footnotes. Copy uses that native selection. A selection that starts in the surrounding Markdown treats the entire callout as one block. Click the body or use **Edit callout** to select its Markdown. A task checkbox changes only its status character.
+
+The body uses the Markdown extensions installed in the parent editor. Optional modules provide code with a copy button, read-only pipe tables, host-resolved images and approved HTML. Links and tags use the same host callbacks as ordinary paragraphs. With `footnotes`, references in the title and body share a local sequence. Definitions and inline notes appear below the callout and stay visible when the title collapses. Select a reference to jump to its note, or the return arrow to go back.
+
+With `editorMenu()`, right-click a rendered callout to edit the outer block or change its type. **Other...** searches built-in names and accepts custom types. **None** removes the title line and one level of quoting in a single undoable edit.
+
+### Host callbacks and code languages
+
+The image resolver and the `suggest` and `preview` callbacks accept an `AbortSignal` as their second argument. Return a value or a promise. Hover previews accept plain text or a trusted host element. The host owns the index, navigation, asset lifetime and network policy. For code highlighting with JavaScript, install `@codemirror/lang-javascript` and use the following configuration.
 
 ```ts
 import { javascriptLanguage } from "@codemirror/lang-javascript"
@@ -158,6 +170,8 @@ export const extensions = core({
   codeLanguages: name => /^(js|javascript)$/i.test(name) ? javascriptLanguage : null,
 })
 ```
+
+### Pipe table syntax
 
 Tables support top-level pipe tables after a blank line, at the beginning of a note or immediately after a heading. Use matching outer pipes on the header and separator or omit both. Each row occupies one Markdown line. Ordinary paragraphs after a table stay outside it. By default, uneven rows show empty cells without rewriting the Markdown on focus. Values beyond a short separator remain visible. The grid displays escaped pipes as ordinary pipes while editing. A borderless table keeps its original style unless an edit would break the grid. For example, typing a heading or a list marker into the first column can add outer pipes around the rows. Undo restores the original text. With `images(resolve)`, cells display Markdown and wiki images. Enter a cell and use an arrow to select its image, then Enter to edit the path or Tab to edit the label. Enter and Tab also work with link suggestions in a cell. Link and tag callbacks receive the parent editor. Without an image resolver the grid shows a label. Rich paste converts common inline formatting, tasks, lists, language-tagged code and simple HTML tables. It discards arbitrary styles. Unapproved or incomplete HTML stays editable as text.
 
