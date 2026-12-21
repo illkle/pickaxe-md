@@ -1,3 +1,4 @@
+import { imageLabels, type ImageCommand, type ImageMenuTarget } from "./block-menu.js"
 import type { SelectionRange } from "@codemirror/state"
 import { formatMenu, textLabels, textMenu, withIcons, type TextCommand } from "./text-menu.js"
 import type { EditorView } from "@codemirror/view"
@@ -5,7 +6,8 @@ import { closePopup, popup, type MenuItem } from "./menu.js"
 import { targetLabels, targetMenu, type TargetCommand, type TextMenuTarget } from "./menu-target.js"
 import type { TableAction, TableSelection } from "./table-model.js"
 
-export type TableCommand = TableAction | TextCommand | Exclude<TargetCommand, "deleteFootnote"> | "source" | "clear" | "delete"
+export type TableMenuTarget = TextMenuTarget | ImageMenuTarget
+export type TableCommand = ImageCommand | TableAction | TextCommand | Exclude<TargetCommand, "deleteFootnote"> | "source" | "clear" | "delete"
 
 export interface TableContext {
   readonly view: EditorView
@@ -13,7 +15,7 @@ export interface TableContext {
   readonly kind: "cell" | "text" | "selection"
   readonly trigger: "keyboard" | "pointer"
   /** Position within cellText. Null on a rectangle, padding or plain text. */
-  readonly target: TextMenuTarget | null
+  readonly target: TableMenuTarget | null
   /** True when a pointer targeted the padding around the active editor. */
   readonly onPadding: boolean
   /** UTF-16 offsets in the unescaped cell editor. Null outside text editing. */
@@ -49,7 +51,7 @@ export interface TableOptions {
 }
 
 export const labels: Record<TableCommand, string> = {
-  ...textLabels, ...targetLabels,
+  ...imageLabels, ...textLabels, ...targetLabels,
   addRowAbove: "Add row above", addRow: "Add row below", duplicateRow: "Duplicate row",
   removeRow: "Delete row", up: "Move row up", down: "Move row down",
   addColumnBefore: "Add column to the left", addColumn: "Add column to the right", duplicateColumn: "Duplicate column",
@@ -77,7 +79,7 @@ function defaults(ctx: TableContext): TableMenuItem[] {
   column.push(...align, item("duplicateColumn", true), item("removeColumn"))
   const range = ctx.textSelection
   const text = targetMenu(range ? textMenu(item, undefined, undefined, ctx.cellText.slice(range.from, range.to)) : [],
-    ctx.view, ctx.target, command => { if (command !== "deleteFootnote") ctx.run(command) }, !!range, true)
+    ctx.view, ctx.target?.kind === "image" ? null : ctx.target, command => { if (command !== "deleteFootnote") ctx.run(command) }, !!range, true)
   if (ctx.onPadding) return text
   return [
     ...text, { id: "row", label: "Row", children: row, separatorBefore: !!text.length },
@@ -86,10 +88,10 @@ function defaults(ctx: TableContext): TableMenuItem[] {
   ]
 }
 
-export function showMenu(event: MouseEvent, ctx: TableContext, options: TableOptions, keyboard = false) {
+export function showMenu(event: MouseEvent, ctx: TableContext, options: TableOptions, keyboard = false, rendered?: MenuItem[]) {
   const { view, cell } = ctx
   if (event.defaultPrevented || options.contextMenu === false) return
-  const base = defaults(ctx).map(withIcons)
+  const base = (rendered ?? defaults(ctx)).map(withIcons)
   const items = options.menuItems?.(base, ctx) ?? base
   closePopup(view)
   event.preventDefault()

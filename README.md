@@ -163,6 +163,10 @@ The editor keeps each image intact when selecting surrounding text. Another arro
 
 Click a selected image or press Space to zoom. Left and Right cycle through loaded images in the current editor viewport. Use `+` and `-` to zoom, drag a zoomed image to pan and Escape or Space to close. The resolver receives an `AbortSignal` when a request becomes obsolete. The host chooses which URLs to allow.
 
+With `editorMenu()`, right-click a rendered picture or use Shift+F10 on a selected picture. The menu exposes `copyImage`, `removeImage` and `resetImageSize`. The latter two edit only the Markdown. The underlying file always remains with the host. A raw image link in Source mode supports **Edit link**.
+
+The menu target has `kind: "image"`, the original path in `value`, explicit `width` and `height` if present, and the full Markdown range. **Copy image** writes PNG pixels from the displayed image. This requires the browser Clipboard API and permission to read the canvas. A denied copy emits `pickaxe-image-copy-error` on the image. Hosts can replace the item in `menuItems` to use a native clipboard. The same actions and target are available in the active table cell through `createTables`. An inactive cell keeps its row and column actions.
+
 ### Document context menu
 
 Add `editorMenu()` to use right-click or Shift+F10 for links, inline formatting, paragraph styles, clipboard actions and inserting blocks. Leave out this extension to use the browser’s native menu. It also leaves read-only documents and nested table editors to their own handlers.
@@ -196,7 +200,7 @@ export const addTable = (view: import("@codemirror/view").EditorView) =>
 
 Omit an entry in `insert` to omit that action and its feature import. Code blocks and horizontal rules are always available. To render a custom menu, supply `onContextMenu(event, context, items)`. The callback receives the result of `menuItems`. The context exposes `trigger`, `view`, the full `selection`, and the selected Markdown in `text`. Calling `context.run(command)` restores that selection and ignores the command if the document has changed. Clipboard commands depend on browser permissions.
 
-When the pointer or keyboard caret is over a link, tag, footnote or rendered callout, `context.target` describes it. It has `kind`, `value`, and the UTF-16 offsets `from` and `to` in the document. Ordinary text has no target. Link destinations and tag names can be selected with `editLink` and `editTag`. External destinations have a `url` for `copyUrl`. The `openLink` action delegates to the same host callback as a click. The menu offers `deleteFootnote` when a reference has its own unshared definition in the parsed document.
+When the pointer or keyboard caret is over a link, tag, footnote, image or rendered callout, `context.target` describes it. It has `kind`, `value`, and the UTF-16 offsets `from` and `to` in the document. Ordinary text has no target. Link destinations and tag names can be selected with `editLink` and `editTag`. External destinations have a `url` for `copyUrl`. The `openLink` action delegates to the same host callback as a click. The menu offers `deleteFootnote` when a reference has its own unshared definition in the parsed document.
 
 Paragraph actions apply to the lines touched by the current selections. They preserve the selection direction. Inserting a callout selects its type, inserting a table puts the caret in the first header, and inserting a footnote leaves the caret after the reference. Wrapping text in a code block preserves its contents verbatim, including leading numbers.
 
@@ -246,7 +250,7 @@ export const extensions = core({ features: [grid] })
 
 For a host-rendered menu, supply `onContextMenu(event, context, items)`. The callback receives the final items after `menuItems` runs. Render `children` recursively and call the chosen item's `run?.()`. You can also call `context.run("duplicateRow")` directly. Built-in commands ignore stale requests after the document changes or the grid unmounts. Set `contextMenu: false` to leave the browser menu untouched.
 
-For links or tags, inspect `context.target` in the menu hook. Its offsets address `context.cellText`, after decoding escaped pipes and line breaks. On a rendered link, the open and copy actions can run without entering the cell. Inside the cell editor, `editLink` selects the destination, including a wiki alias, and `editTag` selects the name without the hash. The target is `null` on padding, plain text or a rectangle. Exported types include `TableContext`, `TableMenuTarget`, `TableMenuItem` and `TableCommand`.
+For links, tags or images, inspect `context.target` in the menu hook. Its offsets address `context.cellText`, after decoding escaped pipes and line breaks. On a rendered link, the open and copy actions can run without entering the cell. Inside the cell editor, `editLink` selects the destination, including a wiki alias, and `editTag` selects the name without the hash. The target is `null` on padding, plain text or a rectangle. Exported types include `TableContext`, `TableMenuTarget`, `TableMenuItem` and `TableCommand`.
 
 A host action can call `context.updateCells((text, row, column) => ...)` to transform the clicked cell or the selected rectangle in one undo step. Input and output use the cell editor's Markdown with literal pipes and newlines. The library handles table escaping. Return `undefined` or the original text to skip a cell. Opening the host's UI can move focus. The captured area is still the target until the source changes or the grid is removed.
 

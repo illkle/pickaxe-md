@@ -12,6 +12,7 @@ test("Document context menu in Chrome", async t => {
       import { createTables, insertTable } from "pickaxe-md/tables"
       import { footnotes, insertFootnote } from "pickaxe-md/footnotes"
       import { internalLinks } from "pickaxe-md/internal"
+      import { images } from "pickaxe-md/images"
       import { callouts, insertCallout } from "pickaxe-md/callouts"
       import { editorMenu, runEditorCommand } from "pickaxe-md/context-menu"
       import { undo } from "@codemirror/commands"
@@ -21,7 +22,7 @@ test("Document context menu in Chrome", async t => {
         window.events = []
         const options = kind === "host" ? {
           menuItems(items, ctx) {
-            return [items.find(i => i.id === "format"), {id:"host", label:ctx.text, run:()=>ctx.run("quote")}]
+            return [items.find(i => i.id === "format") ?? items[0], {id:"host", label:ctx.text, run:()=>ctx.run("quote")}]
           },
           onContextMenu(event, ctx, items) {
             events.push([event.defaultPrevented, ctx.kind, ctx.trigger, ctx.text, items.map(i => i.id)])
@@ -29,9 +30,20 @@ test("Document context menu in Chrome", async t => {
             window.invoke = items[1].run
           }
         } : {}
-        const tables = createTables({contextMenu:kind!=="native"})
+        const tables = createTables({contextMenu:kind!=="native", ...kind === "imageHost" && {
+          menuItems(items, ctx) {
+            if (ctx.target?.kind === "image") return [...items,{id:"custom",label:"Custom",run:()=>ctx.run("resetImageSize")}]
+            return items
+          },
+          onContextMenu(event, ctx, items) {
+            window.context = ctx
+            window.invoke = items.find(item=>item.id==="custom")?.run
+            events.push([ctx.kind,ctx.target,items.map(i=>i.id)])
+          }
+        }})
+        const image = images(()=>"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="blue"/></svg>'))
         window.view = new EditorView({ parent: document.body, doc,
-          extensions:[core({features:[tables,footnotes, internalLinks({open:ref=>events.push(ref.path)})],
+          extensions:[core({features:[tables,footnotes,image, internalLinks({open:ref=>events.push(ref.path)})],
             onOpenLink:url=>events.push(url)}),callouts,
             editorMenu({...options, insert:kind==="bare"?undefined:insert}),EditorState.readOnly.of(kind==="locked")] })
         view.focus()
@@ -62,6 +74,123 @@ test("Document context menu in Chrome", async t => {
     const { left, top, bottom } = await page.evaluate(at => view.coordsAtPos(at), at)
     await page.mouse.click(left + 1, (top + bottom) / 2, { button: "right" })
   }
+
+  await t.test("image commands copy pixels, preserve nearby selections, reset only the size and undo", async () => {
+    const raw = '![Alt|200x100](path.png "title")'
+    const doc = "Start " + raw + " end"
+    const image = page.locator(".cm-lp-image img")
+    await mount(doc)
+    await select([0,5])
+    // Use a local clipboard double. Check the bytes produced by Chrome's
+    // real canvas without reading or overwriting the user's clipboard.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator,"clipboard",{configurable:true, value:{
+        async write([item]) {
+          const png = await item.getType("image/png")
+          events.push([png.type,...new Uint8Array(await png.slice(0,4).arrayBuffer())])
+        }
+      }})
+      window.nativeItem = window.ClipboardItem
+      if (!window.ClipboardItem) window.ClipboardItem = class {
+        constructor(data) { this.getType = type => data[type] }
+      }
+    })
+    await image.click({button:"right"})
+    assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Copy image", "Remove image", "Reset size"])
+    await item("copyImage").click()
+    await page.waitForFunction(()=>events.length>0)
+    assert.deepEqual(await page.evaluate(()=>events), [["image/png",137,80,78,71]])
+    await page.evaluate(()=>{delete navigator.clipboard; window.ClipboardItem=window.nativeItem})
+    assert.deepEqual(await read(),[doc,[0,5]])
+    await image.click({button:"right"})
+    await item("resetImageSize").click()
+    assert.deepEqual(await read(),[doc.replace("|200x100",""),[0,5]])
+    await image.click({button:"right"})
+    assert.equal(await item("resetImageSize").isDisabled(),true)
+    await key.press("Escape")
+    assert.equal(await run("undo"),true)
+    assert.deepEqual(await read(), [doc,[0,5]])
+    await select([doc.length])
+    await image.click({button:"right"})
+    await item("removeImage").click()
+    assert.deepEqual(await read(), ["Start  end",[10,10]])
+    assert.equal(await run("undo"),true)
+    assert.deepEqual(await read(), [doc,[doc.length,doc.length]])
+    await image.click()
+    await key.press("Shift+F10")
+    await item("removeImage").click()
+    assert.deepEqual(await read(), ["Start  end",[6,6]])
+  })
+
+  await t.test("image menus on wiki embeds expose the exact Markdown range and reject stale edits", async () => {
+    const raw = "![[a.png|Alias|160]]"
+    const doc = "a " + raw + " b"
+    await mount(doc,"host")
+    const image = page.locator(".cm-lp-image img")
+    await image.click({button:"right"})
+    assert.deepEqual(await page.evaluate(()=>context.target), {
+      kind:"image",from:2,to:raw.length+2,value:"a.png",width:160,height:undefined,
+    })
+    assert.equal(await page.evaluate(()=>context.run("resetImageSize")), true)
+    assert.equal((await read())[0], doc.replace("|160",""))
+    assert.equal(await page.evaluate(()=>context.run("removeImage")),false)
+    await run("undo")
+    await image.click()
+    assert.equal(await run("resetImageSize"),true)
+    assert.equal((await read())[0], doc.replace("|160",""))
+  })
+
+  await t.test("static images keep table commands, active images use the cell menu and parent history", async () => {
+    const doc = "Start\n\n| A | B |\n|---|---|\n| first | ![160](path.png) |\n\nEnd"
+    await mount(doc)
+    const grid = page.locator(".cm-lp-table-menu")
+    await page.locator(".cm-lp-cell-image").click({button:"right"})
+    assert.equal(await grid.locator('[data-action="row"]').count(),1)
+    await key.press("Escape")
+    await page.locator("td").first().click()
+    await key.press("Tab")
+    await page.locator(".cm-lp-image img").click({button:"right"})
+    assert.deepEqual(await grid.getByRole("menuitem").allTextContents(),["Copy image","Remove image","Reset size"])
+    await grid.locator('[data-action="resetImageSize"]').click()
+    assert.equal((await read())[0], doc.replace("[160]","[]"))
+    assert.equal(await run("undo"),true)
+    assert.equal((await read())[0],doc)
+  })
+
+  await t.test("a host table popup can restore a blurred cell and dispatch a custom image command once", async () => {
+    const raw = "![[a.png|160]]"
+    const doc = "Start\n\n| A | B |\n|---|---|\n| first | before<br>![[a.png\\|160]] |\n\nEnd"
+    await mount(doc,"imageHost")
+    await page.locator("td").first().click()
+    await key.press("Tab")
+    await page.locator(".cm-lp-image img").click({button:"right"})
+    assert.deepEqual(await page.evaluate(()=>events), [["text",
+      {kind:"image",from:7,to:7+raw.length,value:"a.png",width:160,height:undefined},
+      ["copyImage","removeImage","resetImageSize","custom"]]])
+    await page.evaluate(()=>{const input=document.body.appendChild(document.createElement("input"));input.focus();input.remove()})
+    await page.locator(".cm-lp-cell-editor").waitFor({state:"detached"})
+    await page.evaluate(()=>invoke())
+    assert.equal((await read())[0],doc.replace("\\|160",""))
+    await page.evaluate(()=>context.run("removeImage"))
+    assert.equal((await read())[0],doc.replace("\\|160",""))
+    assert.equal(await run("undo"),true)
+    assert.equal((await read())[0],doc)
+  })
+
+  await t.test("Edit link also selects the destination of raw image Markdown and wiki embeds", async () => {
+    for (const [raw, text] of [
+      ['![alt|333](dir/pic.png "Title")', 'dir/pic.png "Title"'],
+      ["![[foo.png|123]]", "foo.png|123"],
+      ["![Alt](https://test.dev/pic.png)", "https://test.dev/pic.png"],
+    ]) {
+      await mount(raw)
+      await page.evaluate(()=>source())
+      await right(3)
+      await item("editLink").click()
+      const start = raw.indexOf(text)
+      assert.deepEqual(await read(),[raw,[start,start+text.length]])
+    }
+  })
 
   await t.test("right-click link and tag commands select their editable text in both modes", async () => {
     const samples = [

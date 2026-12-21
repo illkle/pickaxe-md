@@ -29,11 +29,12 @@ export function nodeTarget(state: EditorState, node: SyntaxNode, read: (from: nu
   const { name, from, to } = node
   if (name === "Hashtag") return { kind: "tag", from: from + 1 - offset, to: to - offset, value: read(from + 1, to) }
   if (name === "NoteRef") return { kind: "footnote", from: from - offset, to: to - offset, value: read(from + 2, to - 1) }
-  if (name === "WikiLink" || name === "CellLink") {
+  if (name === "WikiLink" || name === "ImageEmbed" || name === "CellLink") {
     const start = from + (read(from, from + 1) === "!" ? 3 : 2)
     return { kind: "internal", from: start - offset, to: to - 2 - offset, value: read(start, to - 2).split("|")[0] }
   }
-  if (name !== "URL" && name !== "Link" && name !== "Autolink") return null
+  const inline = name === "Link" || name === "Image"
+  if (name !== "URL" && !inline && name !== "Autolink") return null
   const url = name === "URL" ? node : node.getChild("URL")
   if (!url) {
     const label = node.getChild("LinkLabel")
@@ -44,13 +45,13 @@ export function nodeTarget(state: EditorState, node: SyntaxNode, read: (from: nu
       url: raw ? externalDestination(raw, false) ?? undefined : undefined }
   }
   const raw = read(url.from, url.to)
-  const external = externalDestination(raw, name !== "Link")
-  const trim = name !== "Link" && raw.startsWith("<") && raw.endsWith(">") ? 1 : 0
+  const external = externalDestination(raw, !inline)
+  const trim = !inline && raw.startsWith("<") && raw.endsWith(">") ? 1 : 0
   const start = url.from + trim - offset
-  const end = (name === "Link" ? to - 1 : url.to - trim) - offset
+  const end = (inline ? to - 1 : url.to - trim) - offset
   if (external) return { kind: "external", from: start, to: end, value: external, url: external }
   const dest = raw.replace(/^<|>$/g, "")
-  if (name !== "Link" || /^(?:[\w+.-]+:|\/\/)/.test(dest)) return null
+  if (!inline || /^(?:[\w+.-]+:|\/\/)/.test(dest)) return null
   try { return { kind: "internal", from: start, to: end, value: decodeURIComponent(dest) } }
   catch { return null }
 }
@@ -59,6 +60,7 @@ export function textTarget(state: EditorState, pos: number) {
   const tree = syntaxTree(state)
   const read = (a: number, b: number) => state.doc.sliceString(a, b)
   for (let node: SyntaxNode | null = tree.resolveInner(pos, pos === state.doc.lineAt(pos).from ? 1 : -1); node; node = node.parent) {
+    if (node.name === "Image" && pos <= node.from + 1) continue
     if (node.name === "URL" && ["Link", "Autolink", "Image"].includes(node.parent?.name ?? "")) continue
     const target = nodeTarget(state, node, read)
     if (target) return target

@@ -1,6 +1,7 @@
 import type { EditorSelection, Extension } from "@codemirror/state"
 import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from "@codemirror/view"
-import { blockMenus, closePopup, menuTheme, popup, type BlockMenuTarget, type MenuItem } from "./menu.js"
+import { blockMenu, imageLabels, isImageCommand, runImageCommand, type BlockMenuTarget } from "./block-menu.js"
+import { closePopup, menuTheme, popup, type MenuItem } from "./menu.js"
 import { insertCodeBlock, insertHorizontalRule, paragraph, paragraphLabels, type ParagraphCommand } from "./paragraph.js"
 import { isTextCommand, runTextCommand, textLabels, textMenu, withIcons } from "./text-menu.js"
 import { isTargetCommand, runTarget, targetLabels, targetMenu, textTarget, type TextMenuTarget } from "./menu-target.js"
@@ -11,7 +12,7 @@ export type EditorInsertCommands = Partial<Record<"footnote" | "table" | "callou
 const insertLabels = {
   footnote: "Footnote", table: "Table", callout: "Callout", divider: "Horizontal rule", codeBlock: "Code block",
 }
-const labels = { ...textLabels, ...targetLabels, ...paragraphLabels, ...insertLabels }
+const labels = { ...imageLabels, ...textLabels, ...targetLabels, ...paragraphLabels, ...insertLabels }
 export type EditorCommand = keyof typeof labels
 export type EditorMenuTarget = BlockMenuTarget | TextMenuTarget
 
@@ -39,6 +40,7 @@ export interface EditorMenuOptions {
 
 /** Use the same actions from a host toolbar, keyboard shortcut or menu. */
 export function runEditorCommand(view: EditorView, command: EditorCommand, insert?: EditorInsertCommands): boolean {
+  if (isImageCommand(command)) return runImageCommand(blockMenu(view), command)
   if (isTargetCommand(command)) return runTarget(view, command, textTarget(view.state, view.state.selection.main.head))
   if (isTextCommand(command)) return runTextCommand(view, command)
   if (view.state.readOnly || view.composing) return false
@@ -70,17 +72,13 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
     show(event: MouseEvent, keyboard: boolean) {
       const { view } = this
       if (event.defaultPrevented || view.state.readOnly || view.composing) return false
-      let block
-      if (!keyboard) for (const resolve of view.state.facet(blockMenus)) {
-        block = resolve(view, event.target as Element)
-        if (block) break
-      }
-      let target: EditorMenuTarget | null = block?.target ?? null
-      if (keyboard) target = textTarget(view.state, view.state.selection.main.head)
+      const block = blockMenu(view, keyboard ? undefined : event.target as Element)
+      let text: TextMenuTarget | null = null
+      if (!block && keyboard) text = textTarget(view.state, view.state.selection.main.head)
       else if (!block) {
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
         if (pos == null) return false
-        target = textTarget(view.state, pos)
+        text = textTarget(view.state, pos)
         if (!view.state.selection.ranges.some(r => r.from <= pos && pos <= r.to))
           view.dispatch({ selection: { anchor: pos }, userEvent: "select" })
       }
@@ -88,18 +86,17 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
       const { from, to } = selection.main
       const ctx: EditorContext = {
         view, selection, text: view.state.sliceDoc(from, to), kind: "editor", trigger: keyboard ? "keyboard" : "pointer",
-        target,
+        target: block?.target ?? text,
         run(command) {
           if (!view.dom.isConnected || view.state.doc !== doc || view.state.readOnly || view.composing) return false
+          if (isImageCommand(command)) return runImageCommand(block, command)
           view.focus()
           if (!view.state.selection.eq(selection)) view.dispatch({ selection, userEvent: "select" })
-          if (isTargetCommand(command))
-            return target?.kind !== "callout" && runTarget(view, command, target, event)
+          if (isTargetCommand(command)) return !block && runTarget(view, command, text, event)
           return runEditorCommand(view, command, options.insert)
         },
       }
-      const base = (block ? block.items : targetMenu(defaults(ctx, options.insert), view,
-        target?.kind === "callout" ? null : target, ctx.run)).map(withIcons)
+      const base = (block?.items ?? targetMenu(defaults(ctx, options.insert), view, text, ctx.run)).map(withIcons)
       const items = options.menuItems?.(base, ctx) ?? base
       closePopup(view)
       event.preventDefault()

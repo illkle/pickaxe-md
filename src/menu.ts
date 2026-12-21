@@ -1,4 +1,3 @@
-import { Facet } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 
 export interface MenuItem {
@@ -13,17 +12,6 @@ export interface MenuItem {
   readonly children?: readonly MenuItem[]
   readonly run?: () => void
 }
-
-// Optional block renderers can provide their own actions. The document
-// menu never has to import the renderer or re-parse its Markdown.
-export interface BlockMenuTarget {
-  readonly kind: "callout"
-  readonly from: number
-  readonly to: number
-  readonly value: string
-}
-export const blockMenus = Facet.define<(view: EditorView, element: Element) =>
-  { target: BlockMenuTarget, items: MenuItem[] } | undefined>()
 
 const open = new WeakMap<EditorView, () => void>()
 

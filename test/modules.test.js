@@ -43,6 +43,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["html","callouts","tables","images"].includes(name)) allowed.add("dist/preview-blocks.js")
     if (["footnotes","internal","picker","callouts","html","tables","images"].includes(name)) allowed.add("dist/markers.js")
     if (["picker","tables","callouts"].includes(name)) allowed.add("dist/menu.js")
+    if (["images", "callouts", "tables", "context-menu"].includes(name)) allowed.add("dist/block-menu.js")
     if (name === "callouts") allowed.add("dist/callout-menu.js")
     if (["images", "internal", "footnotes", "html"].includes(name)) allowed.add("dist/inline-editor.js")
     if (name === "picker") allowed.add("dist/colors.js")

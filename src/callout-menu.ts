@@ -1,6 +1,7 @@
 import type { ChangeSpec } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { blockMenus, closePopup, trackPopup, type MenuItem } from "./menu.js"
+import { blockMenus } from "./block-menu.js"
+import { closePopup, trackPopup, type MenuItem } from "./menu.js"
 
 const common = ["info", "important", "tip", "success", "question", "warning", "example", "quote"]
 

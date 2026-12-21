@@ -3,6 +3,7 @@ import { Decoration, EditorView, WidgetType, keymap, type Command } from "@codem
 import type { SyntaxNode } from "@lezer/common"
 import { literalRanges, setPreviewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
+import { blockMenus, imageLabels } from "./block-menu.js"
 import { linkText, revealLink } from "./markers.js"
 import { previewBlocks } from "./preview-blocks.js"
 import { inlineImage, inlineKeys, owner, type InlineImage } from "./inline-editor.js"
@@ -177,6 +178,7 @@ function resizeHandle(view: EditorView, box: HTMLElement, img: HTMLImageElement,
 class Picture extends WidgetType {
   constructor(readonly data: ImageData, readonly resolve: ImageResolver, readonly selected: boolean,
               readonly readOnly: boolean) { super() }
+  ignoreEvent(event: Event) { return event.type !== "contextmenu" }
   eq(other: Picture) {
     return this.data.raw === other.data.raw && this.resolve === other.resolve &&
       this.selected === other.selected && this.readOnly === other.readOnly
@@ -204,7 +206,9 @@ class Picture extends WidgetType {
     const box = doc.createElement("span")
     box.className = "cm-lp-image"
     box.tabIndex = -1
-    box.textContent = this.data.alt || this.data.path
+    // A long URL as a temporary label can scroll the entire grid before
+    // the asset resolves. Show only the author's label while loading.
+    box.textContent = this.data.alt || "\u200b"
     this.sync(box)
     const request = new AbortController()
     requests.set(box, request)
@@ -380,6 +384,57 @@ function copy(event: ClipboardEvent, view: EditorView, cut: boolean) {
   return true
 }
 
+// Copy already rendered pixels. Never refetch a host URL or attach
+// credentials. The host can replace this item for native clipboards.
+async function copyPixels(img: HTMLImageElement) {
+  const doc = img.ownerDocument, win = doc.defaultView!
+  try {
+    const canvas = doc.createElement("canvas")
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const context = canvas.getContext("2d")
+    if (!context || !canvas.width || !canvas.height) return
+    context.drawImage(img, 0, 0)
+    const png = new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(data => data ? resolve(data) : reject(new Error("Cannot encode image")), "image/png")
+    })
+    await win.navigator.clipboard.write([new win.ClipboardItem({ "image/png": png })])
+  } catch {
+    // The browser may deny clipboard access or disallow reading a cross-origin canvas.
+    img.dispatchEvent(new win.CustomEvent("pickaxe-image-copy-error", { bubbles: true, composed: true }))
+  }
+}
+
+const imageMenu = blockMenus.of((view, target, restore) => {
+  const box = target === view.contentDOM ? selected(view)?.box : target.closest<HTMLElement>(".cm-lp-image")
+  if (!box || box.closest(".cm-editor") !== view.dom) return
+  const data = pictures.get(box)?.data, img = box.querySelector("img")
+  if (!data || !img) return
+  const from = view.posAtDOM(box), to = from + data.raw.length
+  const { doc } = view.state, win = img.ownerDocument.defaultView!
+  const current = () => {
+    const editor = restore ? restore() : view
+    if (!editor?.dom.isConnected || editor.state.readOnly || editor.composing ||
+        editor === view && editor.state.doc !== doc || editor.state.sliceDoc(from, to) !== data.raw) return
+    return editor
+  }
+  return {
+    target: { kind: "image", from, to, value: data.path, width: data.width || undefined, height: data.height || undefined },
+    items: [
+      { id: "copyImage", label: imageLabels.copyImage, disabled: !win.navigator.clipboard?.write || !win.ClipboardItem,
+        run() { if (current()) void copyPixels(img) } },
+      { id: "removeImage", label: imageLabels.removeImage, run() {
+        // Preserve the note's selection when right-clicking elsewhere.
+        current()?.dispatch({ changes: { from, to }, userEvent: "delete.selection" })
+      } },
+      { id: "resetImageSize", label: imageLabels.resetImageSize, disabled: !data.width && !data.height, run() {
+        const editor = current()
+        if (editor && (data.width || data.height)) resize(editor, from, data)
+      } },
+    ],
+  }
+})
+
 function imageRendering(resolve: ImageResolver) {
   const rendered = previewBlocks(["Image", "ImageEmbed"], (node, state, ranges) => {
     const { from, to } = node
@@ -426,7 +481,7 @@ function imageRendering(resolve: ImageResolver) {
   const editPath = onImage((view, { box, data, range }) => edit(view, range.from, data, box, false))
   const erase = onImage((view, { range }) => remove(view, range))
   return [
-    inlineImage.of(staticImage(resolve)),
+    inlineImage.of(staticImage(resolve)), imageMenu,
     inlineKeys.of((view, key) => {
       const current = view.state.field(focus)
       return !!current && (key === "Enter" || (current.editHeight == null ? key === "Tab" : key === "Escape"))
@@ -476,7 +531,7 @@ export function images(resolve: ImageResolver): CoreFeature {
     reveal: "never",
     theme: [linkText, imageRendering(resolve), EditorView.baseTheme({
       ".cm-lp-image": { display: "inline-flex", verticalAlign: "bottom", position: "relative",
-        maxWidth: "100%", borderRadius: "8px", textAlign: "center", cursor: "default" },
+        maxWidth: "100%", overflowWrap: "anywhere", borderRadius: "8px", textAlign: "center", cursor: "default" },
       ".cm-lp-missing:only-of-type": { width: "100%", paddingBlock: ".5em", background: "#8881" },
       ".cm-lp-cell-image": { maxWidth: "100%", verticalAlign: "middle", borderRadius: "4px" },
       ".cm-lp-image img": { display: "block", maxWidth: "100%", borderRadius: "inherit" },

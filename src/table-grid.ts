@@ -2,6 +2,7 @@ import { isolateHistory, redo, undo } from "@codemirror/commands"
 import { EditorSelection, Text, Transaction, type SelectionRange } from "@codemirror/state"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
+import { blockMenu, isImageCommand, runImageCommand } from "./block-menu.js"
 import { activateLink } from "./markers.js"
 import { isFormat } from "./format.js"
 import { measurePoint, cellFormatter, cellTarget, paint, place, startEditing, type Placement } from "./table-cell.js"
@@ -191,7 +192,7 @@ export class TableGrid {
   }
 
   private action(command: TableCommand, pos: Cell, selection?: TableSelection, text?: SelectionRange | null) {
-    if (!this.live() || isTargetCommand(command)) return
+    if (!this.live() || isTargetCommand(command) || isImageCommand(command)) return
     if (command === "source") return this.reveal(this.from, this.to)
     if (text && this.textAction(command, pos, text)) return
     if (isFormat(command)) return this.transform(selection ?? bounds(pos), cellFormatter(command), !!selection)
@@ -380,11 +381,19 @@ export class TableGrid {
     const area = this.area?.bounds
     const editor = !area && same(this.editing?.pos, pos) ? this.editing?.editor : null
     const onPadding = !!editor && !keyboard && !editor.contentDOM.contains(event.target as Node)
-    const offset = editor && !onPadding ? keyboard ? editor.state.selection.main.head : editor.posAtCoords(event) : null
+    const block = editor && !onPadding ? blockMenu(editor, keyboard ? undefined : event.target as Element, () => {
+      if (before !== this.view.state.doc || !this.live()) return
+      if (this.editing?.editor !== editor) {
+        this.enter(pos, null)
+        this.editing?.editor.dispatch({ selection: editor.state.selection })
+      }
+      return this.editing?.editor
+    }) : undefined
+    const offset = editor && !onPadding && !block ? keyboard ? editor.state.selection.main.head : editor.posAtCoords(event) : null
     const value = editor?.state.doc.toString() ?? cellText(this.text(pos))
     const target = editor && offset != null ? textTarget(editor.state, offset) :
       !editor && !keyboard && !area ? cellTarget(this.view, this.cell(pos), event, value) : null
-    if (editor && !keyboard && !onPadding && editor.state.selection.main.empty) {
+    if (editor && !keyboard && !onPadding && !block && editor.state.selection.main.empty) {
       // A context click can target a word. An existing text selection
       // remains intact even when the pointer is over a different word.
       if (offset != null) editor.dispatch({ selection: { anchor: offset } })
@@ -392,12 +401,13 @@ export class TableGrid {
     const textSelection = editor?.state.selection.main ?? null
     const context: TableContext = {
       kind: area ? "selection" : editor ? "text" : "cell", textSelection,
-      trigger: keyboard ? "keyboard" : "pointer", onPadding, target,
+      trigger: keyboard ? "keyboard" : "pointer", onPadding, target: block?.target.kind === "image" ? block.target : target,
       cellText: value, alignment: this.model.getAlignment(pos.col),
       view: this.view, cell: this.cell(pos), row: pos.row, column: pos.col, rowCount: this.model.rows.length,
       columnCount: this.model.width, text: this.text(pos), selection: area ? { ...area } : null,
       run: command => {
         if (before !== this.view.state.doc || !this.live()) return
+        if (isImageCommand(command)) return void runImageCommand(block, command)
         if (!isTargetCommand(command)) return this.action(command, pos, area, textSelection)
         if (!target) return
         if (command === "openLink" || command === "copyUrl") return void runTarget(this.view, command, target, event)
@@ -412,7 +422,7 @@ export class TableGrid {
         }, !!area)
       },
     }
-    this.closeMenu = showMenu(event, context, this.options, keyboard) ?? undefined
+    this.closeMenu = showMenu(event, context, this.options, keyboard, block?.items) ?? undefined
   }
 
   private leave(before: boolean) {
