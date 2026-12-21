@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language"
 import { Facet, StateField, type EditorSelection, type EditorState, type Range, type Transaction } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView } from "@codemirror/view"
-import type { SyntaxNode, Tree } from "@lezer/common"
+import { IterMode, NodeProp, type SyntaxNode, type Tree } from "@lezer/common"
 import { previewMode, previewSelection } from "./index.js"
 import { renderedLine } from "./markers.js"
 import { parentEditor } from "./inline-editor.js"
@@ -9,7 +9,32 @@ import { parentEditor } from "./inline-editor.js"
 // All installed block features share one walk of the current parse tree.
 // Do not retain nodes for features the host didn't install.
 const wanted = Facet.define<readonly string[], ReadonlySet<string>>({ combine: lists => new Set(lists.flat()) })
+// Lezer reuses unchanged subtrees even after an edit moves them to a
+// new offset. A subtree without a requested node stays empty. Cache only
+// this fact, never a SyntaxNode pointing at the old document.
+const empty = new WeakMap<Tree, ReadonlySet<string>>()
 const cache = new WeakMap<Tree, { names: ReadonlySet<string>, nodes: Map<string, SyntaxNode[]> }>()
+
+function containsPreview(tree: Tree, names: ReadonlySet<string>, depth = 0): boolean {
+  if (empty.get(tree) === names) return false
+  // A positive result falls back to the normal Lezer cursor, including
+  // for deeply nested syntax and mounted languages supplied by the host.
+  if (depth >= 32 || names.has(tree.type.name) || tree.prop(NodeProp.mounted)) return true
+  if (tree.type.name !== "FencedCode" && tree.type.name !== "CodeBlock") {
+    for (const child of tree.children) {
+      if ("children" in child) {
+        if (containsPreview(child, names, depth + 1)) return true
+      } else {
+        // TreeBuffer stores a flat sequence of type, start, end and endIndex.
+        const { buffer, set } = child
+        for (let i = 0; i < buffer.length; i += 4)
+          if (names.has(set.types[buffer[i]].name)) return true
+      }
+    }
+  }
+  if (tree.children.length) empty.set(tree, names)
+  return false
+}
 
 export function previewNodes(state: EditorState, type: string): readonly SyntaxNode[] {
   const tree = syntaxTree(state)
@@ -18,10 +43,14 @@ export function previewNodes(state: EditorState, type: string): readonly SyntaxN
   if (index?.names !== names) {
     const nodes = new Map<string, SyntaxNode[]>()
     for (const name of names) nodes.set(name, [])
-    tree.iterate({ enter(n) {
-      if (n.name === "FencedCode" || n.name === "CodeBlock") return false
-      nodes.get(n.name)?.push(n.node)
-    } })
+    tree.iterate({
+      mode: IterMode.IncludeAnonymous,
+      enter(n) {
+        if (n.name === "FencedCode" || n.name === "CodeBlock") return false
+        if (n.tree && n.type.isAnonymous && !containsPreview(n.tree, names)) return false
+        nodes.get(n.name)?.push(n.node)
+      },
+    })
     cache.set(tree, index = { names, nodes })
   }
   return index.nodes.get(type) ?? []

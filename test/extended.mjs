@@ -495,6 +495,37 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("visible fold arrows follow scrolling, adjacent headings and indentation across blank rows", async () => {
+    const lines = ["# Empty","# Parent","text","","  child","","# Next","## Nested","body","",
+      "- item","    - subitem","","Title","=====","last line",""]
+    const doc = (lines.join("\n") + "\n").repeat(44)
+    const result = await page.evaluate(async ([doc, count]) => {
+      mount(doc,{})
+      view.dom.style.height = "420px"
+      const errors = []
+      const expected = new Set([1,2,6,7,10,13])
+      let checked = 0
+      for (const style of ["live", "source"]) {
+        mode(style)
+        for (const i of [1,79,147,233,324,432,619,725,372,5]) {
+          view.dispatch({selection:{anchor:view.state.doc.line(i).from},scrollIntoView:true})
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          for (const line of view.contentDOM.querySelectorAll(":scope > .cm-line")) {
+            const row = view.state.doc.lineAt(view.posAtDOM(line))
+            if (row.from >= parsed()) continue
+            const button = line.querySelector(".cm-lp-fold")
+            if (!!button !== expected.has((row.number-1) % count)) errors.push([style,row.number,row.text])
+            checked++
+          }
+        }
+      }
+      return {errors,checked}
+    }, [doc,lines.length])
+    assert.deepEqual(result.errors, [])
+    assert.ok(result.checked > 250)
+    assert.equal(await read(), doc)
+  })
+
   await t.test("folding nested lists and headings, including switching to Source", async () => {
     const doc = "# A\n\n- top\n    - child\n\n## B\n\ntext\n\n# C\n\nend"
     await mount(doc)

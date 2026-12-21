@@ -31,13 +31,17 @@ const cache = new WeakMap<Tree, {
 
 // Heading folds include trailing blank lines. Indentation folds stop at the
 // last indented non-blank line, even outside lists (e.g. footnotes and code).
-function sections(state: EditorState, tree = syntaxTree(state)) {
+function sections(state: EditorState, tree = syntaxTree(state), visible?: { first: Line, last: Line }) {
   const { doc, tabSize } = state
   const config = state.facet(settings)
   const cached = cache.get(tree)
   if (cached?.doc === doc && cached.tabSize === tabSize && cached.config === config) return cached.sections
+  // An indicator only needs to know whether a fold has a body. The next
+  // line can end a heading immediately. The next nonblank line determines
+  // whether the last visible item has indented children.
+  const startAt = visible?.first.from ?? 0, through = visible?.last.to ?? doc.length
   const headings = new Map<number, number>()
-  if (config.headings !== false) tree.iterate({ enter(n) {
+  if (config.headings !== false) tree.iterate({ from: startAt, to: Math.min(doc.length, through + 2), enter(n) {
     if (n.name === "Document" || n.name === "BlockComment") return
     const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
     if (!heading) return false
@@ -56,8 +60,8 @@ function sections(state: EditorState, tree = syntaxTree(state)) {
   const parents: Section[] = []
   const indents: { width: number, section: Section }[] = []
   let previous: { width: number, from: number, to: number } | undefined
-  let from = 0
-  for (const text of doc.iterLines()) {
+  let from = startAt
+  for (const text of doc.iterLines(visible?.first.number)) {
     const start = from, to = start + text.length
     from = to + 1
     const first = text.search(/\S/)
@@ -79,10 +83,11 @@ function sections(state: EditorState, tree = syntaxTree(state)) {
       parents.push(section)
       result.set(start, section)
     }
+    if (start > through) break
   }
   if (previous) for (const entry of indents) entry.section.to = previous.to
   for (const [pos, section] of result) if (section.to <= section.from) result.delete(pos)
-  cache.set(tree, { doc, tabSize, config, sections: result })
+  if (!visible) cache.set(tree, { doc, tabSize, config, sections: result })
   return result
 }
 
@@ -200,10 +205,11 @@ class Arrow extends WidgetType {
 
 function arrows(view: EditorView) {
   const { state } = view
-  const index = sections(state)
-  const ranges: Range<Decoration>[] = []
+  const tree = syntaxTree(state), ranges: Range<Decoration>[] = []
   for (const { from, to } of view.visibleRanges) {
-    for (let i = state.doc.lineAt(from).number, end = state.doc.lineAt(to).number; i <= end; i++) {
+    const first = state.doc.lineAt(from), last = state.doc.lineAt(to)
+    const index = sections(state, tree, { first, last })
+    for (let i = first.number; i <= last.number; i++) {
       const line = state.doc.line(i)
       if (line.from < from) continue
       const folded = foldAt(state, line)

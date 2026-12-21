@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { EditorSelection, EditorState } from "@codemirror/state"
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { ensureSyntaxTree } from "@codemirror/language"
 import { core } from "pickaxe-md/core"
@@ -71,4 +71,33 @@ test("incremental block ranges match a fresh parse across edits, nested blocks a
   check({ changes: { from: at("| A"), insert: "\n" } })
   check({ changes: { from: at("</kbd>"), to: at("</kbd>") + 6 } })
   check({ changes: { from: at(" and "), insert: "</kbd>" } })
+})
+
+test("reused Markdown subtrees follow feature changes and edits far from the viewport", () => {
+  const part = "**bold** [link](https://example.com) and inline code `x`\n\n"
+  const prose = part.repeat(100)
+  const raw = "> [!info] Details\n> body\n\n![pic](pic.png) <em>italics</em>\n\n" +
+    "| A | B |\n| --- | --- |\n| a | b |\n\n"
+  const doc = prose + raw + prose + raw + prose
+  const optional = new Compartment(), base = core({ features: [tables, images(() => undefined)] })
+  const blocks = [callouts, htmlBlocks(() => true)]
+  function complete(state) {
+    assert.ok(ensureSyntaxTree(state, state.doc.length, 2000))
+    return state.update({}).state
+  }
+  let state = complete(EditorState.create({ doc, extensions: [base, optional.of([])] }))
+  function check(spec, enabled = true) {
+    state = complete(state.update(spec).state)
+    const fresh = complete(EditorState.create({
+      doc: state.doc, selection: state.selection, extensions: [base, enabled ? blocks : []],
+    }))
+    assert.deepEqual(snapshot(state), snapshot(fresh))
+  }
+  check({ changes: { from: 0, insert: "First\n\n" } }, false)
+  check({ effects: optional.reconfigure(blocks) })
+  check({ changes: { from: state.sliceDoc().indexOf("**bold**", prose.length * 2), insert: raw } })
+  check({ changes: { from: 0, insert: "~~~\n" } })
+  check({ changes: { from: 0, to: 4 } })
+  check({ selection: { anchor: state.sliceDoc().lastIndexOf("italics") } })
+  check({ effects: optional.reconfigure([]) }, false)
 })
