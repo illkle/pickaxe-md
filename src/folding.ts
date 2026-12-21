@@ -1,3 +1,4 @@
+import { nativeSelection } from "./dom-selection.js"
 import { countColumn, EditorState, Facet, Prec, type Extension, type Line, type Range, type StateEffect } from "@codemirror/state"
 import { codeFolding, ensureSyntaxTree, foldedRanges, foldEffect, foldService, syntaxTree, unfoldAll, unfoldCode, unfoldEffect } from "@codemirror/language"
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
@@ -279,7 +280,7 @@ function nativeDelete(event: InputEvent, view: EditorView) {
   // At the end of a fold both sides of CM's trailing widget buffer map
   // to the same Markdown offset. Chrome joins the next line on deletion
   // from the far side. Put the native endpoint right beside the ellipsis.
-  const selection = view.dom.ownerDocument.getSelection()
+  const selection = nativeSelection(view.dom)
   if (!selection?.anchorNode || !selection.focusNode) return false
   const offset = (node: Node, pos: number) => {
     const marker = node.childNodes[pos - 2] as Element | undefined

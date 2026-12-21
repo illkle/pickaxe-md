@@ -1,3 +1,4 @@
+import { nativeSelection } from "./dom-selection.js"
 import { Facet, StateField, type EditorState, type Line, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
 import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common"
@@ -198,7 +199,7 @@ export function linkGestures(resolve: LinkResolver) {
       if (event.button || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || view.composing) return false
       const link = resolve(view, event, false)
       if (!link) return false
-      const selection = view.dom.ownerDocument.getSelection()
+      const selection = nativeSelection(view.dom)
       const target = event.target as Element
       if (selection && !selection.isCollapsed && (target.contains(selection.anchorNode) || target.contains(selection.focusNode))) return false
       link.activate()

@@ -1,3 +1,4 @@
+import { nativeRange, nativeSelection } from "./dom-selection.js"
 import { isolateHistory, redo, undo } from "@codemirror/commands"
 import { EditorSelection, EditorState, Text, Transaction, type SelectionRange } from "@codemirror/state"
 import { selectionStyles } from "./format-state.js"
@@ -27,8 +28,7 @@ function inside({ top, bottom, left, right }: TableSelection, { row, col }: Cell
 // a host action before the asynchronous selectionchange reaches CM. Do
 // not round-trip through MouseEvent.clientX, which loses subpixel data.
 function menuSelection(editor: EditorView) {
-  const root: DocumentOrShadowRoot & { getSelection?(): Selection | null } = editor.root
-  const native = root.getSelection?.() ?? editor.dom.ownerDocument.getSelection()
+  const native = nativeSelection(editor.dom)
   if (editor.hasFocus && native?.isCollapsed && native.anchorNode && editor.contentDOM.contains(native.anchorNode))
     return EditorSelection.cursor(editor.posAtDOM(native.anchorNode, native.anchorOffset))
   return editor.state.selection.main
@@ -681,11 +681,14 @@ export class TableGrid {
 
   // Save the visual endpoints before replacing the rendered label. The
   // embedded editor measures them with its own folding and inline styles.
-  private finishDrag(origin: Cell, down: PointerEvent) {
+  private finishDrag(origin: Cell, down: PointerEvent, boundary?: Range) {
     const area = this.area
     if (same(this.editing?.pos, origin) || !this.live()) return
-    const selection = this.box.ownerDocument.getSelection()
-    const inside = !!selection && this.box.contains(selection.anchorNode)
+    const selection = nativeSelection(this.box)
+    let range = nativeRange(this.box, selection)
+    if (range?.collapsed && area && boundary) range = boundary
+    const inside = !!selection && this.box.contains(selection.anchorNode) ||
+      !!area && !!range && range.intersectsNode(this.table)
     // A drag out of the first/last row can leave a collapsed DOM caret
     // in the surrounding note. Its vertical position still gives us the
     // correct end of the origin cell.
@@ -695,8 +698,7 @@ export class TableGrid {
     // the table. Their rectangles would move the caret to the opposite
     // end of the origin cell. Restrict only the measurement, not the
     // browser's selection, and fall back to the press for an empty range.
-    const range = selection?.rangeCount && (inside || outside)
-      ? selection.getRangeAt(0).cloneRange() : null
+    if (!inside && !outside) range = null
     if (range && !range.collapsed && range.intersectsNode(this.table)) {
       if (!this.table.contains(range.startContainer)) range.setStart(this.table, 0)
       if (!this.table.contains(range.endContainer)) range.setEnd(this.table, this.table.childNodes.length)
@@ -748,15 +750,25 @@ export class TableGrid {
         this.ignoreClick = true
       } else this.deselect()
       if (event.pointerType === "touch") return
-      let moved = false
+      let moved = false, boundary: Range | undefined
       this.drag(event, pointer => {
         const next = closestCell(this.table, pointer.clientX, pointer.clientY)
         moved = true
-        if (same(pos, next) && !this.ignoreClick) return
+        if (same(pos, next)) {
+          boundary = undefined
+          if (!this.ignoreClick) return
+        } else if (!extend && this.area && !same(this.area.head, next) && !boundary && "host" in this.view.root) {
+          // In a shadow root Chrome moves a collapsed caret to the next
+          // selectable cell whenever a rectangle grows. Preserve the first
+          // boundary before the next row or column covers that position.
+          const native = nativeSelection(this.box)
+          if (native?.rangeCount && native.isCollapsed && this.table.contains(native.anchorNode))
+            boundary = native.getRangeAt(0).cloneRange()
+        }
         this.ignoreClick = true
         this.select(origin, next)
       }, () => {
-        if (!extend && moved) this.finishDrag(origin, event)
+        if (!extend && moved) this.finishDrag(origin, event, boundary)
       })
     }
     cell.onclick = event => {

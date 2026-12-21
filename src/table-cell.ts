@@ -1,3 +1,4 @@
+import { nativeSelection } from "./dom-selection.js"
 import { parser } from "@lezer/markdown"
 import type { SyntaxNode } from "@lezer/common"
 import { EditorView, keymap, type Command, type ViewUpdate } from "@codemirror/view"
@@ -91,7 +92,7 @@ export function measurePoint(cell: HTMLElement, event: MouseEvent) {
     const rect = target.getBoundingClientRect()
     return event.clientX <= rect.x + rect.width / 2 ? image.from : image.to
   }
-  const selection = cell.ownerDocument.getSelection()
+  const selection = nativeSelection(cell)
   if (selection?.rangeCount && selection.isCollapsed && cell.contains(selection.anchorNode)) {
     const rect = selection.getRangeAt(0).getClientRects()[0]
     if (rect) return { x: rect.left, y: rect.top + rect.height / 2 }

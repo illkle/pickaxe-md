@@ -15,7 +15,7 @@ test("Table interactions in Chrome", async t => {
       import { internalLinks } from "pickaxe-md/internal"
       import { htmlBlocks, richPaste } from "pickaxe-md/html"
       import { undo, redo } from "@codemirror/commands"
-      window.mount = (doc, kind) => {
+      window.mount = (doc, kind, parent = document.body) => {
         window.view?.destroy()
         window.events = []
         const options = kind === "native" ? {contextMenu:false} : kind === "custom" ? {
@@ -38,7 +38,7 @@ test("Table interactions in Chrome", async t => {
             return Promise.resolve(items)
           },
         } : {}
-        window.view = new EditorView({ parent: document.body, doc,
+        window.view = new EditorView({ parent, doc,
           extensions: [core({appearance:"dark", features:[createTables(options),
             internalLinks(kind === "links" ? {open:ref=>events.push(ref.path)} : {})],
             onOpenLink:kind === "links" ? url=>events.push(url) : undefined}), richPaste(),
@@ -70,7 +70,7 @@ test("Table interactions in Chrome", async t => {
       window.redo = () => redo(view)
       window.cellLocked = () => !!EditorView.findFromDOM(document.querySelector(".cm-lp-cell-editor"))?.state.readOnly
       window.cell = () => {
-        const node = document.querySelector(".cm-lp-cell-editor")
+        const node = view.dom.querySelector(".cm-lp-cell-editor")
         if (!node) return null
         const editor = EditorView.findFromDOM(node)
         const { anchor, head } = editor.state.selection.main
@@ -124,6 +124,47 @@ test("Table interactions in Chrome", async t => {
     await page.mouse.move(...await point(to), { steps: 8 })
     await page.mouse.up()
   }
+
+  await t.test("text and rectangular drags keep the same endpoints in a closed shadow root", async () => {
+    const doc = "intro\n\n| Alpha | Bravo | Gamma |\n| ----- | ----- | ----- |\n" +
+      "| Delta | Echo  | Foxt  |\n| Green | Hotel | Indio |\n\nend"
+    const gesture = async (shadow, from, to) => {
+      const [a,b] = await page.evaluate(async ([doc,shadow,from,to]) => {
+        document.querySelector("#table-host")?.remove()
+        const host = document.body.appendChild(document.createElement("section"))
+        host.id = "table-host"
+        const root = shadow ? host.attachShadow({mode:"closed"}) : host
+        mount(doc,"",root.appendChild(document.createElement("div")))
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        return [from,to].map(([index,x]) => {
+          const label = view.dom.querySelectorAll(".cm-lp-cell-text")[index]
+          const range = document.createRange()
+          range.selectNodeContents(label)
+          const r = range.getBoundingClientRect()
+          return [r.left + r.width*x, r.top + r.height/2]
+        })
+      },[doc,shadow,from,to])
+      await page.mouse.move(...a)
+      await page.mouse.down()
+      await page.mouse.move(...b,{steps:5})
+      await page.mouse.up()
+      assert.equal(await read(),doc)
+      return page.evaluate(() => [cell(),view.dom.querySelectorAll("[aria-selected=true]").length,
+        parentSelection().anchor,parentSelection().head])
+    }
+    for (const [from,to,size] of [
+      [[0,.22],[0,.85],0], [[3,.85],[3,.22],0],
+      [[0,.22],[1,.65],2], [[0,.85],[8,.3],9], [[8,.85],[2,.3],3],
+      [[2,.15],[0,.71],3], [[6,.83],[8,.3],3],
+    ]) {
+      const expected = await gesture(false,from,to)
+      assert.ok(expected[0])
+      assert.equal(expected[1],size)
+      if (!size) assert.notEqual(expected[0][3],expected[0][4])
+      assert.deepEqual(await gesture(true,from,to),expected)
+    }
+    await page.evaluate(() => document.querySelector("#table-host").remove())
+  })
 
   await t.test("inactive cells render decoded labels without changing Markdown or fetching embedded resources", async () => {
     const rows = [

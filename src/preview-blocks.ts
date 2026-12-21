@@ -1,3 +1,4 @@
+import { nativeSelection } from "./dom-selection.js"
 import { syntaxTree } from "@codemirror/language"
 import { Facet, StateField, type EditorSelection, type EditorState, type Range, type Transaction } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView } from "@codemirror/view"
@@ -156,7 +157,7 @@ export function revealOnClick(view: EditorView, box: HTMLElement, length: number
     // label. Its click is retargeted to the details element itself.
     if (event.detail > 1 || event.shiftKey || event.defaultPrevented || target.closest("summary") ||
         target.matches("details:not(:has(> summary))")) return
-    const selection = doc.getSelection()
+    const selection = nativeSelection(box)
     if (selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode))) return
     // A click near an edge can put the native caret directly before or
     // after the widget, revealing the source and unmounting it first.

@@ -1,3 +1,4 @@
+import { nativeSelection } from "./dom-selection.js"
 import { previewSelection } from "./index.js"
 import { EditorSelection, EditorState, Text, StateEffect, StateField, type ChangeSpec } from "@codemirror/state"
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, type Command } from "@codemirror/view"
@@ -214,13 +215,13 @@ const gestures = ViewPlugin.fromClass(class {
       const target = event.target as Element
       if (target.closest(interactive)) return
       const box = target.closest<HTMLElement>(outerBox)
-      if (!box || view.composing || !doc.getSelection()?.isCollapsed) return
+      if (!box || view.composing || !nativeSelection(box)?.isCollapsed) return
       const toggle = target.closest(".cm-lp-callout-title")?.querySelector<HTMLButtonElement>("button.cm-lp-callout-icon")
       if (toggle) { toggle.click(); return }
       if (event.detail > 1) return
       const before = view.state.doc
       this.pending = win.setTimeout(() => {
-        if (box.isConnected && view.state.doc === before && !view.composing && doc.getSelection()?.isCollapsed)
+        if (box.isConnected && view.state.doc === before && !view.composing && nativeSelection(box)?.isCollapsed)
           box.querySelector<HTMLButtonElement>(".cm-lp-callout-edit")?.click()
       }, 150)
     }, options)
