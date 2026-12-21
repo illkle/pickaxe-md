@@ -21,10 +21,12 @@ function stops(state: EditorState) {
   const add = (from: number, to: number) => {
     if (to > from) { edge(from, 1); edge(to, -1) }
   }
-  const lines = (from: number, to: number) => {
-    for (let i = state.doc.lineAt(from).number, last = state.doc.lineAt(to).number; i <= last; i++) {
+  const lines = (from: number, to: number, trim = false) => {
+    const first = state.doc.lineAt(from).number, last = state.doc.lineAt(to).number
+    for (let i = first; i <= last; i++) {
       const row = state.doc.line(i)
-      add(Math.max(row.from, from), Math.min(row.to, to))
+      const offset = trim && i !== first ? /^[ \t]*/.exec(row.text)![0].length : 0
+      add(Math.max(row.from + offset, from), Math.min(row.to, to))
     }
   }
   const text = (from: number, to: number) => state.doc.sliceString(from, to)
@@ -34,12 +36,24 @@ function stops(state: EditorState) {
     const { name, from, to } = n
     if (from < prefixEnd && to <= prefixEnd) return false
     if (literalInline(n.node)) return false
-    if (span.test(name)) add(from, to)
-    else if (/^(ATX|Setext)Heading\d$/.test(name)) {
+    if (name === "OpenInlineNote") {
+      add(from, to)
+      edge(from + 2)
+    } else if (span.test(name)) {
+      // Formatting that continues on the next line starts a new token
+      // after the indentation, even when Lezer gives us one inline node.
+      if (state.doc.lineAt(from).to < to) lines(from, to, true)
+      else add(from, to)
+    } else if (/^(ATX|Setext)Heading\d$/.test(name)) {
       if (!name.startsWith("ATX") || !/^#+\t/.test(text(from, Math.min(to, from + 7)))) lines(from, to)
     } else if (name === "FencedCode" || name === "CodeBlock") {
       lines(from, to)
       if (name === "CodeBlock") {
+        // A reference at the start of indented code has a distinct
+        // opening marker. The remainder is a single code token.
+        const row = state.doc.lineAt(from)
+        const start = /^(?:!?\[\[(?=.*?\]\])|\[\^(?=[^\]\s]*\])|\^\[)/.exec(row.text.slice(from - row.from))
+        if (start) edge(from + start[0].length)
         for (let i = state.doc.lineAt(from).number + 1; i <= state.doc.lines; i++) {
           const row = state.doc.line(i)
           const indent = /^[ \t]+/.exec(row.text)
@@ -70,6 +84,17 @@ function stops(state: EditorState) {
       add(from, to + color.length)
     } else if (name === "URL" || name === "LinkTitle") {
       const parent = n.node.parent?.name
+      if (parent === "LinkReference") {
+        const label = n.node.parent!
+        const url = label.getChild("URL")
+        // A filename in a definition is plain prose. As with a note,
+        // only a recognized address or its title adds a separate stop.
+        if (url && state.doc.lineAt(label.from).from === label.from && text(label.from, label.from + 2) !== "[^" &&
+            !/^(?:<|www\.|(?:https?|ftp|mailto|file|ssh|sftp|tel|sms|wss?):)/i.test(text(url.from, url.to))) {
+          if (text(from, from + 1) === "#") { add(from, to); edge(from + 1) }
+          return false
+        }
+      }
       if (parent !== "Link" && parent !== "Image") add(from, to)
       if (name === "URL" && parent === "LinkReference" && text(from, from + 1) === "<") {
         edge(from + 1)
@@ -100,11 +125,11 @@ function stops(state: EditorState) {
         if (text(from + pipe - 1, from + pipe) === "\\") edge(from + pipe - 1)
         add(from + pipe, from + pipe + 1)
       }
-    } else if (name === "NoteRef" || name === "NoteLabel" || name === "InlineNote" || name === "OpenInlineNote") {
+    } else if (name === "NoteRef" || name === "NoteLabel" || name === "InlineNote") {
       const end = name === "NoteLabel" ? from + text(from, to).trimEnd().length : to
       add(from, end)
       edge(from + 2)
-      if (name !== "OpenInlineNote") edge(end - (name === "NoteLabel" ? 2 : 1))
+      edge(end - (name === "NoteLabel" ? 2 : 1))
     } else if (name === "NoteDefinition") {
       // Only the label and indentation have a style. Plain prose at the
       // end of the definition is reached from within the same line.
@@ -154,7 +179,7 @@ function jump(right: boolean, extend: boolean): Command {
       // Within a sparse block, reach its edge before jumping out.
       if (forward && r.head < line.to && head > line.to || !forward && r.head > line.from && head < line.from) {
         for (let n = syntaxTree(state).resolve(line.to, -1); n.parent; n = n.parent) {
-          if (n.name === "NoteDefinition" || n.name === "ListItem" ||
+          if (n.name === "NoteDefinition" || n.name === "ListItem" || n.name === "LinkReference" && n.from === line.from ||
             forward && /^ATXHeading/.test(n.name) && /^#{1,6}(?: |$)/.test(line.text)) {
             head = forward ? line.to : line.from
             break

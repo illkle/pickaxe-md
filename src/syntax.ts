@@ -1,4 +1,4 @@
-import { Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
+import { InlineContext, Strikethrough, TaskList, type BlockContext, type Line, type MarkdownConfig, type MarkdownExtension } from "@lezer/markdown"
 import { singleLineHeadings } from "./setext.js"
 import { formattingRuns } from "./inline-runs.js"
 import { flowTags, textTags } from "./html-tags.js"
@@ -49,11 +49,47 @@ function addressEnd(text: string, start: number, canEmail: boolean) {
 }
 
 const lastAt = new WeakMap<object, number>()
+const breaks = new WeakMap<InlineContext, number>()
 const syntax: MarkdownConfig = {
   defineNodes: ["Highlight", "HighlightMark", "Hashtag", "InlineComment", "OpenCode",
-    "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun",
+    "OpenStrong", "OpenItalic", "OpenStrike", "OpenHighlight", "OpenMark", "LiteralRun", "OpenLink",
     { name: "BlockComment", block: true }],
   parseInline: [{
+    // A link in the editor cannot consume the next line. Let Lezer
+    // parse each fragment independently if a closing bracket arrives
+    // after a line break. Delimiters in code and escapes stay protected.
+    name: "LineLinks", before: "LinkEnd",
+    parse(cx, ch, pos) {
+      if (ch !== 93) return -1
+      let last = breaks.get(cx)
+      if (last == null) breaks.set(cx, last = cx.text.lastIndexOf("\n") + cx.offset)
+      if (last < cx.offset) return -1
+      const index = cx.findOpeningDelimiter(InlineContext.linkStart)
+      if (index == null) return -1
+      const open = cx.getDelimiterAt(index)!
+      if (open.from > last) return -1
+      const newline = cx.text.indexOf("\n", open.to - cx.offset) + cx.offset
+      if (newline > pos) {
+        const next = cx.char(pos + 1)
+        if (next !== 40 && next !== 91) return -1
+        const close = cx.text.indexOf(next === 40 ? ")" : "]", pos + 2 - cx.offset)
+        if (close < 0 || close + cx.offset < newline) return -1
+      }
+      if ((cx.findOpeningDelimiter(InlineContext.imageStart) ?? -1) > index) return -1
+      const mark = cx.elt("LinkMark", open.from, open.to)
+      const content = cx.takeContent(index)
+      if (newline > pos)
+        return cx.addElement(cx.elt("Link", open.from, pos + 1, [mark, ...content, cx.elt("LinkMark", pos, pos + 1)]))
+      cx.addElement(cx.elt("OpenLink", open.from, newline,
+        [mark, ...cx.parser.parseInline(cx.slice(open.to, newline), open.to)]))
+      let from = newline + 1
+      for (const line of cx.slice(from, pos + 1).split("\n")) {
+        for (const token of cx.parser.parseInline(line, from)) cx.addElement(token)
+        from += line.length + 1
+      }
+      return pos + 1
+    },
+  }, {
     name: "OpenHTMLComment", before: "HTMLTag",
     parse(cx, ch, pos) {
       if (ch !== 60 || cx.slice(pos, pos + 4) !== "<!--" ||

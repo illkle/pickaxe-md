@@ -1197,6 +1197,80 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), nested)
   })
 
+  await t.test("word and line selections retain source boundaries beside hidden tags and labels", async () => {
+    const syntax = await page.evaluate(() => /Mac/.test(navigator.platform) ? "Control" : "Alt")
+    for (const [doc, start, shortcut, expected] of [
+      ["[^abc]: hello", 8, "Shift+ArrowLeft", 7],
+      ["[^abc]: hello", 8, "Shift+ArrowUp", 2],
+      ["[^abc]: hello", 8, "Shift+Home", 0],
+      ["*a #tag b*", 5, "Shift+End", 10],
+      ["*a #tag b*", 5, "Shift+ArrowDown", 9],
+      ["*a #tag b*", 5, "Shift+ArrowUp", 1],
+      ["*a #tag b*", 5, "Shift+Home", 0],
+      ["*a #tag b*", 1, "Shift+ArrowDown", 10],
+      ["*a #tag b\n next*", 9, "Shift+ArrowUp", 0],
+      ["^[unfinished *note*", 0, syntax + "+ArrowRight", 2],
+      ["*a word\n next*", 2, syntax + "+ArrowRight", 7],
+      ["*a word\n next*", 12, "Shift+" + syntax + "+ArrowLeft", 9],
+      ["[id]: url\nnext", 6, syntax + "+ArrowRight", 9],
+      ["next`", 2, syntax + "+ArrowRight", 4],
+      ["next`", 2, "Shift+" + syntax + "+ArrowRight", 5],
+      ["next`", 2, "End", 5],
+    ]) {
+      await mount(doc)
+      await cursor(start)
+      await key.press(shortcut)
+      const anchor = shortcut.startsWith("Shift+") ? start : expected
+      const range = await page.evaluate(() => {
+        const { anchor, head } = view.state.selection.main
+        return [anchor, head]
+      })
+      assert.deepEqual(range, [anchor, expected], JSON.stringify([doc, start, shortcut]))
+      assert.equal(await read(), doc)
+    }
+    await mount("*a word\n next*")
+    await cursor(8)
+    assert.deepEqual(await get(".cm-line").allTextContents(), ["a word", " next"])
+    await key.press("ArrowRight")
+    assert.equal(await get(".cm-line").last().textContent(), " next*")
+  })
+
+  await t.test("a newline in a link never hides a line break or disables editing", async () => {
+    const doc = "top\n\n[title](local.md)\n\nend"
+    await mount(doc)
+    await cursor(doc.indexOf("local.md"))
+    await key.press("Enter")
+    const split = doc.replace("](local", "](\nlocal")
+    assert.equal(await read(), split)
+    await cursor(0)
+    assert.deepEqual(await get(".cm-line").allTextContents(), ["top", "", "title(", "local.md)", "", "end"])
+    await mode("source")
+    assert.deepEqual(await get(".cm-line").allTextContents(), split.split("\n"))
+    await mode("live")
+    assert.ok(await run("undo"))
+    assert.equal(await read(), doc)
+    await cursor(0)
+    await get(".cm-lp-internal").click()
+    assert.ok(await page.evaluate(() => events.some(e => e.path === "local.md")))
+
+    for (const [markdown, visible] of [
+      ["[one\ntwo](url)", "[one\ntwo](url)"],
+      ["[t](x\n)", "t(x\n)"],
+      ["[t](x\n 'title')", "t(x\n 'title')"],
+      ["[one\n **two**](url)", "[one\n two](url)"],
+      ["[ref][id\nother]", "ref[id\nother]"],
+      ["[a](\n  https://a\n)", "a(\n  https://a\n)"],
+    ]) {
+      const original = "top\n\n" + markdown + "\n\nend"
+      await mount(original)
+      assert.deepEqual(await get(".cm-line").allTextContents(), ["top", "", ...visible.split("\n"), "", "end"])
+      await mode("source")
+      assert.deepEqual(await get(".cm-line").allTextContents(), original.split("\n"))
+      await mode("live")
+      assert.equal(await read(), original)
+    }
+  })
+
   await t.test("footnotes after a paragraph, unfinished notes and nested link brackets keep distinct targets", async () => {
     const doc = "Intro\n\nword[^item]\n[^item]:**answer**\n    details\n\n  [^other]: outside\n\n^[a [link](https://a) and [[t|alias]] with `]` and \\] here]\n\n^[unfinished *text*\nnext"
     await mount(doc)

@@ -6,6 +6,7 @@ import { formattingSpans } from "./inline-runs.js"
 import { literalInline, markStyled } from "./inline-literals.js"
 
 const hidden = Decoration.replace({ previewPrefix: true })
+const emptyCode = Decoration.replace({ previewEmptyCode: true })
 const shown = Decoration.mark({ class: "cm-lp-mark cm-lp-inline-mark" })
 const escape = Decoration.mark({ class: "cm-lp-mark" })
 const runStyles = { bold: "strong", italic: "em", strikethrough: "strike", highlight: "highlight" }
@@ -85,6 +86,7 @@ export const inline: PreviewFeature = {
     }
     if (active) ranges.push(shown.range(open.from, start))
     if (closing) ranges.push(shown.range(end, node.to))
-    if (!active || !closing) conceal(ranges, open.from, active ? open.from : start, closing ? node.to : end, node.to)
+    if (!active && start === node.to && node.name === "OpenCode") ranges.push(emptyCode.range(open.from, node.to))
+    else if (!active || !closing) conceal(ranges, open.from, active ? open.from : start, closing ? node.to : end, node.to)
   },
 }

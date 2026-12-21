@@ -7,7 +7,7 @@ import { Decoration, EditorView, type Command } from "@codemirror/view"
 import type { CoreFeature } from "./core.js"
 import { owner } from "./inline-editor.js"
 import { linkPreview } from "./link-preview.js"
-import { conceal, touchesInline } from "./markers.js"
+import { touchesInline } from "./markers.js"
 
 const definition = /^\[\^([^\]\s]*)\]:[ \t]*/
 const bodies = new WeakMap<MarkdownParser, MarkdownParser>()
@@ -167,8 +167,8 @@ export const footnotes: CoreFeature = {
       if (n.name !== "OpenInlineNote") ranges.push(marker.range(end - (label ? 2 : 1), end))
     } else {
       const close = n.from + 2 + attributes["data-lp-note"].length
-      conceal(ranges, n.from, n.from + 2, close, close)
-      ranges.push(Decoration.replace({ previewPrefix: true }).range(close, end))
+      const hidden = Decoration.replace({ previewLabel: true })
+      ranges.push(hidden.range(n.from, n.from + 2), hidden.range(close, end))
     }
   },
 }

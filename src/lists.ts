@@ -4,7 +4,7 @@ import type { Command, KeyBinding } from "@codemirror/view"
 import { continuationIndent, hangingTheme, indentWidth, markerWidth } from "./indent.js"
 import { EditorSelection } from "@codemirror/state"
 import { visualEdge } from "./direction.js"
-import { Decoration, Direction, EditorView } from "@codemirror/view"
+import { Decoration, EditorView } from "@codemirror/view"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
 
@@ -115,20 +115,18 @@ function vertical(down: boolean, extend: boolean, skipPreviews = false): Command
   }
 }
 
-function lineEdge(end: boolean, extend: boolean, physical = false): Command {
+// Cmd-Left and Cmd-Right follow Home and End even on RTL lines.
+function lineEdge(end: boolean, extend: boolean): Command {
   return view => {
     if (view.composing) return false
     const { state } = view
-    let adjusted = false, wrapped = false
+    let wrapped = false
     const ranges = state.selection.ranges.map(range => {
       const line = state.doc.lineAt(range.head)
       const hit = view.moveToLineBoundary(range, end, true)
       let boundary = visualEdge(view, range, end, hit)
       if (boundary.head === range.head && range.head > line.from && range.head < line.to)
         boundary = view.moveToLineBoundary(range, end, false)
-      // Cmd-Left and Cmd-Right follow Home and End even on RTL lines.
-      if ((physical && view.textDirectionAt(range.head) === Direction.RTL) || boundary.head !== hit.head)
-        adjusted = true
       const start = boundary.head
       if (start > line.from && start < line.to && start !== range.head) {
         wrapped = true
@@ -141,16 +139,13 @@ function lineEdge(end: boolean, extend: boolean, physical = false): Command {
         // A collapsed section can retain the cursor in a hidden source
         // line. Home targets the beginning of the visible line above it.
         head = view.lineBlockAt(range.head).from
-        adjusted = true
       } else if (textStart > line.from && start <= textStart) {
         head = range.head > textStart ? textStart : line.from
-        adjusted = true
       }
       return extend ? EditorSelection.range(range.anchor, head) : EditorSelection.cursor(head)
     })
-    if (!adjusted && !wrapped) return false
     view.dispatch({ selection: EditorSelection.create(ranges, state.selection.mainIndex),
-      userEvent: wrapped ? "select.wrap" : "select", scrollIntoView: true })
+      userEvent: wrapped ? "select.wrap" : "select.boundary", scrollIntoView: true })
     return true
   }
 }
@@ -229,6 +224,6 @@ export const listMovement: readonly KeyBinding[] = [
   { key: "ArrowDown", run: vertical(true, false), shift: vertical(true, true) },
   { key: "Home", run: lineEdge(false, false), shift: lineEdge(false, true) },
   { key: "End", run: lineEdge(true, false), shift: lineEdge(true, true) },
-  { mac: "Cmd-ArrowLeft", run: lineEdge(false, false, true), shift: lineEdge(false, true, true) },
-  { mac: "Cmd-ArrowRight", run: lineEdge(true, false, true), shift: lineEdge(true, true, true) },
+  { mac: "Cmd-ArrowLeft", run: lineEdge(false, false), shift: lineEdge(false, true) },
+  { mac: "Cmd-ArrowRight", run: lineEdge(true, false), shift: lineEdge(true, true) },
 ]

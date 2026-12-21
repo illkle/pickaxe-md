@@ -24,7 +24,7 @@ export const measuringInline = StateField.define<boolean>({
 
 // A continuous run of formatted tokens reveals together. Whitespace,
 // unformatted text and embedded blocks separate independent runs.
-const span = /^(StrongEmphasis|FormattingRun|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenHighlight|OpenStrike|Link|WikiLink|InlineNote|OpenInlineNote|NoteLabel|NoteRef|URL|Autolink)$/
+const span = /^(StrongEmphasis|FormattingRun|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenHighlight|OpenStrike|Link|OpenLink|WikiLink|InlineNote|OpenInlineNote|NoteLabel|NoteRef|URL|Autolink)$/
 interface InlineRun {
   from: number
   to: number
@@ -61,7 +61,7 @@ export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node
   while (outer.parent && span.test(outer.parent.name)) outer = outer.parent
   const line = state.doc.lineAt(at)
   const run = inlineRun(state, outer)
-  let from = Math.max(line.from, run.from)
+  let from = run.from < line.from ? line.from + /^[ \t]*/.exec(line.text)![0].length : run.from
   if (from > line.from && outer.parent?.parent?.name === "ListItem" &&
       /^\s*\d+[.)] $/.test(line.text.slice(0, from - line.from))) from = line.from
   let to = Math.min(line.to, run.to)

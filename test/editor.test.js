@@ -8,6 +8,8 @@ import { markdown } from "@codemirror/lang-markdown"
 import { TaskList } from "@lezer/markdown"
 import { livePreview, previewMode, setPreviewMode } from "pickaxe-md"
 import { core, coreFeatures } from "pickaxe-md/core"
+import { links } from "pickaxe-md/links"
+import { internalLinks } from "pickaxe-md/internal"
 import { lists } from "pickaxe-md/lists"
 import { headings } from "pickaxe-md/headings"
 import { inline } from "pickaxe-md/inline"
@@ -47,6 +49,20 @@ test("all ATX levels, closing hashes and nested emphasis, including at the end o
     assert.equal(title.textContent, "title")
     assert.equal(title.querySelector(".cm-lp-strong").textContent, "title")
     assert.equal(title.querySelector(".cm-lp-em").textContent, "title")
+  }
+})
+
+test("link features work with a host Markdown parser that accepts multiline links", t => {
+  for (const [source, visible] of [
+    ["[title](\nlocal.md)", "title(\nlocal.md)"],
+    ["[title](url\n)", "title(url\n)"],
+    ["[a\nb](url)", "[a\nb](url)"],
+  ]) {
+    const view = editor(t, "\n" + source, { features: [links(), internalLinks()] })
+    assert.deepEqual(lines(view), ["", ...visible.split("\n")])
+    view.dispatch({ selection: { anchor: 2 } })
+    assert.deepEqual(lines(view), ["", ...source.split("\n")])
+    assert.equal(view.state.sliceDoc(), "\n" + source)
   }
 })
 

@@ -111,8 +111,8 @@ export function links(options: LinkOptions = {}): PreviewFeature {
           const mark = Decoration.mark({ class: "cm-lp-mark" })
           ranges.push(mark.range(from, from + 1), mark.range(label.to - 1, end))
         } else {
-          conceal(ranges, from, from + 1, label.to - 1, label.to - 1)
-          ranges.push(Decoration.replace({ previewPrefix: true }).range(label.to - 1, end))
+          const hidden = Decoration.replace({ previewLabel: true })
+          ranges.push(hidden.range(from, from + 1), hidden.range(label.to - 1, end))
         }
         const title = ref.node.getChild("LinkTitle")
         if (title) ranges.push(Decoration.mark({ class: "cm-lp-link-title" }).range(title.from, title.to))
@@ -125,7 +125,7 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         const embedded = /^(FormattingRun|StrongEmphasis|Emphasis|Highlight|Strikethrough|InlineNote|Open(?:InlineNote|Strong|Italic|Highlight|Strike))$/.test(parent)
         if (embedded || /^ATXHeading/.test(parent)) {
           if (embedded && !touchesInline(ref, state))
-            ranges.push(Decoration.replace({ previewPrefix: true }).range(ref.from, ref.from + 1))
+            ranges.push(Decoration.replace({ previewLabel: true }).range(ref.from, ref.from + 1))
           else ranges.push(Decoration.mark({ class: "cm-lp-tag cm-lp-tag-start", attributes }).range(ref.from, ref.from + 1))
           ranges.push(Decoration.mark({ class: "cm-lp-tag cm-lp-tag-end", attributes }).range(ref.from + 1, ref.to))
         } else ranges.push(Decoration.mark({ class: "cm-lp-tag", attributes }).range(ref.from, ref.to))
@@ -161,14 +161,30 @@ export function links(options: LinkOptions = {}): PreviewFeature {
         }
         return
       }
+      if (ref.name === "OpenLink") {
+        ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(ref.from, ref.from + 1))
+        if (ref.from + 1 < ref.to)
+          ranges.push(Decoration.mark({ class: "cm-lp-link-label" }).range(ref.from + 1, ref.to))
+        return
+      }
       if (ref.name !== "Link" && ref.name !== "Autolink") return
       const node = ref.node
       const url = node.getChild("URL")
       const [left, right] = node.getChildren("LinkMark")
       if (!left || !right || left.to >= right.from) return
+      const row = state.doc.lineAt(node.from)
+      if (row.to < node.to) {
+        // With a custom Markdown parser a multiline link can reach the
+        // renderer. Only a complete label on the first line can collapse.
+        if (right.to <= row.to && !previewSelection(state).ranges.some(r => r.from <= right.to && r.to >= left.from)) {
+          ranges.push(Decoration.mark({ class: "cm-lp-link" }).range(left.to, right.from))
+          conceal(ranges, left.from, left.to, right.from, right.to)
+        }
+        return
+      }
       const label = node.getChild("LinkLabel")
       const note = node.nextSibling
-      const placeholder = !url && (label || right.to < ref.to || note?.name === "NoteRef" && note.from === ref.to || /^(?:[:(]| \[)/.test(state.doc.sliceString(ref.to, ref.to + 2)))
+      const placeholder = !url && (label || right.to < ref.to || (note?.name === "NoteRef" || note?.name === "OpenLink") && note.from === ref.to || /^(?:[:(]| \[)/.test(state.doc.sliceString(ref.to, ref.to + 2)))
       if (!url && !placeholder) {
         if (ref.name !== "Link") return
         const line = state.doc.lineAt(ref.from)

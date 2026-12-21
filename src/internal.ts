@@ -76,7 +76,9 @@ function destination(node: SyntaxNode, state: EditorState) {
     if (raw[start] === "#" && start + 1 < raw.length && raw[start + 1] !== "|") start++
     return { target, from: node.from + 2 + start, to: node.to - 2 }
   }
-  if (node.name !== "Link") return
+  // CommonMark accepts line breaks in labels and titles. A live
+  // inline replacement must never remove a physical line break.
+  if (node.name !== "Link" || state.doc.lineAt(node.from).to < node.to) return
   const url = node.getChild("URL"), [open, close] = node.getChildren("LinkMark")
   if (!url || !close || close.from <= open.to) return
   let target = state.sliceDoc(url.from, url.to).replace(/^<|>$/g, "")
