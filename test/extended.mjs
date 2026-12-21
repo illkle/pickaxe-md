@@ -561,6 +561,36 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await read(), doc)
   })
 
+  await t.test("clicking a fold arrow preserves host focus and does not send typing into a hidden cell", async () => {
+    const doc = "start\n\n# Outer\n\nintro\n\n## Inner\n\n| A long | Front |\n| ------ | ----- |\n| Bread  | Honey |\n\n# Last\n\noutro"
+    const arrow = get(".cm-lp-fold").first()
+    await mount(doc)
+    await page.evaluate(() => {
+      const field = document.createElement("input")
+      field.id = "host-field"
+      document.body.append(field)
+      field.focus()
+    })
+    await arrow.click()
+    await key.type("host")
+    assert.equal(await get("#host-field").inputValue(), "host")
+    assert.equal(await read(), doc)
+    await arrow.click()
+    await get("#host-field").evaluate(input => input.remove())
+    await get("td").nth(1).click()
+    await key.press("ControlOrMeta+a")
+    assert.deepEqual(await page.evaluate(() => cellState()), ["Honey",0,5])
+    await arrow.click()
+    assert.equal(await get("table").count(), 0)
+    await key.type("x")
+    assert.equal(await read(), doc)
+    assert.equal(await selected(), "Honey")
+    await get(".cm-lp-ellipsis").click()
+    await get(".cm-lp-cell-editor").waitFor()
+    assert.deepEqual(await page.evaluate(() => cellState()), ["Honey",0,5])
+    assert.equal(await read(), doc)
+  })
+
   await t.test("Fold all collapses every level and a direct round trip restores the caret", async () => {
     const doc = await readFile(new URL("./fixtures/Folding.md", import.meta.url), "utf8")
     await mount(doc)

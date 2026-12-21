@@ -159,11 +159,17 @@ class Arrow extends WidgetType {
     button.setAttribute("aria-label", (this.folded ? "Expand " : "Collapse ") + this.kind)
     if (this.indent) button.style.setProperty("--cm-lp-fold-indent", this.indent)
     button.onmousedown = e => e.preventDefault()
-    button.onclick = () => {
+    button.onclick = event => {
+      // Pointer folds preserve the current focus. Moving focus to the
+      // note would route the next keystroke into a hidden cell or take
+      // it away from a host input. Keyboard activation removes the
+      // focused button, so return focus to the editor in that case.
+      event.preventDefault()
+      const focused = view.root.activeElement === button
       const line = view.state.doc.lineAt(view.posAtDOM(button))
       const section = this.folded ? foldAt(view.state, line) : sections(view.state).get(line.from)
       if (section) change(view, [section], this.folded)
-      view.focus()
+      if (focused) view.focus()
     }
     // Anchor the widget in normal flow. The absolute button can be
     // wider than a character, but its hit area isn't a caret stop.
