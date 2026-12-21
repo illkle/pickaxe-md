@@ -60,7 +60,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
       for (const helper of ["paragraph", "list-editing"]) allowed.add("dist/" + helper + ".js")
     }
     if (name === "tables") {
-      for (const helper of ["direction", "inline-editor", "syntax", "table-syntax", "table-model", "table-menu", "table-clipboard", "table-cell", "table-grid"])
+      for (const helper of ["direction", "inline-editor", "syntax", "table-syntax", "table-model", "table-menu", "table-tools", "table-clipboard", "table-cell", "table-grid"])
         allowed.add("dist/" + helper + ".js")
     }
     const modules = Object.keys(result.metafile.inputs)

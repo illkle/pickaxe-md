@@ -775,19 +775,78 @@ test("Table interactions in Chrome", async t => {
     await checkUndo()
   })
 
+  await t.test("right-clicking an edge opens only the actions for that row or column", async () => {
+    await mount()
+    const ids = () => get(".cm-lp-table-menu [data-action]").evaluateAll(nodes => nodes.map(n => n.dataset.action))
+    const row = get(".cm-lp-row-handle"), column = get(".cm-lp-column-handle")
+    assert.equal(await row.count(), 3)
+    assert.equal(await column.count(), 3)
+    await row.nth(1).click(right)
+    assert.deepEqual(await ids(), ["addRowAbove","addRow","up","down","duplicateRow","removeRow"])
+    await press("Escape")
+    assert.equal(await read(), original)
+    await column.nth(0).click(right)
+    assert.deepEqual(await ids(), ["ascending","descending","addColumnBefore","addColumn","right",
+      "alignLeft","alignCenter","alignRight","duplicateColumn","removeColumn"])
+    await action("duplicateColumn").click()
+    assert.deepEqual(await current(), [0,1,"Name",0,0,true])
+    await checkUndo()
+    await mount()
+    await cell(2,2).click()
+    await row.nth(0).click(right)
+    assert.deepEqual(await ids(), ["addRowAbove","addRow","down","duplicateRow","removeRow"])
+    await action("addRow").click()
+    assert.deepEqual(await current(), [1,0,"",0,0,true])
+    await checkUndo()
+    await mount()
+    await cell(2,2).click()
+    await get(".cm-lp-addColumn").click()
+    assert.deepEqual(await current(), [0,3,"",0,0,true])
+    await get(".cm-lp-addRow").click()
+    assert.deepEqual(await current(), [3,0,"",0,0,true])
+  })
+
+  await t.test("external grip menus capture the entire axis independently of an old rectangle", async () => {
+    for (const kind of ["row","column"]) {
+      await mount("render")
+      await drag(cell(0,0), cell(1,1))
+      await get(".cm-lp-" + kind + "-handle").nth(2).click(right)
+      const row = kind === "row"
+      assert.deepEqual(await page.evaluate(() => [context.kind, context.row, context.column, context.text,
+        context.textSelection, context.selection, context.target, context.onPadding, events.length]),
+        [kind, row ? 2 : 0, row ? 0 : 2, row ? "A" : "Ref", null, null, null, false, 1])
+      const cells = await page.evaluate(() => {
+        view.focus()
+        const seen = []
+        context.updateCells((text,r,c) => { seen.push([r,c]); return text + "|" })
+        context.run("removeRow")
+        return seen
+      })
+      assert.deepEqual(cells, row ? [[2,0],[2,1],[2,2]] : [[0,2],[1,2],[2,2]])
+      assert.equal(await get("tr").count(), 3)
+      assert.equal((await read()).split("\\|").length - original.split("\\|").length, 3)
+      await checkUndo()
+    }
+  })
+
   await t.test("grips select and reorder complete rows and columns", async () => {
     await mount()
     await cell(1,1).hover()
-    await get(".cm-lp-row-handle").click()
+    await get(".cm-lp-row-handle").nth(1).click()
+    assert.deepEqual(await current(), [1, 0, "**B**", 0, 0, true])
     assert.equal(await count(), 3)
     await press("Escape")
     await cell(1,1).hover()
-    await drag(get(".cm-lp-row-handle"), cell(2,0))
+    await drag(get(".cm-lp-row-handle").nth(1), cell(2,0))
+    assert.equal(await count(), 3)
+    assert.deepEqual(await current(), [2, 0, "**B**", 0, 0, true])
     assert.ok((await read()).indexOf("| A |") < (await read()).indexOf("**B**"))
     await checkUndo()
     await mount()
     await cell(0,1).hover()
-    await drag(get(".cm-lp-column-handle"), cell(0,0))
+    await drag(get(".cm-lp-column-handle").nth(1), cell(0,0))
+    assert.equal(await count(), 3)
+    assert.deepEqual(await current(), [0, 0, "Qty", 0, 0, true])
     assert.match(await read(), /\| Qty \| Name \| Ref \|\n\| ---: \| :--- \| :---: \|/)
     await checkUndo()
   })

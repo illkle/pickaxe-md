@@ -10,7 +10,8 @@ import { measurePoint, cellFormatter, cellStyles, cellTarget, paint, place, star
 import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
-import { labels, showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
+import { installTools, moveGrip, type Axis } from "./table-tools.js"
+import { showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
 import { fixedDirection, textFlow, visualEdge } from "./direction.js"
 import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
 
@@ -36,14 +37,11 @@ export class TableGrid {
   private closeMenu?: () => void
   private ignoreClick = false
   private restoring = false
-  private refreshTools?: (pos: Cell) => void
   private readonly previews = new Map<HTMLTableCellElement, AbortController>()
-  private readonly lifetime: AbortController
   constructor(readonly view: EditorView, public raw: string, readonly options: TableOptions,
     readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined,
     private readonly reveal: (from: number, to: number) => void) {
     const doc = view.dom.ownerDocument
-    this.lifetime = new doc.defaultView!.AbortController()
     const box = this.box = doc.createElement("div")
     grids.set(box, this)
     this.model = tableModel(raw)
@@ -69,7 +67,11 @@ export class TableGrid {
     table.onkeydown = event => {
       if (event.target === table && this.key(event, this.current)) event.preventDefault()
     }
-    this.tools()
+    installTools(this.table, {
+      action: (command, pos) => this.action(command, pos ?? this.current),
+      menu: (event, axis, pos) => this.menu(event, pos, false, axis),
+      select: (axis, pos, event) => this.selectAxis(axis, pos, event),
+    })
     for (const type of ["copy", "cut", "paste"] as const) {
       box.addEventListener(type, event => this.clipboard(event), true)
     }
@@ -106,7 +108,6 @@ export class TableGrid {
   destroy() {
     for (const controller of this.previews.values()) controller.abort()
     this.previews.clear()
-    this.lifetime.abort()
     this.closeMenu?.()
     this.cancelDrag?.()
     this.editing?.editor.destroy()
@@ -134,7 +135,6 @@ export class TableGrid {
       this.editing = { pos, editor: startEditing(this.view, cell, pos, cellText(this.text(pos)), placement != null && typeof placement === "object",
         (e, editor) => this.key(e, pos, editor), update => this.sync(pos, update)) }
     }
-    this.refreshTools?.(pos)
     // A freshly inserted table already has its parent caret after the
     // opening pipe. Focus the empty header without advancing past padding.
     if (placement == null) this.editing!.editor.focus()
@@ -381,12 +381,13 @@ export class TableGrid {
     }
   }
 
-  private menu(event: MouseEvent, pos: Cell, keyboard = false) {
+  private menu(event: MouseEvent, pos: Cell, keyboard = false, axis?: Axis) {
     if (!this.live() || this.options.contextMenu === false) return
-    if (this.area && !inside(this.area.bounds, pos)) this.deselect()
+    if (!axis && this.area && !inside(this.area.bounds, pos)) this.deselect()
     const before = this.view.state.doc
-    const area = this.area?.bounds
-    const editor = !area && same(this.editing?.pos, pos) ? this.editing?.editor : null
+    const area = axis ? undefined : this.area?.bounds
+    const affected = axis ? this.axisBounds(axis, pos) : area
+    const editor = !axis && !area && same(this.editing?.pos, pos) ? this.editing?.editor : null
     const onPadding = !!editor && !keyboard && !editor.contentDOM.contains(event.target as Node)
     const block = editor && !onPadding ? blockMenu(editor, keyboard ? undefined : event.target as Element, () => {
       if (before !== this.view.state.doc || !this.live()) return
@@ -399,7 +400,7 @@ export class TableGrid {
     const offset = editor && !onPadding && !block ? keyboard ? editor.state.selection.main.head : editor.posAtCoords(event) : null
     const value = editor?.state.doc.toString() ?? cellText(this.text(pos))
     const target = editor && offset != null ? textTarget(editor.state, offset) :
-      !editor && !keyboard && !area ? cellTarget(this.view, this.cell(pos), event, value) : null
+      !axis && !editor && !keyboard && !area ? cellTarget(this.view, this.cell(pos), event, value) : null
     if (editor && !keyboard && !onPadding && !block && editor.state.selection.main.empty) {
       // A context click can target a word. An existing text selection
       // remains intact even when the pointer is over a different word.
@@ -407,7 +408,7 @@ export class TableGrid {
     }
     const textSelection = editor?.state.selection.main ?? null
     const context: TableContext = {
-      kind: area ? "selection" : editor ? "text" : "cell", textSelection,
+      kind: axis ?? (area ? "selection" : editor ? "text" : "cell"), textSelection,
       trigger: keyboard ? "keyboard" : "pointer", onPadding, target: block?.target.kind === "image" ? block.target : target,
       cellText: value, alignment: this.model.getAlignment(pos.col),
       view: this.view, cell: this.cell(pos), row: pos.row, column: pos.col, rowCount: this.model.rows.length,
@@ -415,7 +416,13 @@ export class TableGrid {
       run: command => {
         if (before !== this.view.state.doc || !this.live()) return
         if (isImageCommand(command)) return void runImageCommand(block, command)
-        if (!isTargetCommand(command)) return this.action(command, pos, area, textSelection)
+        if (!isTargetCommand(command)) {
+          if (axis) this.deselect()
+          // A grip command acts on one row/column even with an unrelated
+          // selection. Only range operations consume the whole stripe.
+          const range = isFormat(command) || ["copy","cut","paste","clear","delete"].includes(command)
+          return this.action(command, pos, range ? affected : area, textSelection)
+        }
         if (!target) return
         if (command === "openLink" || command === "copyUrl") return void runTarget(this.view, command, target, event)
         this.enter(pos, target.from)
@@ -423,10 +430,10 @@ export class TableGrid {
       },
       updateCells: transform => {
         if (before !== this.view.state.doc || !this.live()) return
-        this.transform(area ?? bounds(pos), (raw, row, col) => {
+        this.transform(affected ?? bounds(pos), (raw, row, col) => {
           const value = cellText(raw), next = transform(value, row, col)
           return value === next ? undefined : next
-        }, !!area)
+        }, !!affected)
       },
     }
     const checked = area ? cellStyles(cellText(this.text({ row: area.top, col: area.left })))
@@ -603,7 +610,6 @@ export class TableGrid {
   }
 
   private bind(cell: HTMLTableCellElement, pos: Cell) {
-    cell.onpointerenter = () => this.refreshTools?.(pos)
     cell.oncontextmenu = event => this.menu(event, pos)
     cell.onauxclick = event => {
       if (event.button === 1 && !(event.target as Element).closest(".cm-lp-cell-editor")) activateLink(this.view, event)
@@ -640,12 +646,13 @@ export class TableGrid {
     }
   }
 
-  private drag(event: PointerEvent, move: (next: Cell) => void, finish?: () => void) {
+  private drag(event: PointerEvent, move: (next: Cell, event: PointerEvent) => void, finish?: () => void, cleanup?: () => void) {
     this.cancelDrag?.()
     const doc = this.box.ownerDocument, win = doc.defaultView!
     const drag = new win.AbortController()
     const options = { signal: drag.signal, capture: true }
     this.cancelDrag = () => drag.abort()
+    drag.signal.addEventListener("abort", () => { this.cancelDrag = undefined; cleanup?.() })
     doc.addEventListener("pointermove", e => {
       if (e.pointerId !== event.pointerId) return
       const rect = this.table.getBoundingClientRect()
@@ -653,111 +660,47 @@ export class TableGrid {
         Math.min(rect.right - 2, Math.max(rect.left + 2, e.clientX)),
         Math.min(rect.bottom - 2, Math.max(rect.top + 2, e.clientY))) as Element | null)?.closest<HTMLTableCellElement>("td,th")
       if (!target || !this.table.contains(target)) return
-      move({ row: (target.parentElement as HTMLTableRowElement).rowIndex, col: target.cellIndex })
+      move({ row: (target.parentElement as HTMLTableRowElement).rowIndex, col: target.cellIndex }, e)
     }, options)
     doc.addEventListener("pointerup", e => {
       if (e.pointerId !== event.pointerId) return
       drag.abort()
       finish?.()
     }, options)
-    doc.addEventListener("pointercancel", this.cancelDrag, options)
+    doc.addEventListener("pointercancel", e => { if (e.pointerId === event.pointerId) drag.abort() }, options)
+    doc.addEventListener("keydown", e => { if (e.key === "Escape") drag.abort() }, options)
     win.addEventListener("blur", this.cancelDrag, { signal: drag.signal })
   }
 
-  private tools() {
-    const doc = this.box.ownerDocument
-    const wrap = doc.createElement("div")
-    wrap.className = "cm-lp-table-body"
-    this.box.append(wrap)
-    wrap.append(this.table)
-    const tools = doc.createElement("div")
-    tools.className = "cm-lp-table-tools"
-    wrap.append(tools)
+  private axisBounds(axis: Axis, pos: Cell) {
+    return bounds(pos, axis === "row" ? { row: pos.row, col: this.model.width - 1 }
+      : { row: this.rowCount - 1, col: pos.col })
+  }
 
-    // The compact launcher keeps source access and the additional sort
-    // commands available to touch and keyboard users.
-    const select = doc.createElement("select")
-    select.setAttribute("aria-label", "Table actions")
-    for (const [value, label] of Object.entries({ "": "⋯", ...labels })) {
-      if (isFormat(value) || ["cut","copy","paste","pastePlain","clear","delete","link","externalLink","selectAll"].includes(value)) continue
-      const option = doc.createElement("option")
-      option.value = value
-      option.textContent = label
-      select.append(option)
-    }
-    select.onchange = () => {
-      const action = select.value as TableCommand
-      select.value = ""
-      if (action) this.action(action, this.current)
-    }
-    tools.append(select)
-    function button(name: string, label: string, text: string) {
-      const el = doc.createElement("button")
-      el.type = "button"
-      el.setAttribute("aria-label", label)
-      el.title = label
-      el.textContent = text
-      el.className = "cm-lp-" + name
-      el.onmousedown = e => e.preventDefault()
-      tools.append(el)
-      return el
-    }
-    const lastRow = this.model.rows.length - 1, lastCol = this.model.width - 1
-    button("addColumn", labels.addColumn, "+").onclick = () => this.action("addColumn", { row: this.current.row, col: lastCol })
-    button("addRow", labels.addRow, "+").onclick = () => this.action("addRow", { row: lastRow, col: this.current.col })
-
-    let hover = this.current
-    const grip = (axis: "row" | "column") => {
-      const byRow = axis === "row"
-      const handle = button(axis + "-handle", byRow ? "Select or move row" : "Select or move column", "⠿")
-      const choose = (pos: Cell) => {
-        const first = byRow ? { row: pos.row, col: 0 } : { row: 0, col: pos.col }
-        this.current = first
-        this.table.focus({ preventScroll: true })
-        this.select(first, byRow ? { row: pos.row, col: lastCol } : { row: lastRow, col: pos.col }, true)
-      }
-      handle.onpointerdown = event => {
-        if (event.button !== 0 || !event.isPrimary) return
-        event.preventDefault()
-        const src = hover
-        const index = (cell: Cell) => byRow ? cell.row : cell.col
-        let dest = index(src)
-        choose(src)
-        this.drag(event, next => {
-          dest = index(next)
-          this.table.querySelector("[data-drop]")?.removeAttribute("data-drop")
-          if (dest !== index(src)) {
-            const target = byRow ? this.table.rows[dest] : this.table.rows[0].cells[dest]
-            target.dataset.drop = byRow ? dest < src.row ? "above" : "below" : dest < src.col ? "before" : "after"
-          }
-        }, () => {
-          this.table.querySelector("[data-drop]")?.removeAttribute("data-drop")
-          if (dest === index(src)) return
-          const model = tableModel(this.raw)
-          model.move(axis, index(src), dest)
-          this.change(model, byRow ? { row: dest, col: src.col } : { row: src.row, col: dest })
-        })
-      }
-      handle.onclick = event => { if (!event.detail) choose(hover) }
-      handle.oncontextmenu = event => this.menu(event, hover)
-      return handle
-    }
-    const row = grip("row"), column = grip("column")
-    this.refreshTools = pos => {
-      hover = pos
-      const cell = this.cell(pos)
-      row.style.top = cell.offsetTop + "px"
-      row.style.height = cell.offsetHeight + "px"
-      column.style.left = cell.offsetLeft + "px"
-      column.style.width = cell.offsetWidth + "px"
-    }
-    this.table.onpointerleave = e => {
-      if (!wrap.contains(e.relatedTarget as Node | null)) this.refreshTools?.(this.current)
-    }
-    if (doc.defaultView?.ResizeObserver) {
-      const observer = new doc.defaultView.ResizeObserver(() => this.refreshTools?.(hover))
-      observer.observe(this.table)
-      this.lifetime.signal.addEventListener("abort", () => observer.disconnect())
-    }
+  private selectAxis(axis: Axis, pos: Cell, event?: PointerEvent) {
+    const byRow = axis === "row"
+    const { bottom, right } = this.axisBounds(axis, pos)
+    // A grip starts the cell editor without moving the note's selection.
+    this.restoring = true
+    try { this.enter(pos, 0) } finally { this.restoring = false }
+    this.select(pos, { row: bottom, col: right }, true)
+    if (!event) return
+    const index = (cell: Cell) => byRow ? cell.row : cell.col
+    const src = index(pos)
+    let dest = src
+    const moving = moveGrip(this.table, axis, event)
+    this.drag(event, (next, pointer) => {
+      dest = index(next)
+      moving.move(pointer, src, dest)
+    }, () => {
+      if (dest === src) return
+      const model = tableModel(this.raw), start = this.from
+      model.move(axis, src, dest)
+      const target = byRow ? { row: dest, col: 0 } : { row: 0, col: dest }
+      this.change(model, target, 0)
+      const grid = visibleGrids(this.view).find(g => g.from === start)
+      if (grid?.raw === model.serialize()) grid.select(target, byRow ?
+        { row: dest, col: right } : { row: bottom, col: dest }, true)
+    }, moving.clear)
   }
 }

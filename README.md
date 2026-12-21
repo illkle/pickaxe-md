@@ -230,13 +230,15 @@ An inactive cell displays inline formatting, wiki paths such as `[[Note#Heading]
 
 Returning to Live Preview restores the caret or a selection inside a single cell, including reversed ranges and offsets in escaped pipes or `<br>`. A selection across cells stays in the note. Backspace immediately below a table selects it first. Press it again to remove the block. Moving down out of the last row at the end of a note adds one undoable newline so you can keep typing.
 
-Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click a row or column grip to select it, or drag the grip to reorder. Copy and cut include Markdown, HTML and structured cell data. Pasting structured cell data can grow the grid. Plain text, including tabs and Markdown pipes, stays in the active cell. Editors with `richPaste()` can also paste converted HTML into cells. **Clear cells** keeps the grid dimensions. **Delete cells** removes whole rows or columns when fully selected. Removing the first or last row with a rectangular selection leaves a blank editing line on that side. A document selection that covers a table keeps the grid visible.
+Select cells by dragging, Shift-clicking, or pressing Shift with an arrow at a cell boundary. Click just above a column or to the left of a row to select it. Drag the grip to reorder it. The selection follows the move, with a caret in the first cell. Copy and cut include Markdown, HTML and structured cell data. Pasting structured cell data can grow the grid. Plain text, including tabs and Markdown pipes, stays in the active cell. Editors with `richPaste()` can also paste converted HTML into cells. **Clear cells** keeps the grid dimensions. **Delete cells** removes whole rows or columns when fully selected. Removing the first or last row with a rectangular selection leaves a blank editing line on that side. A document selection that covers a table keeps the grid visible.
 
-Use `tables` for the defaults. To customize right-click and Shift+F10, use `createTables(options)` in its place. The factory and all table types are exported by `pickaxe-md/tables`. The built-in menu accepts nested commands, disabled items, separators and an optional `icon(doc)` factory returning a DOM element. `checked` reports formatting at the selection. Use `checkType: "checkbox"` for independent toggles or `"radio"` for exclusive choices. A rectangle takes its formatting from the top-left cell even when selected in reverse. Labels are rendered as text. Use `context.kind` to choose between the three menus.
+Use `tables` for the defaults. To customize right-click and Shift+F10, use `createTables(options)` in its place. The factory and all table types are exported by `pickaxe-md/tables`. The built-in menu accepts nested commands, disabled items, separators and an optional `icon(doc)` factory returning a DOM element. `checked` reports formatting at the selection. Use `checkType: "checkbox"` for independent toggles or `"radio"` for exclusive choices. A rectangle takes its formatting from the top-left cell even when selected in reverse. Labels are rendered as text. Use `context.kind` to customize each menu.
 
 | Kind | Default actions |
 | --- | --- |
 | `cell` | Insert, move, duplicate or delete rows and columns. Align a column or sort its values. |
+| `row` | Right-click a row grip to insert, move, duplicate or delete the row. `column` is zero. |
+| `column` | Right-click a column grip to sort, insert, move, align, duplicate or delete a column. `row` is zero. |
 | `text` | Add a link, format text, use the clipboard or select all text, alongside the cell actions. `textSelection` provides the anchor and head in `cellText`. |
 | `selection` | Format a rectangle, choose a highlight color, align columns, clear or delete cells. Empty cells stay empty when formatting. |
 
@@ -248,7 +250,7 @@ import { createTables } from "pickaxe-md/tables"
 
 const grid = createTables({
   menuItems(items, context) {
-    if (context.selection) return [
+    if (context.kind === "row" || context.kind === "column" || context.selection) return [
       {
         id: "normalize",
         label: "Normalize cell text",
@@ -270,7 +272,7 @@ For a host-rendered menu, supply `onContextMenu(event, context, items)`. The cal
 
 For links, tags or images, inspect `context.target` in the menu hook. Its offsets address `context.cellText`, after decoding escaped pipes and line breaks. On a rendered link, the open and copy actions can run without entering the cell. Inside the cell editor, `editLink` selects the destination, including a wiki alias, and `editTag` selects the name without the hash. The target is `null` on padding, plain text or a rectangle. Exported types include `TableContext`, `TableMenuTarget`, `TableMenuItem` and `TableCommand`.
 
-A host action can call `context.updateCells((text, row, column) => ...)` to transform the clicked cell or the selected rectangle in one undo step. Input and output use the cell editor's Markdown with literal pipes and newlines. The library handles table escaping. Return `undefined` or the original text to skip a cell. Opening the host's UI can move focus. The captured area is still the target until the source changes or the grid is removed.
+A host action can call `context.updateCells((text, row, column) => ...)` to transform the clicked cell, the selected rectangle or an entire row or column in one undo step. A grip menu targets its own row or column even when a different rectangle was selected. `context.selection` is only set for `kind: "selection"`. Input and output use the cell editor's Markdown with literal pipes and newlines. The library handles table escaping. Return `undefined` or the original text to skip a cell. Opening the host's UI can move focus. The captured area is still the target until the source changes or the grid is removed.
 
 Rows and columns are zero-based, including the header at row 0. The `trigger` is `"pointer"` or `"keyboard"`. Right-clicking in the active cell's padding sets `onPadding` and offers only text commands by default. The context includes the parent `view`, target `cell` element, `row`, `column`, `rowCount`, `columnCount`, the original column `alignment` or `null`, cell Markdown in `text`, its unescaped `cellText`, and an inclusive `selection` with `top`, `bottom`, `left` and `right` or `null`. Nested cell editors reuse the preset's inline features. Custom features can opt in with `inline: true`. Changes use the parent editor's history. Focusing a cell leaves table alignment and whitespace intact.
 

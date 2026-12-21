@@ -101,7 +101,6 @@ export function paint(cell: HTMLElement, raw: string,
   // A prefix keeps a cell starting with "#" or "-" in an inline parsing context.
   const text = "x " + raw.trim().replace(/\\\|/g, "|")
   const doc = cell.ownerDocument
-  cell.replaceChildren()
   const tree = inlineParser.parse(text)
   const approved = html && text.includes("<") ? html.tags(tree, text) : undefined
   let footnote = 0
@@ -263,7 +262,8 @@ export function startEditing(parent: EditorView, cell: HTMLElement, pos: Cell, t
     cell.style.height = height + "px"
     cell.ownerDocument.defaultView!.setTimeout(() => { cell.style.width = cell.style.height = "" })
   }
-  cell.replaceChildren()
+  // Row and column grips live on the edge cells for their whole lifetime.
+  cell.querySelector(":scope > .cm-lp-cell-text")?.remove()
   // Page and document shortcuts operate on the note. The parent already
   // holds the mapped cell selection, including its original direction.
   const outer = (command: Command): Command => view => {
