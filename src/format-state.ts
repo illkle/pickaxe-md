@@ -1,3 +1,4 @@
+import { headingStart } from "./line-context.js"
 import { syntaxTree } from "@codemirror/language"
 import type { EditorState } from "@codemirror/state"
 import { literalRanges } from "./index.js"
@@ -50,9 +51,8 @@ export function selectionStyles(state: EditorState, range = state.selection.main
     const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name)
     if (heading) {
       const row = doc.lineAt(from)
-      const prefix = row.text.slice(0, from - row.from)
       const marker = node.getChild("HeaderMark")
-      if (!/[>%]/.test(prefix) && (heading[1] === "Setext" ||
+      if (headingStart(doc, node) && (heading[1] === "Setext" ||
           marker && doc.sliceString(marker.to, marker.to + 1) !== "\t")) {
         const level = Number(heading[2])
         headings.set(row.number, level)

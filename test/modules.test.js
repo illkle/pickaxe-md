@@ -23,6 +23,8 @@ for (const feature of [null, ...modules, "core"]) {
     if (feature === "links") expected.push("dist/inline-editor.js")
     if (feature === "core" || feature === "tasks") expected.push("dist/checkbox.js")
     if (feature === "core" || feature === "syntax") expected.push("dist/setext.js")
+    if (["headings","tasks","lists","blocks","editor","core"].includes(feature)) expected.push("dist/line-context.js")
+    if (["blocks","core"].includes(feature)) expected.push("dist/quote-context.js")
     if (feature === "core" || feature === "headings") expected.push("dist/heading-styles.js")
     if (["syntax", "links", "core"].includes(feature)) expected.push("dist/inline-tokens.js")
     if (feature === "core" || feature === "links") expected.push("dist/link-reference.js")
@@ -52,6 +54,7 @@ for (const name of ["folding", "code", "picker", "internal", "callouts", "footno
     if (["images", "callouts", "tables", "context-menu"].includes(name)) allowed.add("dist/block-menu.js")
     if (["images", "tables", "context-menu", "html"].includes(name)) allowed.add("dist/icon.js")
     if (["code", "context-menu", "tables"].includes(name)) allowed.add("dist/inline-tokens.js")
+    if (["folding","tables","context-menu"].includes(name)) allowed.add("dist/line-context.js")
     if (name === "images") allowed.add("dist/image-viewer.js")
     if (name === "callouts") {
       for (const helper of ["callout-menu", "callout-body", "checkbox"]) allowed.add("dist/" + helper + ".js")

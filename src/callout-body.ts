@@ -89,8 +89,9 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
     previousHeading = heading
     lastGap = spaced
     hasContent = true
-    if (name === "Paragraph" && first === final && part.firstChild?.name === "InlineComment" &&
-        part.firstChild.from === from && part.firstChild.to === to) {
+    const empty = name === "Paragraph" && part.firstChild?.name === "InlineComment" &&
+      part.firstChild.from === from && part.firstChild.to === to
+    if (first === final && (empty || heading && /^#+(?:\s+#+)?\s*$/.test(text.sliceString(from, to)))) {
       lastGap = false
       ranges.push(blank.range(physical.from))
       continue
@@ -131,6 +132,21 @@ export function calloutBody(node: SyntaxNode, state: EditorState, title: number,
 
     part.cursor().iterate(ref => {
       if (ref.name === "FencedCode" || ref.name === "InlineCode" || ref.name === "CodeBlock") return false
+      // Quoted hashes stay literal in the editor. Only the rendered
+      // body applies Markdown's own heading and closing-hash rules.
+      const title = /^(ATX|Setext)Heading([1-6])$/.exec(ref.name)
+      if (title) {
+        const row = text.lineAt(ref.from)
+        const value = text.sliceString(ref.from, row.to)
+        const atx = title[1] === "ATX"
+        const from = ref.from + (atx ? /^#+[ \t]*/.exec(value)?.[0].length ?? 0 : 0)
+        const suffix = atx ? /(?<=[ \t])#+[ \t]*$/.exec(value) : null
+        const to = suffix ? Math.max(from, ref.from + value.slice(0, suffix.index).trimEnd().length) : row.to
+        if (from > ref.from) ranges.push(hide.range(position(ref.from), position(from)))
+        if (to < row.to) ranges.push(hide.range(position(to), position(row.to)))
+        if (to > from) ranges.push(Decoration.mark({ class: "cm-lp-heading cm-lp-h" + title[2] })
+          .range(position(from), position(to)))
+      }
       if (ref.name === "InlineComment" || ref.name === "BlockId") {
         ranges.push(hide.range(position(ref.from), position(ref.to)))
         return false
@@ -288,7 +304,7 @@ export const calloutBodyTheme = EditorView.baseTheme({
   },
   ".cm-lp-callout-box .cm-line.cm-lp-callout-blank": { display: "none" },
   ".cm-lp-callout-box > .cm-line.cm-lp-before-callout": { paddingBlockEnd: "1em" },
-  ".cm-lp-callout-box .cm-line.cm-lp-callout-heading": { lineHeight: "1" },
+  ".cm-lp-callout-box .cm-line:is(.cm-lp-callout-heading,.cm-lp-callout-item:has(.cm-lp-h2))": { lineHeight: "1" },
   ".cm-lp-callout-box .cm-line.cm-lp-callout-item": {
     paddingBlockStart: "calc(var(--lp-before) + var(--lp-top))", paddingBlockEnd: "var(--lp-bottom)",
     paddingInlineStart: "var(--lp-indent) !important", position: "relative",

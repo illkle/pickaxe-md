@@ -1,23 +1,56 @@
 import { syntaxTree } from "@codemirror/language"
-import { EditorSelection, type EditorState } from "@codemirror/state"
+import { countColumn, EditorSelection, type EditorState, type Text } from "@codemirror/state"
 import { Direction, type Command, type KeyBinding } from "@codemirror/view"
 import type { Tree } from "@lezer/common"
 import { highlightColor } from "./colors.js"
 import { codePrefix } from "./inline-tokens.js"
 import { definitionTarget } from "./link-reference.js"
 import { literalInline } from "./inline-literals.js"
+import { headingStart, listStart, quoteStart } from "./line-context.js"
+import { quoteDepth } from "./quote-context.js"
+import { codeTokenEdges, type CodeTokenizer } from "./markers.js"
 
 // The syntax shortcut walks formatted runs, including punctuation, and
 // skips plain prose. Lezer also emits structural nodes for every paragraph.
 // Project the styled spans onto ordered token edges once per syntax tree.
-type Token = { from: number, to: number }
-const tokens = new WeakMap<Tree, Token[]>()
+type Token = { from: number, to: number, skip: boolean }
+type ListStart = { number: number, width: number, to: number }
+const tokens = new WeakMap<Tree, { parts: Token[], containers: Set<number>, code: readonly CodeTokenizer[] }>()
 const span = /^(?:Emphasis|FormattingRun|StrongEmphasis|Highlight|Strikethrough|InlineCode|Open\w+|Link|Autolink|Image|BlockId|HorizontalRule)$/
+
+// Lezer keeps lazy continuations in a ListItem. Only aligned rows have
+// a list-line boundary. A tab can align the text in columns without
+// providing enough source characters to give the indentation a token.
+function listLines(doc: Text, starts: ListStart[], rows: Set<number>, add: (from: number, to: number) => void) {
+  const stack: ListStart[] = []
+  for (let i = 0, number = 1; i < starts.length || stack.length; number++) {
+    if (!stack.length) number = starts[i].number
+    if (number > doc.lines) break
+    const row = doc.line(number), start = starts[i]
+    const indent = /^[ \t]*/.exec(row.text)![0], columns = countColumn(indent, 4)
+    if (indent.length < row.length)
+      while (stack.length && (stack.at(-1)!.to < row.from || columns < stack.at(-1)!.width)) stack.pop()
+    if (start?.number === number) {
+      stack.push(start)
+      rows.add(row.from)
+      i++
+      continue
+    }
+    if (!stack.length) continue
+    const from = row.from + indent.length
+    if (indent.length >= stack.at(-1)!.width) {
+      add(row.from, from)
+      if (!/^(?:[-+*]|\d+[.)])[ \t]/.test(row.text.slice(indent.length))) rows.add(row.from)
+    }
+    add(from, row.to)
+  }
+}
 
 function stops(state: EditorState) {
   const tree = syntaxTree(state)
+  const code = state.facet(codeTokenEdges)
   const cached = tokens.get(tree)
-  if (cached) return cached
+  if (cached?.code === code) return cached
   const delta = new Map<number, number>()
   const edge = (at: number, change = 0) => delta.set(at, (delta.get(at) ?? 0) + change)
   const add = (from: number, to: number) => {
@@ -32,8 +65,10 @@ function stops(state: EditorState) {
     }
   }
   const text = (from: number, to: number) => state.doc.sliceString(from, to)
-  let prefixEnd = -1, emphasisEnd = -1
+  let prefixEnd = -1, emphasisEnd = -1, throughQuote = 0
   const merged = new Set<number>()
+  const lists: ListStart[] = []
+  const containers = new Set<number>()
   tree.iterate({ enter(n) {
     const { name, from, to } = n
     if (from < prefixEnd && to <= prefixEnd) return false
@@ -46,10 +81,26 @@ function stops(state: EditorState) {
       // after the indentation, even when Lezer gives us one inline node.
       if (state.doc.lineAt(from).to < to) lines(from, to, true)
       else add(from, to)
+    } else if (name === "Blockquote") {
+      const last = Math.min(state.doc.lines, state.doc.lineAt(to).number + 1)
+      for (let i = Math.max(throughQuote + 1, state.doc.lineAt(from).number); i <= last; i++) {
+        const row = state.doc.line(i)
+        if (!quoteDepth(state.doc, tree, row)) continue
+        containers.add(row.from)
+        const explicit = row.text.match(/^[ \t]*(?=>)/)?.[0]
+        const firstPrefix = explicit && (i === 1 || !quoteDepth(state.doc, tree, state.doc.line(i - 1)))
+        add(row.from + (firstPrefix ? explicit.length : 0), row.to)
+        edge(row.from + /^[ \t]*/.exec(row.text)![0].length)
+      }
+      throughQuote = Math.max(throughQuote, last)
     } else if (/^(ATX|Setext)Heading\d$/.test(name)) {
-      if (!name.startsWith("ATX") || !/^#+\t/.test(text(from, Math.min(to, from + 7)))) lines(from, to)
+      if (!name.startsWith("ATX") || headingStart(state.doc, n.node) &&
+          !/^#+\t/.test(text(from, Math.min(to, from + 7)))) lines(from, to, true)
     } else if (name === "FencedCode") {
       lines(from, to)
+      for (const tokenize of code) tokenize(state, n.node, edge)
+      for (let i = state.doc.lineAt(from).number, last = state.doc.lineAt(to).number; i <= last; i++)
+        containers.add(state.doc.line(i).from)
       return false
     } else if (name === "CodeBlock") {
       const first = state.doc.lineAt(from)
@@ -76,12 +127,17 @@ function stops(state: EditorState) {
       return false
     } else if (name === "ListMark" || name === "QuoteMark" || name === "HeaderMark") {
       const row = state.doc.lineAt(from)
-      if (name === "ListMark" && /^\s*>/.test(row.text)) return
+      if (name === "ListMark") {
+        if (!listStart(state.doc, n.node)) return
+        lists.push({ number: row.number, width: to - row.from + 1, to: n.node.parent!.to })
+      }
+      if (name === "QuoteMark" && !quoteStart(state.doc, n.node)) return
       const tail = row.text.slice(to - row.from)
-      if (name === "HeaderMark" && tail.startsWith("\t")) return
-      add(row.from, row.to)
+      if (name === "HeaderMark" && (tail.startsWith("\t") ||
+          n.node.parent!.from >= row.from && !headingStart(state.doc, n.node.parent!))) return
+      add(name === "ListMark" ? row.from : from, row.to)
       const spaces = / {2,}$/.exec(row.text)
-      if (spaces) edge(row.from + spaces.index)
+      if (spaces) for (let i = row.from + spaces.index; i < row.to; i++) edge(i)
       const suffix = name === "QuoteMark" ? /^[ \t]*(?:\[![\w-]+\][+-]?[ \t]*)?/.exec(tail) :
         name === "HeaderMark" ? /^[ \t]?/.exec(tail) : /^[ \t]*/.exec(tail)
       prefixEnd = to + (suffix?.[0].length ?? 0)
@@ -116,7 +172,9 @@ function stops(state: EditorState) {
       if (from + 2 < to) { edge(from + 1); edge(to - 1) }
     } else if (name === "TaskMarker") {
       add(from, to)
-      if (/^\s*>/.test(state.doc.lineAt(from).text)) { edge(from + 1); edge(to - 1) }
+      const row = state.doc.lineAt(from)
+      const mark = n.node.parent?.parent?.getChild("ListMark")
+      if (!mark || mark.from < row.from || !listStart(state.doc, mark)) { edge(from + 1); edge(to - 1) }
     } else if (name === "TableDelimiter") {
       for (const match of text(from, to).matchAll(/\|/g)) add(from + match.index, from + match.index + 1)
     } else if (name.endsWith("Mark")) {
@@ -162,15 +220,21 @@ function stops(state: EditorState) {
       }
     }
   } })
+  listLines(state.doc, lists, containers, add)
   let depth = 0, last = 0
-  const result: Token[] = []
+  const parts: Token[] = []
   for (const pos of Array.from(delta.keys()).sort((a,b) => a - b)) {
     if (!merged.has(pos)) {
-      if (depth && (pos - last > 2 || !/^[\s,.:;]*$/.test(text(last, pos)))) result.push({ from: last, to: pos })
+      if (depth) {
+        const skip = pos - last <= 2 && /^[\s,.:;]*$/.test(text(last, pos)) &&
+          !(containers.has(last) && pos === state.doc.lineAt(last).to)
+        parts.push({ from: last, to: pos, skip })
+      }
       last = pos
     }
     depth += delta.get(pos)!
   }
+  const result = { parts, containers, code }
   tokens.set(tree, result)
   return result
 }
@@ -178,7 +242,7 @@ function stops(state: EditorState) {
 function jump(right: boolean, extend: boolean): Command {
   return view => {
     if (view.composing) return false
-    const { state } = view, parts = stops(state)
+    const { state } = view, { parts, containers } = stops(state)
     const ranges = state.selection.ranges.map(r => {
       const forward = right === (view.textDirectionAt(r.head) === Direction.LTR)
       let low = 0, high = parts.length
@@ -187,12 +251,16 @@ function jump(right: boolean, extend: boolean): Command {
         if (forward ? parts[mid].to <= r.head : parts[mid].from < r.head) low = mid + 1
         else high = mid
       }
+      // Short separators are skipped from outside. A caret already
+      // inside one still moves to the edge of that token.
+      if (forward) while (parts[low]?.skip && parts[low].from >= r.head) low++
+      else while (parts[low - 1]?.skip && parts[low - 1].to <= r.head) low--
       let head = forward ? parts[low]?.to ?? state.doc.length : parts[low - 1]?.from ?? 0
       const line = state.doc.lineAt(r.head)
       // Within a sparse block, reach its edge before jumping out.
       if (forward && r.head < line.to && head > line.to || !forward && r.head > line.from && head < line.from) {
         for (let n = syntaxTree(state).resolve(line.to, -1); n.parent; n = n.parent) {
-          if (n.name === "NoteDefinition" || n.name === "ListItem" || n.name === "LinkReference" && n.from === line.from ||
+          if (n.name === "NoteDefinition" || containers.has(line.from) || n.name === "LinkReference" && n.from === line.from ||
             forward && /^ATXHeading/.test(n.name) && /^#{1,6}(?: |$)/.test(line.text)) {
             head = forward ? line.to : line.from
             break

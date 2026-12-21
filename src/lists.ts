@@ -7,6 +7,7 @@ import { visualEdge } from "./direction.js"
 import { Decoration, EditorView } from "@codemirror/view"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine } from "./markers.js"
+import { listStart } from "./line-context.js"
 
 // Keep the Markdown character as a text node. The browser then resolves
 // clicks, drags and vertical motion on both sides of the bullet.
@@ -30,22 +31,19 @@ export const lists: PreviewFeature = {
     if (ref.name !== "ListMark") return
     const marker = ref.node
     const line = state.doc.lineAt(ref.from)
-    if (ref.to >= line.to) return
+    if (ref.to >= line.to || !listStart(state.doc, marker)) return
     const prefix = line.text.slice(0, ref.from - line.from)
-    if (prefix.includes(">")) return
     ranges.push(Decoration.line({ class: "cm-lp-list-line" }).range(line.from))
     const next = marker.nextSibling
     const task = next?.name === "Task" && next.from <= line.to
     const end = task ? next.firstChild?.to ?? ref.to : ref.to
     const active = previewSelection(state).ranges.some(r => r.from <= end && r.to >= ref.from)
     const ordered = marker.parent?.parent?.name === "OrderedList"
-    if (!prefix.trim()) {
-      const width = line.text[ref.to - line.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(ref.from, ref.to), task, false, active)
-      ranges.push(Decoration.line({ attributes: {
-        class: "cm-lp-hanging",
-        style: `--cm-lp-hang:calc(${indentWidth(prefix)} + ${width})`,
-      } }).range(line.from))
-    }
+    const width = line.text[ref.to - line.from] === "\t" ? "0px" : markerWidth(state.doc.sliceString(ref.from, ref.to), task, false, active)
+    ranges.push(Decoration.line({ attributes: {
+      class: "cm-lp-hanging",
+      style: `--cm-lp-hang:calc(${indentWidth(prefix)} + ${width})`,
+    } }).range(line.from))
     if (!active && task && !ordered) {
       ranges.push(hidden.range(ref.from, next.from))
       return

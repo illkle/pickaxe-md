@@ -412,6 +412,63 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  await t.test("headings use line metrics at column zero and label metrics only inside a bullet", async () => {
+    const doc = "above\n\n# abc\td\n\n # Indented\n\n- # Label\n-  # Literal\n\n1. # Number\n\n> # Quote"
+    for (const source of [false, true]) {
+      await mount(doc)
+      if (source) await mode("source")
+      const rows = await page.evaluate(() => Array.from(view.contentDOM.children, row => {
+        const c = getComputedStyle(row)
+        const label = row.querySelector(".cm-lp-heading")
+        return [row.innerText, Math.round(parseFloat(c.fontSize)), Math.round(parseFloat(c.paddingTop)),
+          label ? Math.round(parseFloat(getComputedStyle(label).fontSize)) : 0]
+      }))
+      assert.deepEqual(rows[2], [source ? "# abc\td" : "abc\td", 26, source ? 0 : 16, 26])
+      assert.deepEqual(rows[4], [source ? " # Indented" : " Indented", 16, 0, 0])
+      assert.deepEqual(rows[6], [source ? "- # Label" : "- Label", 16, 1, 26])
+      assert.deepEqual(rows[7], ["-  # Literal", 16, 1, 0])
+      assert.deepEqual(rows[9], ["1. # Number", 16, 1, 0])
+      assert.deepEqual(rows[11], ["> # Quote", 16, 0, 0])
+      await cursor(doc.indexOf("abc"))
+      const x = await page.evaluate(() => {
+        const row = view.state.doc.line(3)
+        return view.coordsAtPos(row.to - 1).left - view.coordsAtPos(row.from).left
+      })
+      assert.ok(Math.abs(x - 78) < 1, String(x))
+      assert.equal(await read(), doc)
+    }
+  })
+
+  await t.test("quote rails follow the current prefix through lazy lines, block starts and lists", async () => {
+    const doc = "intro\n\n> > Inner\n> Outer\nlazy\n  # Title\n  paragraph\n\n- item\n  > q\n  next\n\n- > literal\n  after"
+    await mount(doc)
+    const rails = () => page.evaluate(() => Array.from(view.contentDOM.children, row =>
+      row.classList.contains("cm-lp-quote-row") ? getComputedStyle(row, "::after").width : ""))
+    const expected = ["", "", "28px", "14px", "14px", "14px", "", "", "", "14px", "14px", "", "", ""]
+    assert.deepEqual(await rails(), expected)
+    assert.equal(await get(".cm-line").nth(12).locator(".cm-lp-quote-hidden").count(), 0)
+    assert.equal(await get(".cm-line").nth(13).evaluate(row => getComputedStyle(row).textIndent), "-24px")
+    await cursor(doc.indexOf("Outer"))
+    assert.deepEqual(await rails(), expected)
+    await key.press("Backspace")
+    await run("undo")
+    assert.equal(await read(), doc)
+    assert.deepEqual(await rails(), expected)
+  })
+
+  await t.test("callout headings apply rendered closing rules independently of quoted source", async () => {
+    const doc = "outside\n\n> [!info]\n> # One#\n> ## Two ##  \n> Title\n> ===\n\nend"
+    await mount(doc)
+    const labels = () => get(".cm-lp-callout-box .cm-lp-heading").allTextContents()
+    assert.deepEqual(await labels(), ["One#", "Two", "Title"])
+    await cursor(doc.indexOf("Two"))
+    assert.equal(await get(".cm-lp-heading").count(), 0)
+    assert.equal(await get(".cm-line").nth(4).textContent(), "> ## Two ##  ")
+    await cursor(0)
+    assert.deepEqual(await labels(), ["One#", "Two", "Title"])
+    assert.equal(await read(), doc)
+  })
+
   await t.test("typing Setext promotes only the preceding line and leaves earlier prose intact", async () => {
     const doc = "prior text\nTitle\n"
     for (const source of [false, true]) {
@@ -1195,6 +1252,29 @@ test("Extended Live Preview in Chrome", async t => {
     await page.mouse.click(...await point("below", .43))
     assert.equal(await head(), nested.indexOf("below") + 2)
     assert.equal(await read(), nested)
+  })
+
+  await t.test("tab stops follow list labels and preserve incomplete indentation groups", async () => {
+    for (const source of [false, true]) {
+      await mount("a\n \t\tb")
+      if (source) await mode("source")
+      assert.equal(await get(".cm-lp-indent").count(), 1)
+      assert.equal(await get(".cm-line").last().evaluate(row => getComputedStyle(row).textIndent), "-54px")
+
+      const doc = "- a\tb\n  b\tc\n \t- [x] foo"
+      await mount(doc)
+      if (source) await mode("source")
+      assert.deepEqual(await page.evaluate(() => Array.from(view.contentDOM.children, row =>
+        [getComputedStyle(row).tabSize, Math.round(row.getBoundingClientRect().height)])),
+        [["36px", 26], ["36px", 25], ["4", 24]])
+      assert.equal(await get(".cm-lp-task").count(), 0)
+      assert.equal(await get(".cm-line").last().evaluate(row => getComputedStyle(row).textIndent), "-53px")
+      assert.equal(await read(), doc)
+    }
+    await mount("_a\n \tb_\nnext")
+    await cursor(6)
+    await key.press("ArrowDown")
+    assert.equal(await head(), 11)
   })
 
   await t.test("word and line selections retain source boundaries beside hidden tags and labels", async () => {

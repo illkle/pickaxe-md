@@ -28,10 +28,13 @@ test("Obsidian navigation traces in Chrome", { skip }, async t => {
     stdin: { resolveDir: process.cwd(), contents: `
       import { EditorView } from "@codemirror/view"
       import { extensions } from "./demo/extensions.js"
-      import { setPreviewMode } from "pickaxe-md/core"
-      window.setup = async ([doc, mode]) => {
+      import { core, setPreviewMode } from "pickaxe-md/core"
+      import { codeBlocks } from "pickaxe-md/code"
+      window.setup = async ([doc, mode, language = true]) => {
         window.view?.destroy()
-        window.view = new EditorView({doc, parent: document.body, extensions: extensions({appearance: "dark"})})
+        const options = {appearance: "dark"}
+        window.view = new EditorView({doc, parent: document.body,
+          extensions: language ? extensions(options) : core({...options, features: [codeBlocks]})})
         view.focus()
         if (mode === "source") view.dispatch({effects: setPreviewMode.of(mode)})
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -59,7 +62,7 @@ test("Obsidian navigation traces in Chrome", { skip }, async t => {
       for (const fixture of notes) {
         if (!fixture[mode]) continue
         const doc = "x\n\n" + fixture.sample + "\n\ny"
-        await page.evaluate(args => setup(args), [doc, mode])
+        await page.evaluate(args => setup(args), [doc, mode, fixture.language])
         for (const [key, steps] of Object.entries(traces(fixture, mode, doc.length, wrapped))) {
           const start = /Left$|Up$/.test(key) ? doc.length : 0
           await page.evaluate(anchor => view.dispatch({ selection: { anchor } }), start)

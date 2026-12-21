@@ -2,9 +2,9 @@ import { countColumn, type EditorState, type Line, type Range } from "@codemirro
 import type { MarkdownConfig } from "@lezer/markdown"
 import { classHighlighter, highlightTree, tagHighlighter, tags, type Highlighter } from "@lezer/highlight"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
-import type { SyntaxNode, Tree } from "@lezer/common"
+import { NodeProp, type SyntaxNode, type Tree } from "@lezer/common"
 import { codePrefix } from "./inline-tokens.js"
-import { externalDestination } from "./markers.js"
+import { codeTokenEdges, externalDestination } from "./markers.js"
 import { staticBlock } from "./static-block.js"
 import { previewMode, previewSelection } from "./index.js"
 import type { CoreFeature } from "./core.js"
@@ -31,6 +31,33 @@ const tokens = tagHighlighter([
   { tag: tags.special(tags.brace), class: "tok-string2" },
 ])
 const codeHighlighter: Highlighter = { style: tags => tokens.style(tags) ?? classHighlighter.style(tags) }
+
+// Punctuation and whitespace form the gaps between highlighted tokens.
+// Adjacent pieces of a string, including escapes, stay a single stop.
+const codeMotion = codeTokenEdges.of((state, block, edge) => {
+  const mount = block.tree?.prop(NodeProp.mounted)
+  if (!mount?.overlay?.length) return
+  const start = block.from + mount.overlay[0].from
+  let end = -1, last = ""
+  highlightTree(mount.tree, codeHighlighter, (from, to, cls) => {
+    const text = state.doc.sliceString(start + from, start + to)
+    if (cls === "tok-monospace" || cls === "tok-punctuation" && text !== "..." || cls === "tok-operator" && text === ":") return
+    // Error recovery can attach whitespace to a name. Inside a template
+    // the space after an interpolation also separates the next run.
+    if (cls === "tok-variableName") to = from + text.trimEnd().length
+    if (cls === "tok-string2" && from === end && state.sliceDoc(start + from - 1, start + from) === "}")
+      from = to - text.trimStart().length
+    if (from >= to) return
+    const kind = cls === "tok-string2" ? "tok-string" : cls
+    if (from !== end || last !== kind) {
+      if (end >= 0) edge(start + end)
+      edge(start + from)
+    }
+    end = to
+    last = kind
+  })
+  if (end >= 0) edge(start + end)
+})
 
 function copyButton(doc: Document, label: string, value: (button: HTMLButtonElement) => string) {
   const button = doc.createElement("button")
@@ -194,7 +221,7 @@ export const codeBlocks: CoreFeature = {
   syntax: fenceSyntax,
   source: true,
   reveal: "never",
-  theme: [nestedCode, EditorView.baseTheme({
+  theme: [nestedCode, codeMotion, EditorView.baseTheme({
     ".cm-lp-code.cm-lp-code-note": { fontSize: ".8em", verticalAlign: "text-top" },
     ".cm-lp-code.cm-lp-code-ref": { color: "var(--cm-lp-muted,#888)" },
     ".cm-lp-code.cm-lp-code-token": { paddingInline: "0", borderRadius: "4px 0 0 4px" },

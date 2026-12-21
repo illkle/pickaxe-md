@@ -2,7 +2,7 @@ import { formatInline, insertLink } from "./format.js"
 import { closeBrackets, closeBracketsKeymap, insertBracket } from "@codemirror/autocomplete"
 import { defaultKeymap, deleteLine, deleteToLineEnd, deleteToLineStart, history, historyKeymap, simplifySelection } from "@codemirror/commands"
 import { fixedDirection, textFlow, visualEdge, type TextFlow } from "./direction.js"
-import { indentParts } from "./indent.js"
+import { indentLayout } from "./indent.js"
 import { EditorSelection, EditorState, type Extension, type Range } from "@codemirror/state"
 import { Decoration, EditorView, keymap, layer, lineNumbers, RectangleMarker, rectangularSelection, ViewPlugin, type ViewUpdate } from "@codemirror/view"
 
@@ -116,24 +116,20 @@ function guides(view: EditorView) {
   const { state } = view
   const ranges: Range<Decoration>[] = []
   const current = state.doc.lineAt(state.selection.main.from)
-  const depth = indentParts(current.text).depth
+  const depth = indentLayout(current.text).depth
   let last = 0, active = true
   for (const { from, to } of view.visibleRanges) {
     const end = state.doc.lineAt(to).number
     for (let i = Math.max(last + 1, state.doc.lineAt(from).number); i <= end; i++) {
       const row = state.doc.line(i)
       const start = /^(?:> ?)+/.exec(row.text)?.[0].length ?? 0
-      const { full, depth: count } = indentParts(row.text.slice(start))
-      if (i > current.number && count <= depth && row.text.trim()) active = false
-      if (!count) continue
-      ranges.push(guided.range(row.from))
       const pos = row.from + start
-      for (let offset = 0, n = 0; offset < full.length; n++) {
-        const step = full[offset] === "\t" ? 1 : 4
-        const mark = active && i > current.number && n === depth ? activeInterval : interval
-        ranges.push(mark.range(pos + offset, pos + offset + step))
-        offset += step
-      }
+      const { depth: count } = indentLayout(row.text.slice(start), (a, b, level) => {
+        const mark = active && i > current.number && level === depth ? activeInterval : interval
+        ranges.push(mark.range(pos + a, pos + b))
+      })
+      if (i > current.number && count <= depth && row.text.trim()) active = false
+      if (count) ranges.push(guided.range(row.from))
     }
     last = end
   }

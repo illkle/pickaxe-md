@@ -6,6 +6,7 @@ import { formattingSpans } from "./inline-runs.js"
 import { listRule } from "./blocks.js"
 import { literalInline, markStyled } from "./inline-literals.js"
 import type { PreviewFeature } from "./index.js"
+import { listStart, quoteStart } from "./line-context.js"
 
 const styles: Record<string, string> = {
   StrongEmphasis: "strong", OpenStrong: "strong", Emphasis: "em", OpenItalic: "em",
@@ -31,9 +32,11 @@ export const sourceText: PreviewFeature = {
   decorate(node, state, ranges) {
     const { name, from, to } = node
     if (from >= to || name === "HorizontalRule" && listRule(node.node, state.doc)) return
+    if (name === "QuoteMark" && !quoteStart(state.doc, node.node)) return
     if (name === "ListMark" || name === "TaskMarker") {
       const row = state.doc.lineAt(from)
-      if (row.text.slice(0, from - row.from).includes(">")) return
+      const marker = name === "ListMark" ? node.node : node.node.parent?.parent?.getChild("ListMark")
+      if (!marker || marker.from < row.from || !listStart(state.doc, marker)) return
     }
     // Bare URLs and definition destinations share the live link parser.
     if (name === "URL") {

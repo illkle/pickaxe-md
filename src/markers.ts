@@ -10,6 +10,11 @@ import { literalRanges, previewSelection } from "./index.js"
 // renderer disappears and ordinary screen coordinates are available.
 export const renderedLine = Facet.define<(state: EditorState, line: Line) => boolean>()
 
+// Optional code renderers can provide syntax stops using their installed
+// language and highlighter. Core navigation needs only Markdown offsets.
+export type CodeTokenizer = (state: EditorState, block: SyntaxNode, edge: (pos: number) => void) => void
+export const codeTokenEdges = Facet.define<CodeTokenizer>()
+
 // Context menus use the same host policy as a link click. Returning a
 // callback indicates the target is actionable without opening anything.
 export const linkOpeners = Facet.define<(view: EditorView, kind: "internal" | "external", value: string) =>

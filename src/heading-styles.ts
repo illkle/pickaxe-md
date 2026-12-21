@@ -11,7 +11,7 @@ export function headingStyles(selector: (level: number) => string, html = false)
       fontSize: size + "em", lineHeight: String(heights[i]), fontWeight: String(weight),
       letterSpacing: spacing[i] ? spacing[i] + "em" : "normal",
       "--cm-lp-strong-weight": String(weight + 200),
-      ...(html ? { marginBlock: "calc(1em / " + size + ")" } : {}),
+      ...(html ? { marginBlock: "calc(1em / " + size + ")" } : { "--cm-lp-heading-scale": String(size) }),
     }]
   }))
 }

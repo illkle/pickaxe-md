@@ -4,13 +4,8 @@ import { syntaxTree } from "@codemirror/language"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { previewSelection, type PreviewFeature } from "./index.js"
 import { renderedLine, touchesInline } from "./markers.js"
-
-function insideList(node: SyntaxNode) {
-  for (let n = node.parent; n; n = n.parent) {
-    if (n.name === "ListItem") return true
-  }
-  return false
-}
+import { quoteStart } from "./line-context.js"
+import { quoteDepth } from "./quote-context.js"
 
 // Inside a list label, a run such as '---' is ordinary text. A
 // continuation becomes a divider only after a blank line.
@@ -75,24 +70,18 @@ export const blocks: PreviewFeature = {
       background: "repeating-linear-gradient(to right, var(--cm-lp-interactive, #8b5cf6) 0 2px, transparent 2px .875em)",
     },
     ".cm-lp-quote-row:dir(rtl)::after": { transform: "scaleX(-1)" },
-    ".cm-lp-quote-marker": { color: "transparent", boxShadow: "inset 2px 0 var(--cm-lp-interactive,#8b5cf6)" },
-    ".cm-lp-quote-marker:dir(rtl)": { boxShadow: "inset -2px 0 var(--cm-lp-interactive,#8b5cf6)" },
     ".cm-lp-comment": { opacity: "0.6" },
   })],
   // A logical line can wrap or continue a quote without another explicit marker.
-  decorateLine(line, tree, ranges, active) {
+  decorateLine(line, tree, ranges, active, state) {
     for (let n: SyntaxNode | null = tree.resolve(line.from, 1); n; n = n.parent) {
       if (n.name === "BlockComment" && n.from <= line.from && n.to >= line.to) {
         ranges.push(Decoration.line({ class: "cm-lp-comment" }).range(line.from))
         break
       }
     }
-    let depth = 0
-    for (let n: SyntaxNode | null = tree.resolveInner(line.to, -1); n; n = n.parent) {
-      if (n.name === "Blockquote") depth++
-      if (depth && n.name === "ListItem") return
-    }
-    if (depth && line.length) {
+    const depth = quoteDepth(state.doc, tree, line)
+    if (depth) {
       ranges.push(Decoration.line({ attributes: {
         class: "cm-lp-quote-row" + (/^\s*>/.test(line.text) ? " cm-lp-quote-prefix" + (active ? " cm-lp-quote-editing" : "") : ""),
         style: `--cm-lp-inset:${depth * 0.875}em`,
@@ -108,10 +97,11 @@ export const blocks: PreviewFeature = {
       if (from > start.from) ranges.push(comment.range(from, Math.min(to, start.to)))
       if (to < end.to && (start.from === from || start.number !== end.number)) ranges.push(comment.range(end.from, to))
     } else if (name === "Blockquote") {
-      ranges.push(quote.range(from, to))
+      if (quoteStart(state.doc, node.node)) ranges.push(quote.range(from, to))
     } else if (name === "QuoteMark" || name === "HorizontalRule") {
       if (name === "HorizontalRule" && listRule(node.node, state.doc)) return
       const line = state.doc.lineAt(from)
+      if (name === "QuoteMark" && !quoteStart(state.doc, node.node)) return
       if (previewSelection(state).ranges.some(r => r.from <= line.to && r.to >= line.from)) {
         ranges.push(Decoration.mark({ class: name === "QuoteMark" ? "cm-lp-mark" : "cm-lp-raw-rule" }).range(from, to))
         return
@@ -120,11 +110,7 @@ export const blocks: PreviewFeature = {
         ranges.push(divider.range(from, to))
         return
       }
-      if (!insideList(node.node)) {
-        ranges.push(marker.range(from, to))
-      } else {
-        ranges.push(Decoration.mark({ class: "cm-lp-quote-marker" }).range(from, to))
-      }
+      ranges.push(marker.range(from, to))
     }
   },
 }

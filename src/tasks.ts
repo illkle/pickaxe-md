@@ -1,6 +1,7 @@
 import { Decoration, EditorView } from "@codemirror/view"
 import { previewSelection, type PreviewFeature } from "./index.js"
 import { Checkbox } from "./checkbox.js"
+import { listStart } from "./line-context.js"
 
 /** Requires a Markdown parser configured with TaskList from @lezer/markdown. */
 export const tasks: PreviewFeature = {
@@ -29,9 +30,8 @@ export const tasks: PreviewFeature = {
     if (ref.name !== "TaskMarker") return
     const symbol = state.doc.sliceString(ref.from + 1, ref.to - 1)
     const line = state.doc.lineAt(ref.from)
-    if (line.text.slice(0, ref.from - line.from).includes(">")) return
-    const item = ref.node.parent?.parent
-    if (item?.name === "ListItem" && item.from < line.from) return
+    const marker = ref.node.parent?.parent?.getChild("ListMark")
+    if (!marker || marker.from < line.from || !listStart(state.doc, marker)) return
     if (/^[xX]$/.test(symbol) && ref.to < line.to) {
       ranges.push(Decoration.mark({ class: "cm-lp-complete" }).range(ref.to, line.to))
     }
