@@ -104,6 +104,7 @@ export function activateLink(view: EditorView, event: MouseEvent) {
   return false
 }
 
+export const dragTargets = Facet.define<"internal" | "external">()
 export const referenceType = "text/x-pickaxe-md-reference"
 
 // Preserve native dragging of a rendered destination. CodeMirror's
@@ -150,6 +151,14 @@ const linkDrag = ViewPlugin.fromClass(class {
       data.setData("text/plain", text)
       if (!reference && /^(?:https?:|mailto:)/i.test(text)) data.setData("text/uri-list", text)
       if (reference) data.setData(referenceType, reference)
+      else if (link.hasAttribute("data-lp-drag-label")) {
+        // A rendered cell offers its external link as HTML for rich drops.
+        // Build a fresh anchor, without copying arbitrary DOM attributes.
+        const anchor = link.ownerDocument.createElement("a")
+        anchor.href = text
+        anchor.textContent = link.textContent
+        data.setData("text/html", anchor.outerHTML)
+      }
     }, options)
   }
   destroy() { this.controller.abort() }

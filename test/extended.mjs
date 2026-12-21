@@ -864,6 +864,50 @@ test("Extended Live Preview in Chrome", async t => {
     }
   })
 
+  await t.test("dragging a rendered cell link copies its target into a cell or the note, in one undo", async () => {
+    const dragLink = async (target, opts = {}) => {
+      const link = get("td [draggable=true]").first()
+      const box = await link.boundingBox()
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(target.x, target.y, { steps: 10 })
+      await page.mouse.move(target.x, target.y)
+      if (opts.cancel) await key.press("Escape")
+      await page.mouse.up()
+    }
+    for (const [label, insert, opts] of [
+      ["[[Compare\\|Link]]", "Compare", {}],
+      ["[[Folder/Note#Area\\|Link]]", "[[Folder/Note]]", { drop: true }],
+      ["[Link](https://a.com)", "[Link](https://a.com/)", {}],
+    ]) {
+      const doc = "intro\n\n| Name | Qty | Ref |\n| :--- | ---: | :---: |\n| **B** | 2 | " + label + " |\n| A | 10 | |\n\nend"
+      for (const [index, before, after] of [[0, "Na", "me"], [3, "**B", "**"], [4, "", "2"], [8, "", ""], [-1, "e", "nd"]]) {
+        await mount(doc, opts)
+        if (index >= 0) {
+          const r = await get("th, td").nth(index).boundingBox()
+          await dragLink({ x: r.x + r.width / 2, y: r.y + r.height / 2 })
+          const at = before.length + insert.length
+          assert.deepEqual(await page.evaluate(() => cellState()), [before + insert + after, at, at])
+          assert.equal(await get("td[aria-selected], th[aria-selected]").count(), 0)
+          assert.ok((await read()).includes(label))
+        } else {
+          const r = await page.evaluate(() => view.coordsAtPos(view.state.doc.length - 2))
+          await dragLink({ x: r.left, y: (r.top + r.bottom) / 2 })
+          assert.equal(await read(), doc.slice(0, -2) + insert + after)
+          assert.equal(await head(), doc.length - 2 + insert.length)
+        }
+        assert.deepEqual(await page.evaluate(() => events), opts.drop ? [[{path:"Folder/Note",headings:["Area"],block:undefined}, true]] : [])
+        await run("undo")
+        assert.equal(await read(), doc)
+      }
+      await mount(doc, opts)
+      const r = await get("th").first().boundingBox()
+      await dragLink({ x: r.x + r.width / 2, y: r.y + r.height / 2 }, { cancel: true })
+      assert.equal(await read(), doc)
+      assert.deepEqual(await page.evaluate(() => events), [])
+    }
+  })
+
   await t.test("empty and repeated wiki aliases do not turn a caret into a text selection", async () => {
     for (const raw of ["[[Note|]]", "[[|]]", "[[Note||]]"]) {
       const doc = "x\n\n" + raw + "\n\ny"

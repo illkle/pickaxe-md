@@ -4,13 +4,13 @@ import { selectionStyles } from "./format-state.js"
 import { Direction, EditorView, type ViewUpdate } from "@codemirror/view"
 import { inlineKeys, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { blockMenu, isImageCommand, runImageCommand } from "./block-menu.js"
-import { activateLink } from "./markers.js"
+import { activateLink, dragTargets } from "./markers.js"
 import { isFormat } from "./format.js"
 import { measurePoint, cellFormatter, cellStyles, cellTarget, paint, place, startEditing, type Placement } from "./table-cell.js"
 import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
-import { installTools, moveGrip, type Axis } from "./table-tools.js"
+import { closestCell, installTools, moveGrip, type Axis } from "./table-tools.js"
 import { showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
 import { fixedDirection, textFlow, visualEdge } from "./direction.js"
 import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
@@ -46,7 +46,6 @@ export class TableGrid {
     grids.set(box, this)
     this.model = tableModel(raw)
     box.className = "cm-lp-table"
-    box.dataset.readonly = String(view.state.readOnly)
     const table = this.table = doc.createElement("table")
     table.setAttribute("aria-label", "Markdown table")
     box.append(table)
@@ -103,7 +102,7 @@ export class TableGrid {
         this.previews.set(cell, controller)
       }
       return image(this.view, node, source, controller.signal)
-    }), this.html)
+    }), this.html, this.view.state.facet(dragTargets))
   }
   destroy() {
     for (const controller of this.previews.values()) controller.abort()
@@ -115,6 +114,31 @@ export class TableGrid {
     grids.delete(this.box)
   }
 
+  // A reconfigured preset can replace the menu, parser or host callbacks.
+  // Mount a fresh editor with those extensions, then restore its local
+  // selection without translating it through escaped Markdown a second time.
+  restoreOnReconfigure() {
+    const { view, area, current } = this
+    const left = this.box.scrollLeft
+    const selected = this.box.contains(view.root.activeElement) && this.editing?.editor.state.selection
+    if (!left && !selected) return
+    const from = this.from, before = view.state
+    queueMicrotask(() => {
+      if (!view.dom.isConnected || view.state.doc !== before.doc || view.state.selection !== before.selection) return
+      const next = visibleGrids(view).find(grid => grid.from === from)
+      if (!next || next === this || next.raw !== this.raw) return
+      next.box.scrollLeft = left
+      const focus = view.root.activeElement
+      if (!selected || !next.live() || (focus && focus !== view.dom.ownerDocument.body && !view.hasFocus)) return
+      next.restoring = true
+      try {
+        next.enter(current, null, false)
+        next.editing?.editor.dispatch({ selection: selected })
+        if (area) next.select(area.anchor, area.head, true)
+      } finally { next.restoring = false }
+    })
+  }
+
   private stopEditing() {
     const active = this.editing
     if (!active) return
@@ -123,7 +147,7 @@ export class TableGrid {
     this.paintCell(this.cell(active.pos), this.text(active.pos))
   }
 
-  enter(pos: Cell, placement: Placement | null = "all") {
+  enter(pos: Cell, placement: Placement | null = "all", scroll = true) {
     const cell = this.cell(pos)
     if (!cell || !this.live()) return
     this.deselect()
@@ -139,7 +163,7 @@ export class TableGrid {
     // opening pipe. Focus the empty header without advancing past padding.
     if (placement == null) this.editing!.editor.focus()
     else place(this.editing!.editor, placement)
-    cell.scrollIntoView({ block: "nearest", inline: "nearest" })
+    if (scroll) cell.scrollIntoView({ block: "nearest", inline: "nearest" })
   }
 
   private sync(pos: Cell, update: ViewUpdate) {
@@ -183,9 +207,9 @@ export class TableGrid {
       selection, annotations: typing ? [] : isolateHistory.of("full"), userEvent: typing ? userEvent : "input.table" })
   }
 
-  private change(model: ReturnType<typeof tableModel>, target: Cell, placement: Placement = "all") {
+  private change(model: ReturnType<typeof tableModel>, target: Cell, placement: Placement = "all", axis?: Axis) {
     if (!this.live()) return
-    const start = this.from, next = model.serialize()
+    const start = this.from, next = model.serialize(), scroll = this.box.scrollLeft, top = this.view.scrollDOM.scrollTop
     const row = Math.max(0, Math.min(target.row, model.rows.length - 1))
     const col = Math.max(0, Math.min(target.col, model.width - 1))
     const pos = { row, col }
@@ -194,8 +218,19 @@ export class TableGrid {
     this.stopEditing()
     this.commit(next, EditorSelection.single(anchor), false)
     const active = next && visibleGrids(this.view).find(g => g.from === start)
-    if (active) active.enter(pos, placement)
-    else this.view.focus()
+    if (active) {
+      if (active !== this) {
+        active.box.scrollLeft = scroll
+        // A replacement block has an estimated height until the next
+        // measure. Resolve it before the cell dispatches a second selection,
+        // or CM may anchor a tall table to the line after the widget.
+        if (top) {
+          this.view.lineBlockAtHeight(top)
+          this.view.scrollDOM.scrollTop = top
+        }
+      }
+      active.enter(pos, placement, axis !== "column")
+    } else this.view.focus()
   }
 
   private action(command: TableCommand, pos: Cell, selection?: TableSelection, text?: SelectionRange | null) {
@@ -368,6 +403,7 @@ export class TableGrid {
   }
   private select(anchor: Cell, head: Cell, force = false) {
     if (!this.cell(head)) return
+    if (this.area && same(this.area.anchor, anchor) && same(this.area.head, head) && (force || !same(anchor, head))) return
     this.deselect()
     if (same(anchor, head) && !force) return
     const area = bounds(anchor, head)
@@ -591,30 +627,51 @@ export class TableGrid {
 
   // Save the visual endpoints before replacing the rendered label. The
   // embedded editor measures them with its own folding and inline styles.
-  private finishDrag(origin: Cell) {
+  private finishDrag(origin: Cell, down: PointerEvent) {
     const area = this.area
     if (same(this.editing?.pos, origin) || !this.live()) return
     const selection = this.box.ownerDocument.getSelection()
-    if (!area && (!selection || selection.isCollapsed || !this.table.contains(selection.anchorNode))) return
-    const rects = selection?.rangeCount && this.table.contains(selection.anchorNode)
+    if (!area && (!selection || selection.isCollapsed || !this.box.contains(selection.anchorNode))) return
+    const rects = selection?.rangeCount && this.box.contains(selection.anchorNode)
       ? selection.getRangeAt(0).getClientRects() : []
     const start = rects[0], end = rects[rects.length - 1]
     const before = area && (area.head.row < origin.row || area.head.row === origin.row && area.head.col < origin.col)
     const rtl = textFlow(selection?.toString() ?? "") === "rtl"
-    this.enter(origin, start && end ? {
-      x: rtl ? start.right : start.left, y: start.top + start.height / 2,
-      end: { x: rtl ? end.left : end.right, y: end.top + end.height / 2 },
-    } : before ? 0 : Infinity)
+    let placement: Placement = before ? 0 : Infinity
+    if (start && end) {
+      const first = { x: rtl ? start.right : start.left, y: start.top + start.height / 2 }
+      const last = { x: rtl ? end.left : end.right, y: end.top + end.height / 2 }
+      const distance = (point: typeof first) => Math.hypot(point.x - down.clientX, point.y - down.clientY)
+      // The reference focuses the endpoint nearest the press. On first
+      // entry into a ragged table it normalizes the offsets to source order.
+      // Keep that direction without rewriting the Markdown to align it.
+      placement = !this.model.aligned() ? { ...first, end: last, ordered: true } :
+        distance(first) > distance(last) ? { ...first, end: last } : { ...last, end: first }
+    }
+    this.enter(origin, placement, !area)
     if (area) this.select(area.anchor, area.head, true)
     this.ignoreClick = true
   }
 
   private bind(cell: HTMLTableCellElement, pos: Cell) {
     cell.oncontextmenu = event => this.menu(event, pos)
+    // Let the same inline editor handle a drop as a click or a paste.
+    // Moving across cells only changes focus. The note stays untouched
+    // until the browser delivers the drop to the destination.
+    cell.ondragenter = event => {
+      if (event.defaultPrevented || same(this.editing?.pos, pos) || !event.dataTransfer ||
+          !event.dataTransfer.types.some(type => type === "text/plain" || type === "text/html")) return
+      this.enter(pos, null, false)
+    }
+    cell.ondragleave = event => {
+      const next = event.relatedTarget
+      if (same(this.editing?.pos, pos) && !(next instanceof cell.ownerDocument.defaultView!.Node && cell.contains(next))) this.stopEditing()
+    }
     cell.onauxclick = event => {
       if (event.button === 1 && !(event.target as Element).closest(".cm-lp-cell-editor")) activateLink(this.view, event)
     }
     cell.onpointerdown = event => {
+      if (event.button === 2 && this.area && inside(this.area.bounds, pos) && this.options.contextMenu !== false) event.preventDefault()
       if (event.button !== 0 || !event.isPrimary || event.defaultPrevented) return
       this.ignoreClick = false
       const extend = event.shiftKey && (this.editing || this.area) && !same(this.editing?.pos, pos)
@@ -626,13 +683,14 @@ export class TableGrid {
       } else this.deselect()
       if (event.pointerType === "touch") return
       let moved = false
-      this.drag(event, next => {
+      this.drag(event, pointer => {
+        const next = closestCell(this.table, pointer.clientX, pointer.clientY)
         moved = true
         if (same(pos, next) && !this.ignoreClick) return
         this.ignoreClick = true
         this.select(origin, next)
       }, () => {
-        if (!extend && moved) this.finishDrag(origin)
+        if (!extend && moved) this.finishDrag(origin, event)
       })
     }
     cell.onclick = event => {
@@ -646,7 +704,7 @@ export class TableGrid {
     }
   }
 
-  private drag(event: PointerEvent, move: (next: Cell, event: PointerEvent) => void, finish?: () => void, cleanup?: () => void) {
+  private drag(event: PointerEvent, move: (event: PointerEvent) => void, finish?: () => void, cleanup?: () => void) {
     this.cancelDrag?.()
     const doc = this.box.ownerDocument, win = doc.defaultView!
     const drag = new win.AbortController()
@@ -654,13 +712,7 @@ export class TableGrid {
     this.cancelDrag = () => drag.abort()
     drag.signal.addEventListener("abort", () => { this.cancelDrag = undefined; cleanup?.() })
     doc.addEventListener("pointermove", e => {
-      if (e.pointerId !== event.pointerId) return
-      const rect = this.table.getBoundingClientRect()
-      const target = (this.view.root.elementFromPoint(
-        Math.min(rect.right - 2, Math.max(rect.left + 2, e.clientX)),
-        Math.min(rect.bottom - 2, Math.max(rect.top + 2, e.clientY))) as Element | null)?.closest<HTMLTableCellElement>("td,th")
-      if (!target || !this.table.contains(target)) return
-      move({ row: (target.parentElement as HTMLTableRowElement).rowIndex, col: target.cellIndex }, e)
+      if (e.pointerId === event.pointerId) move(e)
     }, options)
     doc.addEventListener("pointerup", e => {
       if (e.pointerId !== event.pointerId) return
@@ -687,17 +739,14 @@ export class TableGrid {
     if (!event) return
     const index = (cell: Cell) => byRow ? cell.row : cell.col
     const src = index(pos)
-    let dest = src
-    const moving = moveGrip(this.table, axis, event)
-    this.drag(event, (next, pointer) => {
-      dest = index(next)
-      moving.move(pointer, src, dest)
-    }, () => {
+    const moving = moveGrip(this.table, axis, event, src, byRow ? this.view.scrollDOM : this.box)
+    this.drag(event, moving.move, () => {
+      const dest = moving.destination
       if (dest === src) return
       const model = tableModel(this.raw), start = this.from
       model.move(axis, src, dest)
       const target = byRow ? { row: dest, col: 0 } : { row: 0, col: dest }
-      this.change(model, target, 0)
+      this.change(model, target, 0, axis)
       const grid = visibleGrids(this.view).find(g => g.from === start)
       if (grid?.raw === model.serialize()) grid.select(target, byRow ?
         { row: dest, col: right } : { row: bottom, col: dest }, true)

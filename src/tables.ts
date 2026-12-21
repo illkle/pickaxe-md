@@ -1,5 +1,5 @@
 import { Decoration, EditorView, WidgetType, type Command } from "@codemirror/view"
-import { findClusterBreak, Prec, StateEffect, StateField, Text } from "@codemirror/state"
+import { findClusterBreak, Prec, StateEffect, StateField, Text, type Extension } from "@codemirror/state"
 import { NodeWeakMap } from "@lezer/common"
 import { visualEdge } from "./direction.js"
 import { tableSyntax } from "./table-syntax.js"
@@ -10,7 +10,7 @@ import { tableModel } from "./table-model.js"
 import { TableGrid, grids, visibleGrids } from "./table-grid.js"
 import type { TableOptions } from "./table-menu.js"
 import { menuTheme } from "./menu.js"
-import { inlineHTML, inlineImage, type InlineHTML, type InlineImage } from "./inline-editor.js"
+import { inlineEditor, inlineHTML, inlineImage, type InlineHTML, type InlineImage } from "./inline-editor.js"
 import { cellTheme } from "./table-cell.js"
 
 export type { TableCommand, TableContext, TableMenuItem, TableMenuTarget, TableOptions } from "./table-menu.js"
@@ -18,15 +18,22 @@ export type { TableAction, TableSelection } from "./table-model.js"
 
 class Grid extends WidgetType {
   constructor(readonly raw: string, readonly readOnly: boolean, readonly selected: boolean,
-    readonly options: TableOptions, readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined) { super() }
+    readonly options: TableOptions, readonly image: InlineImage | undefined, readonly html: InlineHTML | undefined,
+    readonly editors: readonly (() => Extension)[]) { super() }
   eq(other: Grid) {
-    return this.raw === other.raw && this.readOnly === other.readOnly && this.selected === other.selected &&
-      this.options === other.options && this.image === other.image && this.html === other.html
+    return this.raw === other.raw && this.selected === other.selected && this.sameConfig(other)
   }
-  updateDOM(dom: HTMLElement) {
+  private sameConfig(other: Grid) {
+    return this.readOnly === other.readOnly && this.options === other.options && this.editors === other.editors &&
+      this.image === other.image && this.html === other.html
+  }
+  updateDOM(dom: HTMLElement, _view: EditorView, previous: this) {
     const grid = grids.get(dom)
-    if (!grid || grid.raw !== this.raw || grid.options !== this.options || grid.image !== this.image || grid.html !== this.html ||
-        dom.dataset.readonly !== String(this.readOnly)) return false
+    if (!grid || grid.raw !== this.raw) return false
+    if (!this.sameConfig(previous)) {
+      grid.restoreOnReconfigure()
+      return false
+    }
     dom.classList.toggle("cm-lp-table-selected", this.selected)
     return true
   }
@@ -250,7 +257,7 @@ export function createTables(options: TableOptions = {}): CoreFeature {
     }
     if (!raw) return
     const selected = state.selection.ranges.some(r => r.from <= node.from && r.to >= node.to)
-    const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0])
+    const widget = new Grid(raw, state.readOnly, selected, options, state.facet(inlineImage)[0], state.facet(inlineHTML)[0], state.facet(inlineEditor))
     ranges.push(Decoration.replace({ widget, block: true }).range(node.from, node.to))
   }, { selection: "document", changed: tr => tr.startState.field(sourceTable) !== tr.state.field(sourceTable) })
   return { syntax: tableSyntax, source: true, theme: [sourceTable, display, follow, boundaries, navigation, theme, cellTheme, menuTheme,

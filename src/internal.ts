@@ -7,7 +7,7 @@ import type { SyntaxNode } from "@lezer/common"
 import { owner } from "./inline-editor.js"
 import { previewMode } from "./index.js"
 import type { CoreFeature } from "./core.js"
-import { conceal, linkGestures, linkOpeners, linkText, referenceType, revealLink, touchesInline } from "./markers.js"
+import { conceal, dragTargets, linkGestures, linkOpeners, linkText, referenceType, revealLink, touchesInline } from "./markers.js"
 
 export interface Reference {
   path: string
@@ -155,7 +155,7 @@ export function internalLinks(options: InternalOptions = {}): CoreFeature {
       }],
     },
     reveal: "never",
-    theme: [linkText, options.expandBrackets === false ? [] : expandBrackets,
+    theme: [linkText, options.open || options.dropText ? dragTargets.of("internal") : [], options.expandBrackets === false ? [] : expandBrackets,
       EditorView.baseTheme({
         ".cm-lp-internal": { color: "var(--cm-lp-accent,#9870ea)", textDecoration: "underline", cursor: "pointer" },
         ".cm-lp-internal[data-lp-editing]": { cursor: "text", textDecoration: "none" },

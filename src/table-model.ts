@@ -245,8 +245,23 @@ export function tableModel(raw: string) {
       at += raw.length + 1
     }
   }
+  function aligned() {
+    if (separator.values.length !== columns) return false
+    for (let col = 0; col < columns; col++) {
+      const size = header.values[col]?.length
+      if (!size || size < 5) return false
+      let longest = 3
+      for (const row of rows) {
+        const value = row.values[col]
+        if (value?.length !== size) return false
+        longest = Math.max(longest, value.trim().length)
+      }
+      if (size !== longest + 2) return false
+    }
+    return true
+  }
   function serialize() { return rows.length && width() ? lines().map(stringify).join("\n") : "" }
   return { rows, get width() { return width() }, getAlignment, alignment: (c: number) => getAlignment(c) ?? "left",
-    write, edit, move, remove, read, paste, offset, locate, serialize }
+    write, edit, move, remove, read, paste, offset, locate, aligned, serialize }
 }
 export type TableModel = ReturnType<typeof tableModel>

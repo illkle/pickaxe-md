@@ -9,7 +9,7 @@ test("Table interactions in Chrome", async t => {
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), contents: `
       import { EditorView } from "@codemirror/view"
-      import { EditorState } from "@codemirror/state"
+      import { Compartment, EditorState } from "@codemirror/state"
       import { core, setPreviewMode } from "pickaxe-md/core"
       import { createTables } from "pickaxe-md/tables"
       import { internalLinks } from "pickaxe-md/internal"
@@ -33,6 +33,8 @@ test("Table interactions in Chrome", async t => {
               ctx.selection, ctx.text, items.map(item => item.id)])
             window.context = ctx
             window.invoke = ctx.run
+            // A host renderer may be async or return its own menu object.
+            return Promise.resolve(items)
           },
         } : {}
         window.view = new EditorView({ parent: document.body, doc,
@@ -41,6 +43,21 @@ test("Table interactions in Chrome", async t => {
             onOpenLink:kind === "links" ? url=>events.push(url) : undefined}), richPaste(),
             kind === "html" ? htmlBlocks(raw => !raw.includes("denied")) : [],
             EditorState.readOnly.of(kind === "readOnly"), kind === "filtered" ? EditorState.changeFilter.of(tr => !tr.newDoc.toString().includes("!")) : []] })
+        view.focus()
+      }
+      window.dynamicGrid = doc => {
+        window.view?.destroy()
+        window.events = []
+        const config = new Compartment()
+        const table = createTables({ onContextMenu: (_event, ctx) => {
+          window.context = ctx
+          return events.push(ctx.kind)
+        } })
+        const preset = variant => core({ appearance:"dark", direction: variant === 1 ? "ltr" : "rtl",
+          features: [variant < 3 ? table : createTables({contextMenu:false})],
+          onOpenLink: variant === 1 ? undefined : url => events.push([variant,url]) })
+        window.reconfigure = variant => view.dispatch({effects:config.reconfigure(preset(variant))})
+        window.view = new EditorView({ parent: document.body, doc, extensions:config.of(preset(1)) })
         view.focus()
       }
       window.read = () => view.state.sliceDoc()
@@ -85,12 +102,12 @@ test("Table interactions in Chrome", async t => {
   const action = id => get('[data-action="' + id + '"]')
   const count = () => get("td[aria-selected=true], th[aria-selected=true]").count()
   const right = { button: "right" }
-  const checkUndo = async () => {
+  const checkUndo = async (before = original) => {
     const changed = await read()
-    assert.notEqual(changed, original)
+    assert.notEqual(changed, before)
     assert.ok(changed.endsWith("After {{unchanged}}"))
     assert.equal(await page.evaluate(() => undo()), true)
-    assert.equal(await read(), original)
+    assert.equal(await read(), before)
     assert.equal(await page.evaluate(() => redo()), true)
     assert.equal(await read(), changed)
   }
@@ -354,6 +371,39 @@ test("Table interactions in Chrome", async t => {
       assert.equal(allowed, true)
       assert.equal(await get('[role="menu"]').count(), 0)
     }
+  })
+
+  await t.test("reconfiguring the host preserves the active selection and refreshes link and menu callbacks", async () => {
+    const doc = original.replace("[[Compare\\|Link]]", "[link](https://a.org)")
+    await page.evaluate(text => dynamicGrid(text), doc)
+    const target = cell(1,2).locator("[data-lp-url]")
+    assert.equal(await target.getAttribute("draggable"), null)
+    await cell(2,1).click()
+    await press("End Shift+ArrowLeft Shift+F10")
+    assert.deepEqual(await current(), [2,1,"10",2,1,true])
+    assert.deepEqual(await page.evaluate(() => events), ["text"])
+    await page.evaluate(() => reconfigure(2))
+    assert.deepEqual(await current(), [2,1,"10",2,1,true])
+    assert.equal(await cell(1,0).getAttribute("dir"), "rtl")
+    assert.equal(await target.getAttribute("draggable"), "true")
+    await page.evaluate(() => context.run("removeRow"))
+    assert.equal(await read(), doc)
+    await target.click()
+    assert.deepEqual(await page.evaluate(() => events), ["text", [2,"https://a.org"]])
+    await drag(cell(1,0), cell(2,1))
+    assert.equal(await count(), 4)
+    await page.evaluate(() => reconfigure(3))
+    assert.equal(await count(), 4)
+    const forwarded = await get(".cm-lp-row-handle").first().evaluate(el => {
+      let seen = false
+      const observe = () => { seen = true }
+      document.addEventListener("contextmenu", observe)
+      const allowed = el.dispatchEvent(new MouseEvent("contextmenu", { bubbles:true, cancelable:true }))
+      document.removeEventListener("contextmenu", observe)
+      return seen && allowed
+    })
+    assert.equal(forwarded, true)
+    assert.equal(await read(), doc)
   })
 
   await t.test("a host menu can transform selected cells atomically after moving focus", async () => {
@@ -851,6 +901,100 @@ test("Table interactions in Chrome", async t => {
     await checkUndo()
   })
 
+  await t.test("grip drags scroll a large table, stop on cancellation and keep the destination visible", async () => {
+    const rows = Array.from({ length: 32 }, (_, i) =>
+      "| " + Array.from({ length: 16 }, (_, j) => (i ? "R" + i : "Header") + "C" + j).join(" | ") + " |")
+    rows.splice(1, 0, "| " + Array(16).fill("---").join(" | ") + " |")
+    const doc = "Before\n\n" + rows.join("\n") + "\n\nAfter {{unchanged}}"
+    async function setup() {
+      await mount("", doc)
+      await page.evaluate(() => {
+        view.dom.style.height = "340px"
+        view.dom.style.width = "430px"
+        view.requestMeasure()
+      })
+      const outer = await get("body > .cm-editor").boundingBox()
+      const box = await get(".cm-lp-table").boundingBox()
+      return { bottom: outer.y + outer.height, right: box.x + box.width }
+    }
+    const grab = async loc => {
+      const r = await loc.boundingBox()
+      const x = r.x + r.width / 2, y = r.y + r.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      return { x, y }
+    }
+    const scroll = () => page.evaluate(() => [
+      view.dom.querySelector(".cm-lp-table").scrollLeft, view.scrollDOM.scrollTop,
+    ])
+    const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    const { right } = await setup()
+    const { y } = await grab(get(".cm-lp-column-handle").nth(1))
+    await page.mouse.move(right - 2, y, { steps: 4 })
+    await page.waitForFunction(() => view.dom.querySelector(".cm-lp-table").scrollLeft > 250)
+    await page.mouse.up()
+    await frames()
+    assert.ok((await scroll())[0] > 240)
+    const col = await current()
+    assert.equal(col[2], "HeaderC1")
+    assert.ok(col[1] > 5)
+    assert.equal(await count(), 32)
+    assert.equal(await get(".cm-lp-table-drop").count(), 0)
+    await checkUndo(doc)
+
+    for (const cancel of [true, false]) {
+      const { bottom } = await setup()
+      const { x } = await grab(get(".cm-lp-row-handle").nth(1))
+      await page.mouse.move(x, bottom - 2, { steps: 4 })
+      await page.waitForFunction(() => view.scrollDOM.scrollTop > 240)
+      if (cancel) await press("Escape")
+      await page.mouse.up()
+      await frames()
+      assert.equal(await get(".cm-lp-moving, .cm-lp-table-drop").count(), 0)
+      const position = await scroll()
+      await frames()
+      assert.deepEqual(await scroll(), position)
+      if (cancel) {
+        assert.equal(await read(), doc)
+      } else {
+        const row = await current()
+        assert.ok(row[0] > 12)
+        assert.equal(row[2], "R1C0")
+        assert.equal(await count(), 16)
+        const dest = await cell(row[0],0).boundingBox()
+        assert.ok(dest.y < bottom && dest.y + dest.height > bottom - 340)
+        await checkUndo(doc)
+      }
+    }
+
+    const edge = await setup()
+    const down = await grab(cell(1,1))
+    await page.mouse.move(down.x, edge.bottom + 15, { steps: 5 })
+    await page.waitForFunction(() => view.scrollDOM.scrollTop > 200)
+    await page.mouse.up()
+    await frames()
+    assert.ok((await scroll())[1] > 190)
+    assert.equal((await current())[0], 1)
+    assert.ok(await count() >= 9)
+    assert.equal(await read(), doc)
+  })
+
+  await t.test("a first drag uses ordered offsets in a ragged grid and directed offsets in aligned cells", async () => {
+    for (const [doc, aligned] of [
+      ["here\n\n| Name | Info |\n| ---- | ---- |\n| Foo  | Bar  |\n\nend", true],
+      ["here\n\n| Name | Info |\n| ---- | ---- |\n| Foo | Bar |\n\nend", false],
+    ]) for (const reverse of [false, true]) {
+      await mount("", doc)
+      const r = await cell(0,0).boundingBox()
+      await page.mouse.move(r.x + (reverse ? 45 : 10), r.y + 13)
+      await page.mouse.down()
+      await page.mouse.move(r.x + (reverse ? 10 : 43), r.y + 13, { steps: 10 })
+      await page.mouse.up()
+      assert.deepEqual((await current()).slice(3,5), aligned && !reverse ? [3,0] : [0,3])
+      assert.equal(await read(), doc)
+    }
+  })
+
   await t.test("a host change filter can reject a cell edit without leaving the cell out of sync", async () => {
     await mount("filtered")
     await cell(1,1).click()
@@ -867,9 +1011,9 @@ test("Table interactions in Chrome", async t => {
     await mount()
     await drag(cell(1,1), cell(2,2))
     assert.equal(await count(), 4)
-    assert.deepEqual(await current(), [1,1,"2",1,1,true])
+    assert.deepEqual(await current(), [1,1,"2",0,1,true])
     await page.evaluate(() => clip("paste", { "text/plain": "a\tb\nc\td" }))
-    assert.equal(await read(), original.replace("| 2 |", "| 2a\tb<br>c\td |"))
+    assert.equal(await read(), original.replace("| 2 |", "| a\tb<br>c\td |"))
     assert.equal(await count(), 4)
     await checkUndo()
     await mount()

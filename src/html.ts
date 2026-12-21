@@ -8,7 +8,7 @@ import createDOMPurify from "dompurify"
 import TurndownService from "turndown"
 import { previewBlocks, previewNodes } from "./preview-blocks.js"
 import { measuringInline } from "./markers.js"
-import { inlineHTML } from "./inline-editor.js"
+import { inlineEditor, inlineHTML } from "./inline-editor.js"
 
 const tags = "a p div span section article strong b em i u del s mark sub sup small blockquote code pre kbd br hr h1 h2 h3 h4 h5 h6 ul ol li table thead tbody tr td th details summary".split(" ")
 function clean(doc: Document, html: string, paste = false) {
@@ -266,7 +266,7 @@ export function richPaste() {
     const fragment = clean(view.dom.ownerDocument, raw, true)
     return fragment ? converter.turndown(fragment) : undefined
   }
-  return [pasteSupport, htmlPaste.of(convert), Prec.highest(EditorView.domEventHandlers({
+  const drop = Prec.highest(EditorView.domEventHandlers({
     dragstart(_event, view) { dragging.add(view) },
     dragend(_event, view) { dragging.delete(view) },
     drop(event, view) {
@@ -279,5 +279,6 @@ export function richPaste() {
         userEvent: "input.drop", scrollIntoView: true })
       return true
     },
-  }))]
+  }))
+  return [pasteSupport, htmlPaste.of(convert), drop, inlineEditor.of(() => drop)]
 }

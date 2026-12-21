@@ -4,7 +4,7 @@ import { syntaxTree } from "@codemirror/language"
 import { reference } from "./link-reference.js"
 import type { SyntaxNode } from "@lezer/common"
 import { previewMode, previewSelection, type PreviewFeature } from "./index.js"
-import { conceal, externalDestination as destination, linkGestures, linkOpeners, linkText, revealLink, touchesInline } from "./markers.js"
+import { conceal, dragTargets, externalDestination as destination, linkGestures, linkOpeners, linkText, revealLink, touchesInline } from "./markers.js"
 
 export interface LinkOptions {
   onOpenLink?: (url: string, view: EditorView, event: MouseEvent) => void
@@ -30,7 +30,7 @@ class ExternalIcon extends WidgetType {
 export function links(options: LinkOptions = {}): PreviewFeature {
   return {
     reveal: "never",
-    theme: [linkText,
+    theme: [linkText, options.onOpenLink ? dragTargets.of("external") : [],
       options.onOpenLink ? linkOpeners.of((view, kind, value) =>
         kind === "external" ? event => options.onOpenLink!(value, owner(view), event) : undefined) : [],
       EditorView.baseTheme({

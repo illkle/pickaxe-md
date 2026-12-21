@@ -97,7 +97,8 @@ export function measurePoint(cell: HTMLElement, event: MouseEvent) {
 }
 
 export function paint(cell: HTMLElement, raw: string,
-  renderImage?: (node: SyntaxNode, raw: string) => HTMLElement | undefined, html?: InlineHTML) {
+  renderImage?: (node: SyntaxNode, raw: string) => HTMLElement | undefined, html?: InlineHTML,
+  draggable: readonly ("internal" | "external")[] = []) {
   // A prefix keeps a cell starting with "#" or "-" in an inline parsing context.
   const text = "x " + raw.trim().replace(/\\\|/g, "|")
   const doc = cell.ownerDocument
@@ -228,6 +229,12 @@ export function paint(cell: HTMLElement, raw: string,
         if (tag === "u" || child.name === "Hashtag") labelStart.set(part, offset(child.from))
         if (child.name === "InlineCode") part.className = "cm-lp-code"
         append(part, child)
+        if (part.dataset.lpUrl && draggable.includes("external")) {
+          part.draggable = true
+          part.dataset.lpDragLabel = ""
+        }
+        if (part.dataset.lpTarget && (draggable.includes("internal") || part.dataset.lpTarget.startsWith("#")))
+          part.draggable = true
         el.append(part)
       } else if (child.name === "Escape") literal(el, child.from + 1, child.to)
       else if (!/Mark$|^(URL|LinkTitle)$/.test(child.name)) append(el, child)
@@ -242,7 +249,7 @@ export function paint(cell: HTMLElement, raw: string,
 }
 
 interface Point { x: number, y: number }
-export type Placement = number | "all" | "lastLine" | (Point & { end?: Point })
+export type Placement = number | "all" | "lastLine" | (Point & { end?: Point, ordered?: boolean })
 
 export function place(editor: EditorView, placement: Placement) {
   const size = editor.state.doc.length
@@ -252,7 +259,7 @@ export function place(editor: EditorView, placement: Placement) {
     : placement === "lastLine" ? visualEdge(editor, EditorSelection.cursor(size), false).from
     : Math.min(size, placement)
   const anchor = point?.end ? editor.posAtCoords(point, false) : placement === "all" ? 0 : head
-  editor.dispatch({ selection: { anchor, head } })
+  editor.dispatch({ selection: point?.ordered && anchor > head ? { anchor: head, head: anchor } : { anchor, head } })
   editor.focus()
 }
 
