@@ -923,6 +923,16 @@ export class TableGrid {
       } else this.deselect()
       if (event.pointerType === "touch") return
       let moved = false, boundary: Range | undefined
+      // When a press lasts through a paint, Chrome keeps that text
+      // caret in light DOM. In a shadow root, user-select:none can
+      // displace it as soon as the first rectangle is drawn. Capture
+      // only a settled press. Faster drags use the first moving edge.
+      const win = cell.ownerDocument.defaultView!
+      const frame = !extend && "host" in this.view.root ? win.requestAnimationFrame(() => {
+        if (moved) return
+        const range = nativeRange(this.box, nativeSelection(this.box))
+        if (range?.collapsed && cell.contains(range.startContainer)) boundary = range
+      }) : undefined
       this.drag(event, pointer => {
         const next = closestCell(this.table, pointer.clientX, pointer.clientY)
         moved = true
@@ -941,7 +951,7 @@ export class TableGrid {
         this.select(origin, next)
       }, () => {
         if (!extend && moved) this.finishDrag(origin, event, boundary)
-      })
+      }, frame == null ? undefined : () => win.cancelAnimationFrame(frame))
     }
     cell.onclick = event => {
       if (event.detail === 4) {

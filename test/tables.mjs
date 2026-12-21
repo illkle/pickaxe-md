@@ -150,20 +150,25 @@ test("Table interactions in Chrome", async t => {
       },[doc,shadow,from,to])
       await page.mouse.move(...a)
       await page.mouse.down()
+      // A press that survives a paint has its own native caret. Keep
+      // both roots on that side of the drag threshold even under load.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       await page.mouse.move(...b,{steps:5})
       await page.mouse.up()
       assert.equal(await read(),doc)
       return page.evaluate(() => [cell(),view.dom.querySelectorAll("[aria-selected=true]").length,
         parentSelection().anchor,parentSelection().head])
     }
-    for (const [from,to,size] of [
+    for (const [from,to,size,offset] of [
       [[0,.22],[0,.85],0], [[3,.85],[3,.22],0],
       [[0,.22],[1,.65],2], [[0,.85],[8,.3],9], [[8,.85],[2,.3],3],
-      [[2,.15],[0,.71],3], [[6,.83],[8,.3],3],
+      [[2,.15],[0,.71],3,1], [[6,.83],[8,.3],3,4],
+      [[0,.83],[2,.3],3,4], [[5,.15],[3,.71],3,1],
     ]) {
       const expected = await gesture(false,from,to)
       assert.ok(expected[0])
       assert.equal(expected[1],size)
+      if (offset != null) assert.deepEqual(expected[0].slice(3,5),[offset,offset])
       if (!size) assert.notEqual(expected[0][3],expected[0][4])
       assert.deepEqual(await gesture(true,from,to),expected)
     }
