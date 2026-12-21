@@ -42,27 +42,50 @@ function targetState(path) {
   return EditorState.create({ doc, extensions: core({ features: [internalLinks()] }) })
 }
 
+const names = ["Compare", "Extended", "Folding"]
+
 function suggest(query) {
+  if (query.includes("|")) return []
   const separator = query.search(/[#^]/)
-  if (separator < 0) return ["Compare", "Extended", "Folding"].filter(name => name.toLowerCase().includes(query.toLowerCase()))
-    .map(target => ({ target }))
-  const path = query.slice(0, separator)
-  const state = targetState(path)
-  if (!state) return []
-  const block = query.slice(separator).startsWith("^") || query.slice(separator).startsWith("#^")
-  const filter = query.slice(separator).replace(/^#?\^?/, "").toLowerCase()
+  if (separator < 0) return names.filter(name => name.toLowerCase().includes(query.toLowerCase())).map(target => ({ target }))
+  const global = /^(##|\^\^)/.test(query), block = /^(?:#?\^|\^\^)/.test(query.slice(separator))
+  const paths = global ? names : [query.slice(0, separator)]
+  const parts = query.slice(global ? 2 : separator + 1).replace(/^\^/, "").split("#")
+  const filter = parts.pop().toLowerCase()
   const choices = []
-  syntaxTree(state).iterate({ enter(n) {
-    if (["FencedCode", "CodeBlock", "BlockComment"].includes(n.name)) return false
-    const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
-    if (block ? n.name !== "BlockId" : !heading) return
-    const line = state.doc.lineAt(n.from).text
-    const name = block ? state.sliceDoc(n.from, n.to) : line.replace(/^\s*#+\s+|\s+#+\s*$/g, "").trim()
-    const displayLabel = block ? line : name
-    if (displayLabel.toLowerCase().includes(filter))
-      choices.push({ target: path + "#" + name, displayLabel, detail: block ? "Block" : "H" + heading[2] })
-  } })
+  for (const path of paths) {
+    const state = targetState(path)
+    if (!state) continue
+    const stack = []
+    syntaxTree(state).iterate({ enter(n) {
+      if (["FencedCode", "CodeBlock", "BlockComment"].includes(n.name)) return false
+      const heading = /^(ATX|Setext)Heading(\d)$/.exec(n.name)
+      if (block ? n.name !== "BlockId" : !heading) return
+      const line = state.doc.lineAt(n.from).text
+      const name = block ? state.sliceDoc(n.from, n.to) : line.replace(/^\s*#+\s+|\s+#+\s*$/g, "").trim()
+      if (heading) while (stack.length && stack.at(-1).level >= heading[2]) stack.pop()
+      const inside = parts.every((part, i) => part === stack[stack.length - parts.length + i]?.name)
+      const displayLabel = block ? line : name
+      if (inside && displayLabel.toLowerCase().includes(filter))
+        choices.push({ target: [path, ...parts, name].join("#"), displayLabel, detail: global ? path : block ? name.slice(1) : "H" + heading[2] })
+      if (heading) stack.push({ name, level: heading[2] })
+    } })
+  }
   return choices
+}
+
+function suggestTags(query) {
+  const tags = new Set()
+  for (const path of names) {
+    const state = targetState(path)
+    syntaxTree(state).iterate({ enter(n) {
+      if (n.name === "BlockComment" || n.name === "InlineComment") return false
+      if (n.name !== "Hashtag" || state === view.state && n.to === state.selection.main.head) return
+      const name = state.sliceDoc(n.from + 1, n.to)
+      if (name.toLowerCase().includes(query.toLowerCase())) tags.add(name)
+    } })
+  }
+  return [...tags].sort()
 }
 
 function jump(ref) {
@@ -89,7 +112,7 @@ function options(mode) {
       const target = [path, ...headings, ...(block ? ["^" + block] : [])].join("#")
       return "[[" + target + "]]"
     },
-    suggest,
+    suggest, suggestTags,
     preview(ref) {
       const state = targetState(ref.path)
       if (!state) return

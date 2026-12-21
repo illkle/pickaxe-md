@@ -66,6 +66,11 @@ function newline(soft: boolean): Command {
       if (!range.empty || !item.size || col < item.size) {
         const last = doc.lineAt(to)
         if (last.number !== line.number) return split("")
+        // Plain Enter between adjacent brackets opens a blank editing
+        // line. Shift-Enter, lists and code use their own continuation.
+        if (range.empty && !item.size && col > 0 && ["()", "[]", "{}"].includes(line.text.slice(col - 1, col + 1))) {
+          return { changes: { from, insert: state.lineBreak.repeat(2) }, range: EditorSelection.cursor(from + 1) }
+        }
         const spaces = /^\s*/.exec(line.text)![0]
         if (col <= spaces.length && range.empty) {
           const columns = countColumn(spaces, state.tabSize)

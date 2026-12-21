@@ -453,8 +453,8 @@ export class TableGrid {
     if (event.isComposing || editor?.composing || event.defaultPrevented || !this.live()) return false
     const { key, shiftKey: shift, altKey: alt, metaKey: meta, ctrlKey: ctrl } = event
     const mod = ctrl || meta
-    if (editor && !this.area && !mod && !shift && !alt &&
-        editor.state.facet(inlineKeys).some(uses => uses(editor, key))) return false
+    if (editor && !this.area && !mod && !alt &&
+        editor.state.facet(inlineKeys).some(uses => uses(editor, shift ? "Shift+" + key : key))) return false
     const { row, col } = pos, { width, rows } = this.model
     if ((key === "ContextMenu" || (key === "F10" && shift)) && this.options.contextMenu !== false) {
       this.menu(new this.box.ownerDocument.defaultView!.MouseEvent("contextmenu", { cancelable: true }), pos, true)

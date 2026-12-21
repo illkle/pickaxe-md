@@ -108,6 +108,7 @@ const links = internalLinks({
   suggest(query) {
     return [...notes.keys()].filter(path => path.includes(query)).map(target => ({ target }))
   },
+  suggestTags: query => ["draft", "work/notes"].filter(tag => tag.includes(query)),
   preview: ({ path }) => notes.get(path),
   dropText({ path, headings, block }) {
     if (!notes.has(path)) return
@@ -128,7 +129,7 @@ export const extensions = [
 | `folding` | Hover over a heading or a line with indented children to reveal its arrow. Click the arrow to collapse, or click the ellipsis to reopen. Call `toggleFold(view)` for the current line, `foldMore(view)` or `foldLess(view)` to step through enclosing levels, and `foldAll(view)` or `unfoldAll(view)` for the whole note. Folds stay in place across mode changes. |
 | `code` | Add `codeBlocks` to `features` and install `@lezer/highlight@1`. Supply `codeLanguages` as a language lookup or a CodeMirror language description array. Click the language label to copy the code. Moving into the body reveals both fences. Without a matching language the block retains monospace styling. |
 | `picker` | Add `highlightPicker`. Click the swatch in an active colored highlight. Default removes the color prefix. To add a color, use **Format → Highlight** with the optional context menu. Plain `==` markers stay editable. |
-| `internal` | Add `internalLinks(options)`. Type `[[` for suggestions. Tab fills the path and keeps the cursor inside the brackets for a heading, block or alias. Enter accepts the suggestion. Providers can return files, heading chains or block targets. Use `displayLabel` for menu text and `label` for an alias in the document. Use `format: "markdown"` for Markdown link insertion. Click the rendered label to open the target, or use middle-click or Ctrl/Cmd-click from the source. For a local fragment the editor looks up the heading or block in the current document. With `open` or `dropText` installed, drag a label to copy its target. The optional `dropText(ref, view)` callback can generate Markdown from a host index. Returning `undefined` inserts the plain path and fragment. |
+| `internal` | Add `internalLinks(options)`. Type `[[` for [suggestions](#link-and-tag-suggestions). Click the rendered label to open the target, or use middle-click or Ctrl/Cmd-click from the source. For a local fragment the editor looks up the heading or block in the current document. With `open` or `dropText` installed, drag a label to copy its target. The optional `dropText(ref, view)` callback can generate Markdown from a host index. Returning `undefined` inserts the plain path and fragment. |
 | `context-menu` | Install `editorMenu(options)` alongside the preset to add the document context menu. Call `runEditorCommand(view, name)` to trigger a command from a toolbar or shortcut. |
 | `footnotes` | Add `footnotes` for `[^name]`, `[^1]`, indented continuation lines and `^[inline text]`. Ctrl/Cmd-click jumps between a reference and its definition. Use `insertFootnote(view)` to add a numbered reference and append a definition. |
 | `callouts` | Install `callouts` and run `insertCallout(view)` to wrap selected lines. Click titles to toggle nested `[!tip]+` and `[!warning]-` blocks independently. Click the body or the edit button to select the entire outer callout. The initial sign stays in the source. With `editorMenu()`, right-click anywhere inside a callout to edit the outer block or change its type. **Other...** searches built-in names and accepts custom types. **None** removes the title line and one level of quoting in a single undoable edit. |
@@ -153,9 +154,18 @@ export const extensions = core({
 })
 ```
 
-The demo indexes headings and block IDs in the local drafts. In the extended example, type `[[co`, press Tab, type `#`, then press Enter on a heading. Ctrl/Cmd-click the link to open that heading in the other note. The sample SVG is bundled locally.
-
 Tables support top-level pipe tables after a blank line, at the beginning of a note or immediately after a heading. Use matching outer pipes on the header and separator or omit both. Each row occupies one Markdown line. Ordinary paragraphs after a table stay outside it. Uneven rows show empty cells without rewriting the Markdown on focus. Values beyond a short separator remain visible. The grid displays escaped pipes as ordinary pipes while editing. With `images(resolve)`, cells display Markdown and wiki images. Enter a cell and use an arrow to select its image, then Enter to edit the path or Tab to edit the label. Enter and Tab also work with link suggestions in a cell. Link and tag callbacks receive the parent editor. Without an image resolver the grid shows a label. Rich paste converts common inline formatting, tasks, lists, language-tagged code and simple HTML tables. It discards arbitrary styles. Unapproved or incomplete HTML stays editable as text.
+
+### Link and tag suggestions
+
+Pass `suggest(query, signal)` to `internalLinks`. Return an ordered array of `{ target, label?, displayLabel?, detail? }` or a promise of one. Use `target` for the path and fragment, `label` for an alias in the document, and `displayLabel` and `detail` for the menu. The host chooses how to search and which paths to return, including extensions. A query contains the text after `[[` up to the caret, including any `#`, `^` or `|`. The signal lets the host cancel a stale lookup.
+
+- Type `[[` to open the list. Use the arrow keys or hover over an option. Enter accepts it. Shift+Enter keeps the typed target. Escape closes the list.
+- In wiki format, Tab fills the target and selects any alias for replacement. Without an alias it leaves the caret inside the brackets. Type `#` or `^` to complete the selected file and search headings or blocks. Type `|` for display text.
+- Set `format: "markdown"` to insert a Markdown link on Tab or Enter. A block target without a label leaves the caret between the empty brackets.
+- Pass `suggestTags(query, signal)` to provide an ordered list of tag names without `#`. Tab completes the next level of a nested tag. Enter appends a space.
+
+The demo indexes headings, block IDs and tags in the local drafts. Type `[[co`, then `#`, then Enter on a heading. Use `[[##` or `[[^^` to search across the three sample notes. Ctrl/Cmd-click a completed link to jump to the target.
 
 ### Image selection and editing
 

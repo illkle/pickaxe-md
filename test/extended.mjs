@@ -35,7 +35,11 @@ test("Extended Live Preview in Chrome", async t => {
             return "[[" + ref.path + "]]"
           } : undefined,
           open: target => events.push(target),
+          suggestTags: opts.tags ? query => ["foo","foobar","folder/sub"].filter(t => t.includes(query)) : undefined,
           suggest: query => query.startsWith("My") ? [{target: "My Note#Title", label: "Alias"}]
+            : query.startsWith("none") ? []
+            : query === "m" ? [{target: "My Note"}, {target: "Nested/More", displayLabel: "More", detail: "Nested/"}]
+            : query.includes("^") ? [{target: "Compare#^foo", displayLabel: "Example", detail: "foo"}]
             : query.includes("#") ? [{target: "Compare#Heading **bold**", displayLabel: "Heading **bold**", detail: "H1"}]
             : [{target: "Compare"}],
           preview(target, signal) {
@@ -173,6 +177,11 @@ test("Extended Live Preview in Chrome", async t => {
   await t.test("smart editing keeps Markdown and the exact caret offset from each keystroke", async () => {
     // ¦ marks the caret in the document before and after the key.
     for (const [before, press, after] of [
+      ["[¦](link)", "Enter", "[\n¦\n](link)"],
+      ["a (¦) b", "Enter", "a (\n¦\n) b"],
+      ["{¦}", "Enter", "{\n¦\n}"],
+      ["(¦)", "Shift+Enter", "(\n¦)"],
+      ["- [¦]", "Enter", "- [\n- ¦]"],
       ["- a¦ word", "Enter", "- a\n- ¦word"],
       ["- [ ] ¦todo", "Enter", "- [ ] \n- [ ] ¦todo"],
       ["1. [x] done¦", "Enter", "1. [x] done\n2. [ ] ¦"],
@@ -837,6 +846,105 @@ test("Extended Live Preview in Chrome", async t => {
     assert.equal(await head(), (await read()).length)
   })
 
+  await t.test("bare link prompts, trigger characters, aliases and navigation retain exact offsets", async () => {
+    const option = get(".cm-lp-choice")
+    const active = get(".cm-lp-choice[aria-selected=true]")
+    await mount("")
+    await key.type("[[")
+    await option.first().waitFor()
+    assert.equal(await active.count(), 0)
+    await key.press("Enter")
+    await key.press("Tab")
+    assert.equal(await read(), "[[]]")
+    assert.equal(await head(), 2)
+    await key.type("m")
+    await option.nth(1).waitFor()
+    await option.nth(1).hover()
+    assert.equal(await active.locator(".cm-completionLabel").innerText(), "More")
+    await key.press("Tab")
+    assert.equal(await read(), "[[Nested/More|More]]")
+    assert.equal(await selected(), "More")
+    await key.type("Alias")
+    await active.waitFor()
+    await key.press("Enter")
+    assert.equal(await read(), "[[Nested/More|Alias]]")
+    await mount("")
+    await key.type("[[m")
+    await active.waitFor()
+    await key.press("Backspace")
+    await get(".cm-lp-choice:not([aria-selected])").first().waitFor()
+    await key.press("ArrowDown")
+    await key.press("^")
+    await get(".cm-lp-choice .cm-completionDetail").waitFor()
+    assert.equal(await read(), "[[Compare^]]")
+    await key.press("Enter")
+    assert.equal(await read(), "[[Compare#^foo]]")
+    assert.ok(await run("undo"))
+    assert.equal(await read(), "[[Compare^]]")
+    await mount("")
+    await key.type("[[co")
+    await active.waitFor()
+    await key.press("#")
+    await get(".cm-completionDetail").waitFor()
+    await key.press("Enter")
+    assert.equal(await read(), "[[Compare#Heading **bold**]]")
+    await mount("")
+    await key.type("[[co")
+    await active.waitFor()
+    await key.press("Shift+Enter")
+    assert.equal(await read(), "[[co]]")
+    assert.equal(await head(), 6)
+    await mount("")
+    await key.type("[[none")
+    await active.getByText("No match found").waitFor()
+    await key.press("Enter")
+    assert.equal(await read(), "[[none]]")
+    assert.equal(await head(), 8)
+  })
+
+  await t.test("completion edits only the active link and retains any existing alias", async () => {
+    await mount("[[Old|label]] and [[Keep]]")
+    await cursor(2)
+    await key.type("c")
+    await get(".cm-lp-choice").first().waitFor()
+    await key.press("Enter")
+    assert.equal(await read(), "[[Compare|label]] and [[Keep]]")
+    assert.equal(await head(), 17)
+    assert.ok(await run("undo"))
+    assert.equal(await read(), "[[cOld|label]] and [[Keep]]")
+    await mount("", { format: "markdown" })
+    await key.type("[[co")
+    await get(".cm-lp-choice").first().waitFor()
+    await key.press("^")
+    await get(".cm-completionDetail").waitFor()
+    await key.press("Tab")
+    assert.equal(await read(), "[](Compare#^foo)")
+    assert.equal(await head(), 1)
+  })
+
+  await t.test("host tag suggestions continue a path with Tab and accept with a space", async () => {
+    const active = get(".cm-lp-tag-choice[aria-selected=true]")
+    await mount("", { tags: true })
+    await key.type("#fol")
+    await active.waitFor()
+    await key.press("Tab")
+    assert.equal(await read(), "#folder/")
+    await active.waitFor()
+    await key.press("Tab")
+    assert.equal(await read(), "#folder/sub")
+    await active.waitFor()
+    await key.press("Enter")
+    assert.equal(await read(), "#folder/sub ")
+    await mount("", { tags: true })
+    await key.type("#fo")
+    await active.waitFor()
+    await key.press("Control+n")
+    await key.press("Enter")
+    assert.equal(await read(), "#foobar ")
+    assert.ok(await run("undo"))
+    assert.equal(await read(), "")
+  })
+
   await t.test("nested callout toggles are independent and insertion is undoable", async () => {
     await mount(example)
     const title = get("button.cm-lp-callout-icon")
@@ -1083,14 +1191,20 @@ test("Extended Live Preview in Chrome", async t => {
     const choice = get(".cm-lp-choice")
     await choice.waitFor()
     await key.press("Tab")
-    assert.deepEqual(await page.evaluate(() => cellState()), ["[[My Note#Title]]",15,15])
-    await choice.waitFor()
-    await key.press("Enter")
+    assert.deepEqual(await page.evaluate(() => cellState()), ["[[My Note#Title|Alias]]",16,21])
+    await choice.waitFor({ state: "detached" })
     assert.equal(await read(), doc.replace("|   |", "| [[My Note#Title\\|Alias]] |"))
     await key.press("Tab")
     await get(".cm-lp-cell-editor .cm-lp-internal").click(modifier)
     assert.equal(await head(), (await read()).lastIndexOf("# Target"))
     assert.ok(await page.evaluate(() => view.hasFocus))
+    await mount(doc)
+    await get(".cm-lp-table td").first().click()
+    await key.type("[[co")
+    await choice.waitFor()
+    await key.press("Shift+Enter")
+    assert.deepEqual(await page.evaluate(() => cellState()), ["[[co]]",6,6])
+    assert.equal(await read(), doc.replace("|   |", "| [[co]] |"))
   })
 
   await t.test("paste in a cell keeps ordinary text, URLs, converted HTML and structured rectangles distinct", async () => {
