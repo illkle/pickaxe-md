@@ -61,6 +61,24 @@ test("independent features and Lezer delimiters, including literal code and esca
   assert.ok(onlyTasks.contentDOM.querySelector("input"))
 })
 
+test("touching inline spans reveal together until whitespace, even after shifting the paragraph", t => {
+  const full = "**a**==b==~~c~~_d_`e`"
+  const doc = "x\n\n" + full + " **separate**"
+  const view = preset(t, doc)
+  assert.equal(lines(view)[2], "abcde separate")
+  const original = view.state.doc
+  for (let pos = 3; pos <= 3 + full.length; pos++) {
+    view.dispatch({ selection: { anchor: pos } })
+    assert.equal(lines(view)[2], full + " separate")
+    assert.equal(view.state.doc, original)
+  }
+  view.dispatch({ changes: { from: 0, insert: "lead\n" } })
+  assert.equal(lines(view)[3], full + " separate")
+  view.dispatch({ selection: { anchor: view.state.doc.length } })
+  assert.equal(lines(view)[3], "abcde **separate**")
+  assert.equal(view.state.sliceDoc(), "lead\n" + doc)
+})
+
 test("multiple selections reveal touched spans and leave task labels editable", t => {
   const doc = "# first\n**two**\n_three_\n`four`\n- [ ] five"
   const view = editor(t, doc)

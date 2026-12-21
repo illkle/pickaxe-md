@@ -1,6 +1,7 @@
 import { Facet, StateField, type EditorState, type Line, type Range } from "@codemirror/state"
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view"
-import type { SyntaxNodeRef } from "@lezer/common"
+import type { SyntaxNode, SyntaxNodeRef, Tree } from "@lezer/common"
+import { syntaxTree } from "@codemirror/language"
 import { literalRanges, previewSelection } from "./index.js"
 
 // An optional renderer can occupy a whole line (or hide several lines).
@@ -20,18 +21,36 @@ export const measuringInline = StateField.define<boolean>({
   update: (value, tr) => value && !tr.selection && !tr.docChanged,
 })
 
-// A single enclosing span is the unit of disclosure. Adjacent spans still
-// have independent markers, including when there are several carets.
-const span = /^(StrongEmphasis|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenBoth|OpenHighlight|OpenStrike|Link|InlineNote)$/
+// A continuous run of formatted tokens reveals together. Whitespace,
+// unformatted text and embedded blocks separate independent runs.
+const span = /^(StrongEmphasis|Emphasis|Strikethrough|Highlight|InlineCode|OpenStrong|OpenItalic|OpenBoth|OpenHighlight|OpenStrike|Link|WikiLink|InlineNote|NoteRef|URL|Autolink)$/
+const neighbors = new WeakMap<Tree, Map<number, { from: number, to: number }>>()
+function inlineRun(state: EditorState, node: SyntaxNode) {
+  const tree = syntaxTree(state)
+  let index = neighbors.get(tree)
+  if (!index) neighbors.set(tree, index = new Map())
+  const cached = index.get(node.from)
+  if (cached) return cached
+  let first = node, last = node
+  for (let prev = first.prevSibling; prev && prev.to === first.from && span.test(prev.name); prev = first.prevSibling)
+    first = prev
+  for (let next = last.nextSibling; next && next.from === last.to && span.test(next.name); next = last.nextSibling)
+    last = next
+  const run = { from: first.from, to: last.to }
+  for (let part: SyntaxNode | null = first; part && part.from < run.to; part = part.nextSibling) index.set(part.from, run)
+  return run
+}
+
 export function touchesInline(node: SyntaxNodeRef, state: EditorState, at = node.from) {
   if (state.field(measuringInline, false)) return false
   let outer = node.node
   while (outer.parent && span.test(outer.parent.name)) outer = outer.parent
   const line = state.doc.lineAt(at)
-  let from = Math.max(line.from, outer.from)
+  const run = inlineRun(state, outer)
+  let from = Math.max(line.from, run.from)
   if (from > line.from && outer.parent?.parent?.name === "ListItem" &&
       /^\s*\d+[.)] $/.test(line.text.slice(0, from - line.from))) from = line.from
-  let to = Math.min(line.to, outer.to)
+  let to = Math.min(line.to, run.to)
   // Embedded HTML has its own editing surface. Its edges split the
   // surrounding formatting into independently revealed pieces.
   for (const set of state.facet(literalRanges)) {
