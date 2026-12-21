@@ -28,6 +28,7 @@ test("Document context menu in Chrome", async t => {
           onContextMenu(event, ctx, items) {
             events.push([event.defaultPrevented, ctx.kind, ctx.trigger, ctx.text, items.map(i => i.id)])
             window.context = ctx
+            window.anchor = [event.clientX, event.clientY]
             window.invoke = items[1].run
           }
         } : {}
@@ -47,6 +48,20 @@ test("Document context menu in Chrome", async t => {
           extensions:[core({features:[tables,footnotes,image, internalLinks({open:ref=>events.push(ref.path)})],
             onOpenLink:url=>events.push(url)}),callouts,kind==="html"?htmlBlocks(()=>true):[],
             editorMenu({...options, insert:kind==="bare"?undefined:insert}),EditorState.readOnly.of(kind==="locked")] })
+        view.focus()
+      }
+      window.embedded = (root, parent, doc, events) => {
+        window.view?.destroy()
+        const options = {menuItems: (items, ctx) => [
+          {id:"host", label:"Host", children:[{id:"inner", label:"Custom", run() {
+            events.push(ctx.kind)
+            if (ctx.kind === "editor") ctx.run("bold")
+            else ctx.updateCells(text => text+"!")
+          }}]},
+          ...items,
+        ]}
+        window.view = new EditorView({root,parent,doc,
+          extensions:[core({features:[createTables(options)]}),editorMenu(options)]})
         view.focus()
       }
       window.select = (...ranges) => view.dispatch({selection:EditorSelection.create(ranges.map(([a,b=a])=>EditorSelection.range(a,b)),ranges.length-1)})
@@ -75,6 +90,62 @@ test("Document context menu in Chrome", async t => {
     const { left, top, bottom } = await page.evaluate(at => view.coordsAtPos(at), at)
     await page.mouse.click(left + 1, (top + bottom) / 2, { button: "right" })
   }
+
+  await t.test("host-rendered keyboard menus receive the cursor coordinates in the editor viewport", async () => {
+    await mount("one\ntwo\nthree", "host")
+    await select([10])
+    await key.press("Shift+F10")
+    const [dx,dy] = await page.evaluate(() => {
+      const cursor = view.coordsAtPos(10)
+      return [anchor[0]-cursor.left,anchor[1]-cursor.bottom]
+    })
+    assert.ok(Math.abs(dx)<1 && Math.abs(dy)<1)
+  })
+
+  await t.test("nested host menu actions work in shadow roots and same-origin frames", async () => {
+    const doc = "plain\n\n| A | B |\n| --- | --- |\n| one | two |\n\nend"
+    for (const kind of ["open","closed","nested","iframe"]) {
+      await page.evaluate(async ([kind,doc]) => {
+        const frame = kind === "iframe"
+        const host = document.body.appendChild(document.createElement(frame ? "iframe" : "section"))
+        host.id = "editor-host"
+        host.style.cssText = "width:640px;height:340px;border:none"
+        let root = frame ? host.contentDocument : host.attachShadow({mode:kind === "nested" ? "closed" : kind})
+        if (kind === "nested") root = root.appendChild(document.createElement("section")).attachShadow({mode:"closed"})
+        const parent = (frame ? root.body : root).appendChild(document.createElement("article"))
+        window.events = []
+        embedded(root, parent, doc, events)
+        window.point = selector => {
+          const r = view.dom.querySelector(selector).getBoundingClientRect(), h = host.getBoundingClientRect()
+          return [r.left + 12 + (frame ? h.left : 0), r.top + r.height/2 + (frame ? h.top : 0)]
+        }
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      },[kind,doc])
+      const pick = async (selector,button="left") => page.mouse.click(...await page.evaluate(s=>point(s),selector),{button})
+      const menus = () => page.evaluate(() => view.dom.querySelectorAll(".cm-lp-menu").length)
+      await key.press("Shift+F10")
+      await key.press("ArrowRight")
+      assert.equal(await menus(),2,kind)
+      await key.press("Enter")
+      assert.ok((await read())[0].startsWith("**plain**"),kind)
+      await pick("td","right")
+      await pick('[data-action="host"]')
+      assert.equal(await menus(),2,kind)
+      await pick('[data-action="inner"]')
+      assert.equal(await menus(),0,kind)
+      assert.deepEqual(await page.evaluate(() => events),["editor","cell"])
+      assert.equal((await read())[0],doc.replace("plain","**plain**").replace("one","one!"))
+      await pick("td","right")
+      assert.equal(await menus(),1,kind)
+      await page.mouse.click(700,630)
+      assert.equal(await menus(),0,kind)
+      await page.evaluate(() => {
+        view.destroy()
+        window.view = undefined
+        document.querySelector("#editor-host").remove()
+      })
+    }
+  })
 
   await t.test("keyboard menus report the styles to the left of the caret and across reversed selections", async () => {
     const checked = async command => {

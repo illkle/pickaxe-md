@@ -11,6 +11,7 @@ import { isTargetCommand, runTarget, textTarget } from "./menu-target.js"
 import { isTextCommand, readClipboard, runTextCommand } from "./text-menu.js"
 import { copyCells, markdown, parseCells } from "./table-clipboard.js"
 import { closestCell, installTools, moveGrip, type Axis } from "./table-tools.js"
+import { keyboardMenuEvent } from "./menu.js"
 import { showMenu, type TableCommand, type TableContext, type TableOptions } from "./table-menu.js"
 import { fixedDirection, textFlow, visualEdge } from "./direction.js"
 import { bounds, cellText, tableModel, type Cell, type TableData, type TableSelection } from "./table-model.js"
@@ -507,7 +508,7 @@ export class TableGrid {
         editor.state.facet(inlineKeys).some(uses => uses(editor, shift ? "Shift+" + key : key))) return false
     const { row, col } = pos, { width, rows } = this.model
     if ((key === "ContextMenu" || (key === "F10" && shift)) && this.options.contextMenu !== false) {
-      this.menu(new this.box.ownerDocument.defaultView!.MouseEvent("contextmenu", { cancelable: true }), pos, true)
+      this.menu(keyboardMenuEvent(this.view, this.cell(pos)), pos, true)
       return true
     }
     if (this.area && mod && !alt && !shift && /^[bi]$/i.test(key)) {

@@ -28,6 +28,17 @@ export function trackPopup(view: EditorView, close: () => void) {
   open.set(view, close)
 }
 
+// Host-rendered and built-in menus share an anchor in viewport CSS pixels.
+// Keyboard activation has no pointer event, so anchor it below the target.
+export function keyboardMenuEvent(view: EditorView, cell?: HTMLElement) {
+  const win = view.dom.ownerDocument.defaultView!
+  const rect = cell?.getBoundingClientRect() ?? view.coordsAtPos(view.state.selection.main.head) ??
+    view.contentDOM.getBoundingClientRect()
+  return new win.MouseEvent("contextmenu", {
+    view: win, cancelable: true, clientX: rect.left, clientY: rect.bottom,
+  })
+}
+
 export function popup(view: EditorView, items: readonly MenuItem[], event: MouseEvent,
   trigger: HTMLElement, kind: "table" | "picker" | "editor", label: string, keyboard: boolean, restoreFocus: () => void) {
   if (!items.length) return
@@ -48,12 +59,19 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     if (restore && trigger.isConnected) restoreFocus()
   }
   trackPopup(view, close)
-  const outside = (e: Event) => {
-    if (!panels.some(panel => e.composedPath().includes(panel))) close()
+  // Events crossing a closed shadow root expose only its host to the
+  // document. Check the real target from inside each root instead of
+  // treating a press on a nested menu item as an outside click.
+  function watchRoot(root: Node, child?: Element) {
+    const outside = (event: Event) => {
+      const path = event.composedPath()
+      if (child && path.includes(child)) return
+      if (!panels.some(panel => path.includes(panel))) close()
+    }
+    for (const type of ["pointerdown", "focusin", "scroll"]) root.addEventListener(type, outside, listen)
+    if (root instanceof win.ShadowRoot) watchRoot(root.host.getRootNode(), root.host)
   }
-  doc.addEventListener("pointerdown", outside, listen)
-  doc.addEventListener("focusin", outside, listen)
-  doc.addEventListener("scroll", outside, listen)
+  watchRoot(view.dom.getRootNode())
   win.addEventListener("resize", () => close(), listen)
   win.addEventListener("blur", () => close(), { signal: controller.signal })
 
@@ -182,9 +200,8 @@ export function popup(view: EditorView, items: readonly MenuItem[], event: Mouse
     menu.style.top = Math.max(4, Math.min(y, win.innerHeight - height - 4)) + "px"
     return { focus }
   }
-  const cursor = keyboard && kind === "editor" ? view.coordsAtPos(view.state.selection.main.head) : null
-  const rect = cursor ?? trigger.getBoundingClientRect()
-  const root = panel(items, keyboard ? rect.left : event.clientX, keyboard ? rect.bottom : event.clientY)
+  const rect = keyboard && kind === "picker" ? trigger.getBoundingClientRect() : null
+  const root = panel(items, rect?.left ?? event.clientX, rect?.bottom ?? event.clientY)
   if (keyboard) root.focus(0)
   else if (!keepCaret) panels[0].focus({ preventScroll: true })
   return close

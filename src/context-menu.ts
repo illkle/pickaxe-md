@@ -2,7 +2,7 @@ import { selectionStyles } from "./format-state.js"
 import type { EditorSelection, Extension } from "@codemirror/state"
 import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from "@codemirror/view"
 import { blockMenu, imageLabels, isImageCommand, runImageCommand, type BlockMenuTarget } from "./block-menu.js"
-import { closePopup, menuTheme, popup, type MenuItem } from "./menu.js"
+import { closePopup, keyboardMenuEvent, menuTheme, popup, type MenuItem } from "./menu.js"
 import { insertCodeBlock, insertHorizontalRule, paragraph, paragraphLabels, type ParagraphCommand } from "./paragraph.js"
 import { isTextCommand, runTextCommand, textLabels, textMenu, menuItems } from "./text-menu.js"
 import { isTargetCommand, runTarget, targetLabels, targetMenu, textTarget, type TextMenuTarget } from "./menu-target.js"
@@ -117,8 +117,7 @@ export function editorMenu(options: EditorMenuOptions = {}): Extension {
       },
       keydown(event) {
         if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return false
-        const win = this.view.dom.ownerDocument.defaultView!
-        return this.show(new win.MouseEvent("contextmenu", { cancelable: true }), true)
+        return this.show(keyboardMenuEvent(this.view), true)
       },
     },
   })]

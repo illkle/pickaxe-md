@@ -32,6 +32,7 @@ test("Table interactions in Chrome", async t => {
             events.push([event.defaultPrevented, ctx.row, ctx.column, ctx.rowCount, ctx.columnCount,
               ctx.selection, ctx.text, items.map(item => item.id)])
             window.context = ctx
+            window.anchor = [event.clientX,event.clientY]
             window.invoke = ctx.run
             // A host renderer may be async or return its own menu object.
             return Promise.resolve(items)
@@ -392,6 +393,19 @@ test("Table interactions in Chrome", async t => {
       assert.equal(allowed, true)
       assert.equal(await get('[role="menu"]').count(), 0)
     }
+  })
+
+  await t.test("a host menu can position a Shift+F10 invocation below the active cell", async () => {
+    await mount("render")
+    await cell(2,1).click()
+    await press("Shift+F10")
+    const [trigger,dx,dy] = await page.evaluate(() => {
+      const rect = context.cell.getBoundingClientRect()
+      return [context.trigger, anchor[0]-rect.left, anchor[1]-rect.bottom]
+    })
+    assert.equal(trigger, "keyboard")
+    assert.ok(Math.abs(dx)<1 && Math.abs(dy)<1)
+    assert.equal(await read(), original)
   })
 
   await t.test("reconfiguring the host preserves the active selection and refreshes link and menu callbacks", async () => {
